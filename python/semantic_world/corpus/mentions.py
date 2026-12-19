@@ -94,19 +94,15 @@ from semantic_world.corpus.propositions import (
     Proposition,
     direction_pole,
     is_part_feature,
+    is_property_feature,
     is_some_label,
     pair_fluent_of_label,
 )
 from semantic_world.corpus.streams import Streams
-from semantic_world.corpus.world import (
-    PLACE_PART_PREFIX,
-    PLACE_PROPERTY_PREFIX,
-    PLACE_SCALAR_PREFIX,
-    PROPERTY_PREFIX,
-    SCALAR_PREFIX,
-)
+from semantic_world.corpus.world import World
 from semantic_world.corpus.world import leaf_of as world_leaf_of
 from semantic_world.world.runtime import RANGE
+from semantic_world.world.sorts import PLACE_SORT
 
 REFERENT_PREFIX = "REF."
 
@@ -125,11 +121,14 @@ def mention(
 
 
 def class_phrase(
-    term: CategoryTerm | EventTerm | PairTerm, determiner: str | None = None
+    term: CategoryTerm | EventTerm | PairTerm,
+    determiner: str | None = None,
+    world: World | None = None,
 ) -> NounPhrase:
     """The noun phrase of a category term, with its relative clauses, of the event term of a
-    causal statement, or (stage c5a) of the pair term of a profile statement."""
-    return phrase_of(term, determiner)
+    causal statement (which needs ``world``, stage d1), or (stage c5a) of the pair term of a
+    profile statement."""
+    return phrase_of(term, determiner, world)
 
 
 def comparative_label(dimension: str, low: bool = False) -> str:
@@ -181,7 +180,7 @@ def plan_for(
         assert isinstance(proposition.subject, CategoryTerm | EventTerm | PairTerm)
         quantifier = proposition.quantifier
         determiner = None if bare or quantifier is None else WORD_OF[quantifier]
-        subject = class_phrase(proposition.subject, determiner)
+        subject = class_phrase(proposition.subject, determiner, facts.world)
         if proposition.profile:
             # a profile statement (stage c5a): the preposition with the bound pronoun, negated
             # for the asymmetric form ("are not above them")
@@ -207,7 +206,7 @@ def plan_for(
                     predicate.kind,
                     predicate.label,
                     predicate.value,
-                    them(proposition.subject.other_noun),
+                    them(proposition.subject.other_noun(facts.world)),
                 )
             return SentencePlan(subject, said, quantifier)
         if proposition.causal:
@@ -399,7 +398,7 @@ class RelativeClauses:
             depth > self.settings.max_depth
             or phrase.kind != INSTANCE_NP
             or phrase.pronoun
-            or phrase.place  # a place takes no relative clause in phase (c) (stage c4b)
+            or phrase.is_place(self.facts.world.sorts)  # a place takes no relative clause (c4b)
             or phrase.clause is not None
             or rng.random() >= self.settings.rate
         ):
@@ -599,19 +598,20 @@ class MentionRules:
         pole of the noun's category. None when no adjective or with-phrase states the value.
         For a place (stage c4b), the attribute is a place property or a place part."""
         row = self.row(instance)
-        if attribute.startswith(SCALAR_PREFIX) or attribute.startswith(PLACE_SCALAR_PREFIX):
+        if self.world.is_scalar(attribute):
             for side in ("HIGH", "LOW"):
                 pole = f"{attribute}.{side}"
                 if pole in self.facts.named and self.fits(row, Literal(pole), noun):
                     return Literal(pole)
             return None
-        if attribute.startswith(PLACE_PROPERTY_PREFIX) or attribute.startswith(PLACE_PART_PREFIX):
-            value = bool(self.world.place_column(attribute)[row])
-            if attribute.startswith(PLACE_PROPERTY_PREFIX):
-                return Literal(attribute) if value else None
-            return Literal(attribute, value)
-        value = bool(self.world.column(attribute)[row])
-        if attribute.startswith(PROPERTY_PREFIX):
+        # the table of the attribute's sort (stage d1): the places' for a place feature
+        column = (
+            self.world.place_column(attribute)
+            if self.world.sort_said_of(attribute) == PLACE_SORT
+            else self.world.column(attribute)
+        )
+        value = bool(column[row])
+        if is_property_feature(attribute):
             return Literal(attribute) if value else None
         return Literal(attribute, value)
 
@@ -619,12 +619,13 @@ class MentionRules:
         """Whether an instance satisfies a literal of a noun phrase headed by ``noun``. A pole
         is relative to the noun's category. A place literal (stage c4b) is read from the places
         table, ``row`` being the place's row."""
-        if literal.pole and literal.feature.startswith(PLACE_SCALAR_PREFIX):
+        place = self.world.sort_said_of(literal.feature) == PLACE_SORT  # by signature (d1)
+        if literal.pole and place:
             # a place pole (stage c4c), relative to the noun's category of places
             return bool(self.truth.place_pole_mask(literal.feature, noun)[0][row])
         if literal.pole:
             return bool(self.truth.pole_mask(literal.feature, noun)[0][row])
-        if literal.feature.startswith("PLACE"):
+        if place:
             return bool(self.world.place_column(literal.feature)[row]) == literal.positive
         value = bool(self.world.column(literal.feature)[row])
         return value == literal.positive
@@ -886,7 +887,7 @@ class Mentions:
         if phrase.determiner != "the" or phrase.noun is None:
             return phrase
         rules, settings = self.rules, self.rules.settings
-        pool = self.places if phrase.place else self.cast
+        pool = self.places if phrase.is_place(self.rules.world.sorts) else self.cast
         before, _ = rules.distinguish(phrase.referent, phrase.noun, pool, avoid)
         literals, _ = rules.distinguish(phrase.referent, phrase.noun, pool)
         chosen = list(literals)
@@ -920,7 +921,7 @@ class Mentions:
         noun phrase."""
         if phrase.kind != INSTANCE_NP or phrase.pronoun or phrase.determiner != "the":
             return None
-        pool = self.places if phrase.place else self.cast
+        pool = self.places if phrase.is_place(self.rules.world.sorts) else self.cast
         cast = pool if phrase.referent in pool else pool + (phrase.referent,)
         return self.rules.matches(phrase, cast) == [phrase.referent]
 

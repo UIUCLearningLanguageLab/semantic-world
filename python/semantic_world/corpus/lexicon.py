@@ -84,6 +84,10 @@ PLACE_IS = "place_is"
 PLACE_HAS = "place_has"
 PLACE_SCALAR = "place_scalar"
 PLACE_EVENT = "place_event"
+UNARY_EVENT = "event_unary"
+"""The concept type of a one-place event type's verb; a two-place event type's is ``event``
+and a category's ``event_category``. The interpreter reads the type to tell the verb's kind
+(stage d1)."""
 PLACE_PATIENT_PROJECTION = "place_patient_projection"
 PLACE_TYPES = (
     PLACE_CATEGORY,
@@ -315,7 +319,7 @@ def world_concepts(world: World) -> tuple[Concept, ...]:
     concepts += [Concept(f, "part", PART_NOUN, f) for f in world.features[PART_KIND]]
     concepts += [Concept(f, "state", ADJECTIVE, f) for f in world.fluents]
     concepts += [
-        Concept(f, "event_unary", INTRANSITIVE_VERB, f) for f in world.features[EVENT_TYPE1_KIND]
+        Concept(f, UNARY_EVENT, INTRANSITIVE_VERB, f) for f in world.features[EVENT_TYPE1_KIND]
     ]
     for concept_type, leaf in (("event", True), ("event_category", False)):
         for label in world.binary:

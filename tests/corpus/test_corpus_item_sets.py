@@ -297,7 +297,10 @@ def test_the_changes_and_the_size_are_settings(cases, runs) -> None:
     ]
     empty = runs("tiny", test_sets={"size": 0})
     assert [s.name for s in empty.test_sets] == list(ALL_SETS)
-    assert all(not s.pairs and s.stats()["true_items_seen_share"] is None for s in empty.test_sets)
+    world = empty.planner.world
+    assert all(
+        not s.pairs and s.stats(world)["true_items_seen_share"] is None for s in empty.test_sets
+    )
     with pytest.raises(ConfigError, match="test_sets.changes"):
         case.config(test_sets={"changes": ["tense"]})
 
@@ -520,7 +523,9 @@ def test_true_and_false_items_never_differ_in_format(runs, name, language) -> No
                 referents = {}
                 if record["document"] is not None:
                     referents = documents[record["document"]]["referents"]
-                parsed = proposition_of(parse_propositional(record["propositional"]), referents)
+                parsed = proposition_of(
+                    parse_propositional(record["propositional"]), corpus.planner.world, referents
+                )
                 assert parsed == item.proposition
                 if test_set.level == EVENT:
                     assert form["event"] is None and record["events"] == [form["scene"]]
@@ -973,7 +978,7 @@ def test_seen_says_whether_a_training_document_states_the_item(runs, name) -> No
             assert true.meta["seen"] is True
         seen[(test_set.level, true.meta["seen"])] += 1
     for test_set in corpus.test_sets:
-        stats = test_set.stats()
+        stats = test_set.stats(corpus.planner.world)
         count = sum(true.meta["seen"] for true, _ in test_set.pairs)
         assert stats == corpus.stats["test_sets"][test_set.name]
         assert stats["pairs"] == len(test_set.pairs) and stats["true_items_seen"] == count

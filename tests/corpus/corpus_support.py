@@ -202,7 +202,7 @@ class Case:
         from semantic_world.corpus.realize import Realizer
 
         config = self.config(**sections)
-        return Realizer(config, self.lexicon(**sections), Streams(config.seed))
+        return Realizer(config, self.lexicon(**sections), Streams(config.seed), self.world)
 
 
 # ---------------------------------------------------------------------------------------------

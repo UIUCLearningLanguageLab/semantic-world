@@ -431,7 +431,7 @@ class Planner:
         self.truth = Truth(config, self.world)
         self.facts = Facts(config, self.world, self.lexicon, self.truth)
         self.scene_generator = SceneGenerator(config, self.world)
-        self.realizer = Realizer(config, self.lexicon, self.streams)
+        self.realizer = Realizer(config, self.lexicon, self.streams, self.world)
         self.clauses = RelativeClauses(config, self.facts)
         self.rules = MentionRules(config, self.facts, self.streams)
         self.scenes: list[History] = []

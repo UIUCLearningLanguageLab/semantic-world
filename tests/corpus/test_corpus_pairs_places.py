@@ -379,7 +379,8 @@ def test_narratives_report_the_moves_and_the_acts(cases, runs, name) -> None:
                 for predication in phrase.clause.predications:
                     if predication.kind == PLACE_EVENT:
                         in_clauses += 1
-                        assert predication.object is not None and predication.object.place
+                        assert predication.object is not None
+                        assert predication.object.is_place(world.sorts)
             if sentence.section != EVENT_SECTION:
                 continue
             proposition = sentence.proposition
@@ -397,7 +398,7 @@ def test_narratives_report_the_moves_and_the_acts(cases, runs, name) -> None:
             assert kind in ("move", "act")
             narrated[kind] += 1
             target = plan.predication.object
-            assert target is not None and target.place and not target.pronoun
+            assert target is not None and target.is_place(world.sorts) and not target.pronoun
             assert target.noun in world.place_path(event.patient)
             assert oracle.event(sentence.logical_form, scenes[proposition.scene])
             assert sentence.readings == ("event",)
@@ -456,7 +457,7 @@ def test_result_sentences_state_pair_changes(cases, runs, name) -> None:
             # the plan says it with become and the preposition's object
             predication = sentence.plan.predication
             assert predication.become and predication.object is not None
-            assert predication.object.place == world.is_place(second)
+            assert predication.object.is_place(world.sorts) == world.is_place(second)
             assert sentence.readings == ("state",)
     assert found["new place"] > 0 and found["old place"] > 0
     # a pair change is a result sentence, and a pair state at a time point an initial state or
@@ -484,7 +485,7 @@ def test_places_are_referents(cases, runs, name) -> None:
         seen: set[str] = set()
         places = tuple(dict.fromkeys(q for scene in document.scenes for q in (scene.places or ())))
         for sentence in document.sentences:
-            if sentence.plan.subject.place:
+            if sentence.plan.subject.is_place(world.sorts):
                 assert sentence.section in (PLACE_DESCRIPTION, PLACE_COMPARATIVE)
                 assert sentence.proposition.level == INSTANCE
             for phrase in sentence.plan.noun_phrases():
@@ -493,7 +494,7 @@ def test_places_are_referents(cases, runs, name) -> None:
                 if phrase.kind != INSTANCE_NP or not world.is_place(phrase.referent):
                     continue
                 place = phrase.referent
-                assert phrase.place and not phrase.pronoun and phrase.clause is None
+                assert phrase.is_place(world.sorts) and not phrase.pronoun and phrase.clause is None
                 assert phrase.noun in world.place_path(place)
                 assert all(literal.feature.startswith("PLACE") for literal in phrase.restriction)
                 assert all(
@@ -512,7 +513,7 @@ def test_places_are_referents(cases, runs, name) -> None:
                     # mention is kept as it is, and counted (CG.43)
                     assert place in fitting
             for phrase, flag in zip(sentence.sentence.phrases, sentence.distinguished, strict=True):
-                if phrase.place and phrase.determiner == "the":
+                if phrase.is_place(world.sorts) and phrase.determiner == "the":
                     assert flag == (rules.matches(phrase, places) == [phrase.referent])
         # the referent labels number entities and places together, by first mention
         labels = list(document.referents)
@@ -677,7 +678,7 @@ def test_prepositional_predicates_in_the_six_clause_orders(cases) -> None:
     tiny = cases("tiny")
     plans = _tiny_plans()
     for name, plan in plans.items():
-        check_plan(plan)
+        check_plan(plan, tiny.world)
         assert glosses(_realize(tiny, plan)) == ENGLISH[name]
     for order, adposition in itertools.product(CLAUSE_ORDERS, ADPOSITIONS):
         grammar = {"word_order": {"clause": order, "adposition": adposition}}
@@ -689,7 +690,7 @@ def test_prepositional_predicates_in_the_six_clause_orders(cases) -> None:
             text = propositional(form)
             parsed = parse_propositional(text)
             assert parsed == formula(form)
-            assert proposition_of(parsed) == proposition
+            assert proposition_of(parsed, tiny.world) == proposition
             assert (sentence.events[0] is not None) == (name not in TIMELESS)
         if (order, adposition) in LOCATION_ORDERS:
             assert (
@@ -790,9 +791,9 @@ def test_pairs_between_entities_in_the_six_clause_orders(tmp_path: Path) -> None
     for order, adposition in itertools.product(CLAUSE_ORDERS, ADPOSITIONS):
         settings = {"grammar": {"word_order": {"clause": order, "adposition": adposition}}}
         config = corpus_config("data/world/tiny_pairs.yaml", **settings)
-        realizer = Realizer(config, lexicon, streams)
+        realizer = Realizer(config, lexicon, streams, world)
         for name, plan in plans.items():
-            check_plan(plan)
+            check_plan(plan, world)
             sentence = realizer.realize(plan, np.random.default_rng(0))
             read = interpret(
                 sentence.tree, lexicon, sentence.referents, sentence.events, None, None
@@ -803,7 +804,7 @@ def test_pairs_between_entities_in_the_six_clause_orders(tmp_path: Path) -> None
             form = logical_form(plan, plan.proposition(), {owl: "REF.1", mouse: "REF.2"}, 1.0)
             text = propositional(form)
             assert (
-                proposition_of(parse_propositional(text), {"REF.1": owl, "REF.2": mouse})
+                proposition_of(parse_propositional(text), world, {"REF.1": owl, "REF.2": mouse})
                 == plan.proposition()
             )
             if name == "near":
@@ -925,7 +926,7 @@ def test_plans_the_grammar_refuses(cases) -> None:
     }
     for what, plan in bad.items():
         with pytest.raises(GrammarError):
-            check_plan(plan)
+            check_plan(plan, tiny.world)
         with pytest.raises(GrammarError):
             realizer.realize(plan, rng)
         print(what)
@@ -1019,7 +1020,7 @@ def test_place_poles_tell_places_apart(cases, runs, name) -> None:
         places = tuple(dict.fromkeys(q for scene in document.scenes for q in (scene.places or ())))
         for sentence in document.sentences:
             for phrase, flag in zip(sentence.sentence.phrases, sentence.distinguished, strict=True):
-                if not phrase.place or phrase.determiner != "the":
+                if not phrase.is_place(world.sorts) or phrase.determiner != "the":
                     continue
                 place, noun = phrase.referent, phrase.noun
                 row = world.place_index[place]
@@ -1084,7 +1085,8 @@ def test_places_are_described(cases, runs, name) -> None:
             assert oracle.truth(sentence.logical_form) is True
             assert corpus.planner.truth.is_true(proposition)
             subject = sentence.plan.subject
-            assert subject.place and subject.determiner == "the" and subject.clause is None
+            assert subject.is_place(world.sorts) and subject.determiner == "the"
+            assert subject.clause is None
             assert label not in {literal.feature for literal in subject.restriction}
             if kind == MEMBER:
                 assert subject.noun != label
@@ -1120,7 +1122,8 @@ def test_places_are_compared(cases, runs, name) -> None:
             assert proposition.predicate.label in world.place_scalars
             plan = sentence.plan
             subject, target = plan.subject, plan.predication.object
-            assert subject.place and target is not None and target.place
+            assert subject.is_place(world.sorts) and target is not None
+            assert target.is_place(world.sorts)
             assert oracle.truth(sentence.logical_form) is True
             # the subject was first mentioned by the sentence before, the object earlier
             previous = document.sentences[index - 1]
@@ -1166,7 +1169,7 @@ def test_blocked_sentences_cover_place_events_and_skip_a_move_to_the_agents_own_
                 if not proposition.polarity:
                     assert oracle.place_at(scene, time, proposition.subject, location) != place
             assert sentence.plan.predication.object is not None
-            assert sentence.plan.predication.object.place
+            assert sentence.plan.predication.object.is_place(world.sorts)
     assert sum(kinds.values()) > 0, kinds
     # a negative sentence about a move needs a move with a literal beyond its compiled one
     # (the compiled literal alone blocks a move to the agent's own place, which is skipped);
@@ -1255,7 +1258,7 @@ def test_the_test_sets_hold_pair_location_same_and_place_event_items(cases, runs
                         b.predicate.kind == PLACE_EVENT and b.predicate.label != a.predicate.label
                     )
         if test_set.level == STATE:
-            stats = test_set.stats()["pairs_by_item_kind"]
+            stats = test_set.stats(world)["pairs_by_item_kind"]
             assert sum(stats.values()) == len(test_set.pairs)
             assert stats["location"] + stats["pair"] + stats["same"] == sum(
                 true.proposition.predicate.kind == PAIR_STATE for true, _ in test_set.pairs
@@ -1370,7 +1373,7 @@ def test_causal_statements_state_pair_literals_and_no_pair_condition(cases, runs
     assert any(label.startswith("SAME.") for label in labels)
     if name == "default":
         assert any(label.startswith("SOME.") for label in labels)
-    assert any(statement.subject.place for statement in statements)
+    assert any(statement.subject.place_event(corpus.planner.world) for statement in statements)
     for statement in statements:
         assert isinstance(statement.subject, EventTerm)
         assert not any(_carries(c.label) for c in statement.subject.condition)

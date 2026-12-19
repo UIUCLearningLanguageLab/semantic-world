@@ -238,7 +238,7 @@ def test_causal_statements_are_true_by_a_rereading_of_the_definition(cases, runs
     pool = [
         p
         for p in corpus.planner.facts.causal_statements()
-        if not p.predicate.pair_literal and not p.subject.place
+        if not p.predicate.pair_literal and not p.subject.place_event(world)
     ]
     about = [p for p in pool if world.event_types[p.subject.event_type].category]
     if name == "default":
@@ -310,7 +310,7 @@ def test_every_true_causal_statement_of_the_world_is_enumerated(cases, runs, nam
             p.predicate.kind,
         )
         for p in facts.causal_statements()
-        if not p.predicate.pair_literal and not p.subject.place
+        if not p.predicate.pair_literal and not p.subject.place_event(facts.world)
     }
     # a condition whose concept has no word makes no statement
     expected = {key for key in expected if all(label in facts.named for _, label, _ in key[4])}
@@ -573,14 +573,14 @@ def test_false_causal_items_are_false_under_nec_and_observed_marks_agree(cases, 
                 assert not a.subject.event_type.startswith("EVENTTYPE1.")
                 # the role swap never gives an item for a symmetric pair fluent or SAME (WM.41
                 # and WM.75), nor for a place event type, whose statements are about the agent
-                assert not a.subject.place
+                assert not a.subject.place_event(world)
                 label = a.predicate.label
                 assert not is_same_label(label)
                 if is_pair_label(label):
                     assert not world.pair_fluent_info[label].symmetric
-            elif test_set.change == EVENT_SWAP and a.subject.place:
+            elif test_set.change == EVENT_SWAP and a.subject.place_event(world):
                 # another place event type with a verb (stage c5b)
-                assert b.subject.place and b.subject.event_type in facts.place_verbs
+                assert b.subject.place_event(world) and b.subject.event_type in facts.place_verbs
             elif test_set.change == EVENT_SWAP:
                 info_a = world.event_types[a.subject.event_type]
                 info_b = world.event_types[b.subject.event_type]
@@ -633,7 +633,7 @@ def test_the_causal_sets_pair_every_statement_with_every_valid_false_item(runs, 
             by_group.setdefault((test_set.level, test_set.change, test_set.kind), []).append(
                 (true.proposition, false.proposition)
             )
-        stats = test_set.stats()
+        stats = test_set.stats(corpus.planner.world)
         assert stats["true_statements"] == len({t.meta["statement"] for t, _ in test_set.pairs})
     # every pair of a true statement and a valid false item is in a set, when the set is not
     # capped; a capped set holds a subset, in enumeration order
@@ -776,8 +776,10 @@ def test_descriptions_in_the_logical_form_and_the_rendering(runs, name) -> None:
             assert parsed_omitted == assertion(form, mode) == formula(form, mode, "omitted")
             assert write(parsed_omitted) == omitted
             names = document.referents if mode == "local" else None
-            assert proposition_of(parsed, names) == sentence.proposition
-            assert proposition_of(parsed_omitted, names) == sentence.proposition
+            assert proposition_of(parsed, corpus.planner.world, names) == sentence.proposition
+            assert (
+                proposition_of(parsed_omitted, corpus.planner.world, names) == sentence.proposition
+            )
             if isinstance(parsed[0], Described):
                 described += 1
                 assert marked.startswith("{") and "} " in marked
@@ -1077,7 +1079,7 @@ def test_readings_and_renderings_of_causal_sentences(runs) -> None:
         else:
             expected = "AFTER" if predicate.kind == EFFECT else "BEFORE"
         assert main.scope.operator == expected
-        assert proposition_of(parsed) == sentence.proposition
+        assert proposition_of(parsed, corpus.planner.world) == sentence.proposition
         assert Proposition.from_json(sentence.logical_form) == sentence.proposition
         operators[main.scope.operator] += 1
         record = sentence.sentence
@@ -1108,8 +1110,8 @@ def test_the_grammar_of_causal_statements(cases) -> None:
     def say(plan: SentencePlan, **settings) -> tuple[str, list]:
         config = tiny.config(**settings)
         lexicon = build_lexicon(config, world, Streams(config.seed))
-        realizer = Realizer(config, lexicon, Streams(config.seed))
-        check_plan(plan)
+        realizer = Realizer(config, lexicon, Streams(config.seed), world)
+        check_plan(plan, world)
         sentence = realizer.realize(plan, Streams(7).grammar)
         assert (
             interpret(sentence.tree, lexicon, sentence.referents, sentence.events, NEC_ALL) == plan
@@ -1117,9 +1119,9 @@ def test_the_grammar_of_causal_statements(cases) -> None:
         assert sentence.events == (None, None)
         return realizer.conceptual(sentence.tokens), list(readings(sentence.tree, lexicon, config))
 
-    agent = event_phrase_of(EventTerm(binary, AGENT), "all")
-    patient = event_phrase_of(EventTerm(binary, PATIENT))
-    sleeper = event_phrase_of(EventTerm(unary, AGENT))
+    agent = event_phrase_of(world, EventTerm(binary, AGENT), "all")
+    patient = event_phrase_of(world, EventTerm(binary, PATIENT))
+    sleeper = event_phrase_of(world, EventTerm(unary, AGENT))
     effect = Predication(EFFECT, fluent, True)
     cleared = Predication(EFFECT, fluent, False)
     needs = Predication(PRECONDITION, fluent, True)
@@ -1179,7 +1181,7 @@ def test_causal_plans_the_grammar_rejects(cases) -> None:
     bound = Predication(VERB, binary, True, things, EVENT_VARIABLE, PRESENT)
     subject = NounPhrase(CLASS_NP, "THING", "THING", None, (), RelativeClause((bound,)))
     good = SentencePlan(subject, Predication(EFFECT, fluent), NEC_ALL)
-    check_plan(good)
+    check_plan(good, world)
     bad = [
         SentencePlan(subject, Predication(EFFECT, fluent)),  # nec_all
         SentencePlan(subject, Predication(EFFECT, fluent), "most"),
@@ -1241,10 +1243,10 @@ def test_causal_plans_the_grammar_rejects(cases) -> None:
     ]
     for plan in bad:
         with pytest.raises(GrammarError):
-            check_plan(plan)
+            check_plan(plan, world)
     # a bound verb outside a causal statement
     with pytest.raises(GrammarError):
-        check_plan(SentencePlan(subject, Predication(CAN, unary), NEC_ALL))
+        check_plan(SentencePlan(subject, Predication(CAN, unary), NEC_ALL), world)
 
 
 def test_causal_propositions_the_truth_tests_reject(cases) -> None:
@@ -1325,11 +1327,12 @@ def test_the_function_word_before(cases, runs) -> None:
     assert len(request["function_words"]) == len(lexicon.function_lexemes)
 
 
-def test_the_renderings_of_the_specification_examples() -> None:
+def test_the_renderings_of_the_specification_examples(cases) -> None:
+    world = cases("tiny").world
     catch = "NEC(ALL(EVENT(EVENTVAR.1, EVENTTYPE2.1.2(VAR.1, VAR.2)), AFTER(EVENTVAR.1, BOOLFL.3(VAR.2))))"
     parsed = parse_propositional(catch)
     assert write(parsed) == catch
-    assert proposition_of(parsed) == Proposition(
+    assert proposition_of(parsed, world) == Proposition(
         CLASS,
         EventTerm("EVENTTYPE2.1.2", PATIENT),
         Predicate(EFFECT, "BOOLFL.3", value=True),
@@ -1337,7 +1340,7 @@ def test_the_renderings_of_the_specification_examples() -> None:
         NEC_ALL,
     )
     awake = "NEC(ALL(EVENT(EVENTVAR.1, EVENTTYPE2.1.2(VAR.1, VAR.2)), BEFORE(EVENTVAR.1, BOOLFL.1(VAR.1))))"
-    assert proposition_of(parse_propositional(awake)) == Proposition(
+    assert proposition_of(parse_propositional(awake), world) == Proposition(
         CLASS,
         EventTerm("EVENTTYPE2.1.2", AGENT),
         Predicate(PRECONDITION, "BOOLFL.1", value=True),
@@ -1347,7 +1350,7 @@ def test_the_renderings_of_the_specification_examples() -> None:
     cleared = (
         "NEC(ALL(EVENT(EVENTVAR.1, EVENTTYPE1.3(VAR.1)), AFTER(EVENTVAR.1, NOT BOOLFL.3(VAR.1))))"
     )
-    proposition = proposition_of(parse_propositional(cleared))
+    proposition = proposition_of(parse_propositional(cleared), world)
     assert proposition.subject == EventTerm("EVENTTYPE1.3", AGENT)
     assert proposition.predicate == Predicate(EFFECT, "BOOLFL.3", value=False)
     assert propositional(proposition.to_json()) == cleared
@@ -1355,11 +1358,11 @@ def test_the_renderings_of_the_specification_examples() -> None:
     furry = "{CATEGORY.1.3.2(REF.1) AND PROPERTY.12(REF.1)} PART.4(REF.1)"
     parsed = parse_propositional(furry)
     assert isinstance(parsed[0], Described) and len(parsed) == 2 and write(parsed) == furry
-    assert proposition_of(parsed, {"REF.1": "INSTANCE.1.3.2.5"}) == Proposition(
+    assert proposition_of(parsed, world, {"REF.1": "INSTANCE.1.3.2.5"}) == Proposition(
         "instance", "INSTANCE.1.3.2.5", Predicate("part", "PART.4")
     )
     legs = parse_propositional("PART.4(REF.1)")
-    assert len(legs) == 1 and proposition_of(legs) == proposition_of(parsed)
+    assert len(legs) == 1 and proposition_of(legs, world) == proposition_of(parsed, world)
 
 
 def test_the_tiny_corpus_holds_every_new_thing(runs) -> None:

@@ -316,7 +316,7 @@ def test_changed_marks_agree_with_the_history(cases, runs, name) -> None:
                 marks.append(changed)
             assert (test_set.kind == CHANGED) == any(marks)
             kinds[test_set.kind] += 1
-        stats = test_set.stats()
+        stats = test_set.stats(corpus.planner.world)
         assert stats["items_changed"] == sum(item.meta["changed"] for item in test_set.items)
     assert kinds[CHANGED] > 5 and kinds[UNCHANGED] > 5, kinds
 
@@ -614,7 +614,8 @@ def test_the_renderings_parse_back_and_the_trees_read_back(runs) -> None:
             text = sentence.propositional
             assert propositional(sentence.logical_form) == text
             parsed = parse_propositional(text)
-            assert proposition_of(parsed, document.referents) == sentence.proposition
+            world = corpus.planner.world
+            assert proposition_of(parsed, world, document.referents) == sentence.proposition
             assert Proposition.from_json(sentence.logical_form) == sentence.proposition
             operators[
                 text.split("(")[0] if " AND " not in text else text.split(" AND ")[-1].split("(")[0]
@@ -645,9 +646,9 @@ def test_the_grammar_of_timed_sentences(cases) -> None:
     def say(predication: Predication, **settings) -> tuple[str, list]:
         config = tiny.config(**settings)
         lexicon = build_lexicon(config, world, Streams(config.seed))
-        realizer = Realizer(config, lexicon, Streams(config.seed))
+        realizer = Realizer(config, lexicon, Streams(config.seed), world)
         plan = SentencePlan(subject, predication)
-        check_plan(plan)
+        check_plan(plan, world)
         sentence = realizer.realize(plan, Streams(7).grammar)
         assert interpret(sentence.tree, lexicon, sentence.referents, sentence.events) == plan
         return realizer.conceptual(sentence.tokens), list(readings(sentence.tree, lexicon, config))
@@ -725,7 +726,7 @@ def test_plans_about_time_points_the_grammar_rejects(cases) -> None:
     ]
     for predication in bad:
         with pytest.raises(GrammarError):
-            check_plan(SentencePlan(subject, predication))
+            check_plan(SentencePlan(subject, predication), world)
     # a relative clause is never about a time point
     from semantic_world.corpus.grammar import RelativeClause
 
@@ -735,7 +736,8 @@ def test_plans_about_time_points_the_grammar_rejects(cases) -> None:
             SentencePlan(
                 NounPhrase(INSTANCE_NP, mouse, world.instance_leaf[0], "the", clause=clause),
                 Predication(CAN, verb),
-            )
+            ),
+            world,
         )
 
 

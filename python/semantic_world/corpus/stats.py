@@ -542,10 +542,11 @@ def _causal(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
             "same": labels["same"],
             "some": labels["some"],
         },
-        "place_event_statements": sum(p.subject.place for p in statements),
+        "place_event_statements": sum(p.subject.place_event(planner.world) for p in statements),
         "pair_literal_sentences": len(pair_sentences),
         "place_event_sentences": sum(
-            isinstance(s.proposition.subject, EventTerm) and s.proposition.subject.place
+            isinstance(s.proposition.subject, EventTerm)
+            and s.proposition.subject.place_event(planner.world)
             for s in sentences
         ),
         "pair_entries": pair_entries,
@@ -652,7 +653,7 @@ def _tokens(planner: Planner, documents: Sequence[Document]) -> tuple[dict[str, 
     return {"count": int(sum(counts.values())), "by_pos": dict(by_pos)}, frequencies
 
 
-def _mentions(documents: Sequence[Document]) -> dict[str, Any]:
+def _mentions(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
     kinds: Counter = Counter()
     place_kinds: Counter = Counter()
     undistinguished = place_undistinguished = 0
@@ -661,7 +662,7 @@ def _mentions(documents: Sequence[Document]) -> dict[str, Any]:
             for phrase, mark in zip(sentence.sentence.phrases, sentence.distinguished, strict=True):
                 if phrase.kind != INSTANCE_NP:
                     continue
-                if phrase.place:
+                if phrase.is_place(planner.world.sorts):
                     # a mention of a place (stage c4b), never a pronoun
                     place_kinds[str(phrase.determiner)] += 1
                     place_undistinguished += mark is False
@@ -754,12 +755,12 @@ def corpus_stats(
         "quantifiers": _quantifiers(documents),
         "tokens": tokens,
         "ambiguity": ambiguity,
-        "mentions": _mentions(documents),
+        "mentions": _mentions(planner, documents),
         "scenes": _scenes(planner),
         "propositions": {"distinct": len(propositions)},
         "lexicon": planner.lexicon.stats(),
         "rule_statements": dict(planner.facts.rule_report),
         "cooccurrence": cooccurrence(planner, documents),
-        "test_sets": {test_set.name: test_set.stats() for test_set in test_sets},
+        "test_sets": {test_set.name: test_set.stats(planner.world) for test_set in test_sets},
         "lexeme_frequencies": frequencies,
     }

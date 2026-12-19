@@ -199,9 +199,10 @@ from semantic_world.corpus.propositions import (
 from semantic_world.corpus.readings import readings
 from semantic_world.corpus.realize import as_json
 from semantic_world.corpus.renderings import TIMED_OPERATORS, propositional
-from semantic_world.corpus.world import PLACE_PREFIX, SAME_PREFIX
+from semantic_world.corpus.world import World
 from semantic_world.world.history import History
 from semantic_world.world.runtime import RANGE
+from semantic_world.world.sorts import PLACE_SORT
 
 PREDICATE = "predicate"
 SUBJECT = "subject"
@@ -273,15 +274,16 @@ ITEM_KINDS = ("boolean", "numeric", "pair", "location", "same")
 fluent, a numeric pole, a pair between entities, a location, or ``SAME``."""
 
 
-def item_kind(proposition: Proposition) -> str:
-    """The kind of a state item's proposition, one of ``ITEM_KINDS``."""
+def item_kind(world: World, proposition: Proposition) -> str:
+    """The kind of a state item's proposition, one of ``ITEM_KINDS``: a ``SAME`` state by its
+    computed fact, a location by the pair symbol's signature (stage d1)."""
     predicate = proposition.predicate
     if predicate.kind != PAIR_STATE:
         return "numeric" if predicate.numeric else "boolean"
     label = predicate.label
-    if label.startswith(SAME_PREFIX):
+    if world.is_same_literal(label) is not None:
         return "same"
-    if isinstance(predicate.patient, str) and predicate.patient.startswith(PLACE_PREFIX):
+    if world.signature(label)[1] == PLACE_SORT:
         return "location"
     return "pair"
 
@@ -501,9 +503,10 @@ def _role_swappable(facts: Facts, predicate: Predicate) -> bool:
     location's second argument is a place, and SAME is symmetric by its meaning)."""
     world = facts.world
     label = predicate.label
-    if world.is_same_literal(label) is not None or world.is_location_fluent(label):
-        return False
-    return not world.pair_fluent_info[label].symmetric
+    signature = world.signature(label)
+    # the two arguments are of one sort (never a location, whose second argument is a place),
+    # and the declared profile is not symmetric (never SAME, declared symmetric: stage d1)
+    return signature[0] == signature[1] and not world.symmetric(label)
 
 
 def _causal_candidates(facts: Facts, proposition: Proposition, change: str) -> list[Proposition]:
@@ -545,7 +548,7 @@ def _causal_candidates(facts: Facts, proposition: Proposition, change: str) -> l
             return []
         return [dataclasses.replace(proposition, subject=subject.unconditional)]
     if change == EVENT_SWAP:
-        if subject.place:
+        if subject.place_event(world):
             # another place event type with a verb (stage c5b): the place event types are flat
             return [
                 dataclasses.replace(proposition, subject=dataclasses.replace(subject, event_type=e))
@@ -561,7 +564,7 @@ def _causal_candidates(facts: Facts, proposition: Proposition, change: str) -> l
             and world.event_types[e].level == info.level
         ]
     if change == ROLE:
-        if subject.place:
+        if subject.place_event(world):
             return []  # a statement about a place event type is about its agent alone
         if world.event_types[subject.event_type].arity < 2:
             return []
@@ -665,10 +668,12 @@ def changes_for(proposition: Proposition, facts: Facts | None = None) -> tuple[s
             changes.append(ROLE)
         return (*changes, OBJECT)
     if isinstance(proposition.subject, EventTerm):
+        if facts is None:
+            raise ValueError("the changes of a causal statement need the facts (the world)")
         changes = [PREDICATE, POLARITY, EVENT_SWAP]
-        if not proposition.subject.event_type.startswith("EVENTTYPE1.") and not (
-            proposition.subject.place
-        ):
+        if facts.world.event_kind(proposition.subject.event_type) == VERB:
+            # a role swap needs two participants of one sort (stage d1): never a one-place
+            # event type, and never a place event type, whose patient is a place
             changes.append(ROLE)
         if proposition.subject.condition:
             changes.append(CONDITION)
@@ -977,7 +982,9 @@ class ItemSet:
         """The items in file order: each true item, then its false item."""
         return tuple(item for pair in self.pairs for item in pair)
 
-    def stats(self) -> dict[str, Any]:
+    def stats(self, world: World) -> dict[str, Any]:
+        """The set's figures for ``stats.yaml``; ``world`` tells a state item's kind by the
+        sorts (stage d1)."""
         seen = sum(true.meta["seen"] for true, _ in self.pairs)
         record = {
             "pairs": len(self.pairs),
@@ -994,7 +1001,7 @@ class ItemSet:
             record["pairs_by_changed_item"] = {kind: by_item[kind] for kind in CHANGED_ITEMS}
             # the pairs by the kind of their true item (stage c4c): a Boolean fluent, a numeric
             # pole, a pair between entities, a location, or SAME
-            by_kind = Counter(item_kind(true.proposition) for true, _ in self.pairs)
+            by_kind = Counter(item_kind(world, true.proposition) for true, _ in self.pairs)
             record["pairs_by_item_kind"] = {kind: by_kind[kind] for kind in ITEM_KINDS}
         if self.level in (EVENT, ABLE_NOW):
             record["place_event_pairs"] = sum(

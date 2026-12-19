@@ -89,6 +89,7 @@ import polars as pl
 import yaml
 
 from semantic_world.world.fixtures import BruteEvent, BruteForce, BrutePairs
+from semantic_world.world.sorts import PLACE_SORT, Sorts
 
 THING = "THING"
 PLACE_EVENT_TYPE = "place_event_type"
@@ -120,6 +121,10 @@ class Oracle:
         self.row = {label: i for i, label in enumerate(self.labels)}
         self.n = len(self.labels)
         self.symbols = {s["label"]: s for s in self.record["symbols"]}
+        # the sorts and the signatures (stage d1): the one reading of what is a place and what
+        # an entity, in place of the oracle's own tables
+        self.sorts = Sorts.from_record(self.record["sorts"])
+        self.signatures = {label: tuple(s["signature"]) for label, s in self.symbols.items()}
         self.rules = {r["output"]: r for r in self.record["rules"]}
         self.literals = self.record["literals"]
         self.event_types = {e["label"]: e for e in self.record["event_types"]}
@@ -149,10 +154,20 @@ class Oracle:
         # initial places are the location columns of entities.csv, named by the fluent
         pair_symbols = [s for s in self.record["symbols"] if s["kind"] == "pair_fluent"]
         self.pair_fluents = [s["label"] for s in pair_symbols]
-        self.symmetric = {s["label"] for s in pair_symbols if s["symmetry"] == "symmetric"}
-        self.location_fluents = [s["label"] for s in pair_symbols if s.get("total")]
+        # the declared symmetry (stage d1): of the pair fluents and of the computed SAME facts
+        self.symmetric = {
+            s["label"]
+            for s in self.record["symbols"]
+            if s["kind"] in ("pair_fluent", "computed") and s["symmetry"] == "symmetric"
+        }
+        self.location_fluents = [
+            s["label"] for s in pair_symbols if self.signatures[s["label"]][1] == PLACE_SORT
+        ]
         self.place_event_types = [
-            e["label"] for e in self.record["event_types"] if e["kind"] == PLACE_EVENT_TYPE
+            e["label"]
+            for e in self.record["event_types"]
+            if len(self.signatures[e["label"]]) == 2
+            and self.signatures[e["label"]][1] == PLACE_SORT
         ]
         # Columns: free features and scalars from entities.csv; derived features and one-place
         # capacities by the brute-force evaluator; patient capacities from capacities.csv.
@@ -269,22 +284,58 @@ class Oracle:
 
     # Sets of rows ----------------------------------------------------------------------------
 
+    def class_sort(self, category: str) -> str:
+        """The sort a class-level term ranges over (stage d1): by the declared category
+        prefixes of the sorts, their generic nouns, and their comparison roots."""
+        found = self.sorts.sort_of_generic_noun(category)
+        if found is None and self.sorts.is_comparison_root(category):
+            found = self.sorts.sort_of_label(category)
+        if found is None:
+            found = self.sorts.category_sort(category)
+        if found is None:
+            raise ValueError(f"{category} is not a category of any sort")
+        return found
+
     def is_place_category(self, category: str) -> bool:
-        """Whether a label is a category of places (stage c5b), by the place tree."""
-        return category in self.place_parent
+        """Whether a label is a category of places (stage c5b), by the declared category prefix
+        of the place sort (stage d1)."""
+        return self.sorts.category_sort(category) == PLACE_SORT
+
+    def is_place(self, instance: str) -> bool:
+        """Whether an instance label is a place's, by the declared instance prefix (stage d1)."""
+        return self.sorts.instance_sort(instance) == PLACE_SORT
+
+    def sort_said_of(self, label: str) -> str:
+        """The sort a predicate's label is said of (stage d1): a patient capacity's event type's
+        patient, a symbol's first argument, a pole's dimension's, or a category's sort."""
+        if label.startswith("CANBE."):
+            return self.signatures[label[len("CANBE.") :]][-1]
+        if label in self.signatures:
+            return self.signatures[label][0]
+        dimension = label.rsplit(".", 1)[0]
+        if dimension in self.signatures:
+            return self.signatures[dimension][0]
+        return self.class_sort(label)
+
+    def _is_pole(self, name: str) -> bool:
+        """Whether a restriction literal is a scalar pole of any sort (``SCALARDIM.1.HIGH``,
+        ``PLACESCALARDIM.2.LOW``)."""
+        dimension, _, side = name.rpartition(".")
+        return side in ("HIGH", "LOW") and self.symbols.get(dimension, {}).get("kind") in (
+            "scalar",
+            "place_scalar",
+        )
 
     def below(self, category: str) -> np.ndarray:
-        if category in (THING, ENTITY):
-            return np.ones(self.n, dtype=bool)
-        if category == EVERYPLACE or self.is_place_category(category):
+        sort = self.class_sort(category)
+        root = self.sorts.is_generic_noun(category) or self.sorts.is_comparison_root(category)
+        if sort == PLACE_SORT:
             # a mask over the places (stage c5b)
             return np.array(
-                [
-                    category == EVERYPLACE or category in self.place_path(q)
-                    for q in self.place_labels
-                ],
-                dtype=bool,
+                [root or category in self.place_path(q) for q in self.place_labels], dtype=bool
             )
+        if root:
+            return np.ones(self.n, dtype=bool)
         return np.array([category in self.path[label] for label in self.labels], dtype=bool)
 
     def place_pole(self, pole: str, comparison: np.ndarray, z: float | None = None) -> np.ndarray:
@@ -321,7 +372,7 @@ class Oracle:
             for literal in term["restriction"]:
                 positive = not literal.startswith("not ")
                 name = literal.removeprefix("not ")
-                if name.startswith("PLACESCALARDIM."):
+                if self._is_pole(name):
                     keep &= self.place_pole(name, below, z)
                 else:
                     keep &= self.place_column(name) == int(positive)
@@ -329,7 +380,7 @@ class Oracle:
         for literal in term["restriction"]:
             positive = not literal.startswith("not ")
             name = literal.removeprefix("not ")
-            if name.startswith("SCALARDIM."):
+            if self._is_pole(name):
                 keep &= self.pole(name, below, z)
             else:
                 keep &= self.column[name] == int(positive)
@@ -968,7 +1019,9 @@ class Oracle:
             return False
         if kind == "pair_some":
             return entry["role"] == role
-        if kind == "pair_same" or pair_fluent in self.symmetric:
+        # the declared symmetry (stage d1): the pair fluent's, or the SAME fact's own
+        label = f"SAME.{pair_fluent}" if kind == "pair_same" else pair_fluent
+        if label in self.symmetric:
             return role in (entry["first"], entry["second"])
         return entry["first"] == role
 
@@ -1287,20 +1340,19 @@ class Oracle:
         category of entities; a category of places is the agent of nothing."""
         subject, predicate = form["subject"], form["predicate"]
         kind, label = predicate["kind"], predicate["label"]
-        place = self.is_place_category(subject["category"])
+        subject_sort = self.class_sort(subject["category"])
         if kind in ("event_type1", "event_type2", "place_event_type"):
-            if place:
+            # the roles by the event type's signature (stage d1)
+            signature = self.signatures[label]
+            if subject_sort != signature[0]:
                 return False
-            if kind == "event_type1":
+            if len(signature) == 1:
                 return True
-            patient_is_place = self.is_place_category(predicate["patient"]["category"])
-            return patient_is_place == (kind == "place_event_type")
-        about_a_place = label.startswith(("PLACE", "CANBE.PLACEEVENTTYPE."))
+            return self.class_sort(predicate["patient"]["category"]) == signature[1]
+        said_of = self.sort_said_of(label)
         if kind == "comparative":
-            return (
-                place == about_a_place == self.is_place_category(predicate["patient"]["category"])
-            )
-        return place == about_a_place
+            return subject_sort == said_of == self.class_sort(predicate["patient"]["category"])
+        return subject_sort == said_of
 
     def _class_comparison(self, form: dict[str, Any]) -> bool | None:
         """A class-level comparison (a pole of the category's mean against its comparison class,
@@ -1320,7 +1372,7 @@ class Oracle:
         if kind == "comparison":
             scalar, side = predicate["label"].rsplit(".", 1)
             comparison = predicate["class"]
-            top = EVERYPLACE if place else ENTITY
+            top = self.sorts[self.class_sort(category)].comparison_root
             if comparison != top and comparison not in self.ancestors(category):
                 return None
             z = form.get("z", self.z)  # a form without a recorded z is judged at the oracle's
@@ -1397,9 +1449,11 @@ class Oracle:
 
     def place_path(self, place: str) -> list[str]:
         """The categories of places a place is below, from its label (``PLACE.1.2.1`` is below
-        ``PLACECATEGORY.1.2`` and ``PLACECATEGORY.1``), independently of the world's tables."""
+        ``PLACECATEGORY.1.2`` and ``PLACECATEGORY.1``), independently of the world's tables; the
+        prefix is the place sort's declared category prefix (stage d1)."""
         numbers = place.split(".")[1:-1]
-        return ["PLACECATEGORY." + ".".join(numbers[: k + 1]) for k in range(len(numbers))]
+        prefix = self.sorts[PLACE_SORT].category_prefix
+        return [f"{prefix}." + ".".join(numbers[: k + 1]) for k in range(len(numbers))]
 
     def place_column(self, label: str) -> np.ndarray:
         """A place feature's or a place scalar's values over the places, from ``places.csv`` and
@@ -1425,15 +1479,13 @@ class Oracle:
             value = predicate["label"] in path
         elif kind == "comparison":
             comparison = predicate["class"]
-            if comparison != "EVERYPLACE" and comparison not in path:
+            root = self.sorts[PLACE_SORT].comparison_root  # EVERYPLACE, by the sorts (d1)
+            if comparison != root and comparison not in path:
                 return None
             scalar, side = predicate["label"].rsplit(".", 1)
             values = self.place_column(scalar).astype(float)
             rows = np.array(
-                [
-                    comparison == "EVERYPLACE" or comparison in self.place_path(q)
-                    for q in self.place_labels
-                ]
+                [comparison == root or comparison in self.place_path(q) for q in self.place_labels]
             )
             mean, sd = values[rows].mean(), values[rows].std()
             z = form.get("z", self.z)
@@ -1445,7 +1497,7 @@ class Oracle:
                 value = values[row] <= mean - z * sd
         elif kind == "comparative":
             other = predicate["patient"]["instance"]
-            if other == subject or not form["polarity"] or other not in self.place_labels:
+            if other == subject or not form["polarity"] or not self.is_place(other):
                 return None
             values = self.place_column(predicate["label"]).astype(float)
             first, second = values[row], values[self.place_labels.index(other)]
@@ -1458,7 +1510,7 @@ class Oracle:
 
     def _instance(self, form: dict[str, Any]) -> bool | None:
         subject, predicate = form["subject"]["instance"], form["predicate"]
-        if subject in self.place_labels:
+        if self.is_place(subject):
             return self._place(form)
         row, kind = self.row[subject], predicate["kind"]
         path = self.path[subject]

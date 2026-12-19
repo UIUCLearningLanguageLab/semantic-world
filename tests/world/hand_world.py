@@ -79,14 +79,32 @@ from pathlib import Path
 from typing import Any
 
 from semantic_world.world.fixtures import fixture_record, write_fixture
+from semantic_world.world.sorts import world_sorts
 
 FOLDER = Path("tests/fixtures/world")
 
 A, B, C = "INSTANCE.1.1.1", "INSTANCE.1.1.2", "INSTANCE.1.2.1"
 
 
+def signature_of(kind, arity):
+    """The signature of a symbol (stage d1): a place for the place features and scalars, an
+    entity and a place for a place event type, entities otherwise."""
+    if kind in ("place_property", "place_part", "place_scalar"):
+        return ["place"]
+    if kind == "place_event_type":
+        return ["entity", "place"]
+    return ["entity"] * arity
+
+
 def sym(label, kind, derived=False, fluent=False, arity=1, rate=None):
-    record = {"label": label, "kind": kind, "derived": derived, "fluent": fluent, "arity": arity}
+    record = {
+        "label": label,
+        "kind": kind,
+        "derived": derived,
+        "fluent": fluent,
+        "arity": arity,
+        "signature": signature_of(kind, arity),
+    }
     if fluent:
         record["initial_rate"] = rate
     return record
@@ -100,6 +118,7 @@ def numsym(label, drift):
         "derived": False,
         "fluent": True,
         "arity": 1,
+        "signature": ["entity"],
         "range": [0.0, 1.0],
         "initial": {"kind": "fixed", "value": 0.0},
         "drift": drift,
@@ -115,10 +134,28 @@ def pairsym(label, symmetry, functional, total=False):
         "derived": False,
         "fluent": True,
         "arity": 2,
+        "signature": ["entity", "place" if total else "entity"],
         "symmetry": symmetry,
         "functional": functional,
         "total": total,
         "initial_rate": None if total else 0.0,
+    }
+
+
+def samesym(pair_fluent):
+    """``SAME`` on a functional pair fluent as a declared computed fact (stage d1, WM.79): form
+    1 (partners related) with identity as the relation, two entities, symmetric."""
+    return {
+        "label": f"SAME.{pair_fluent}",
+        "kind": "computed",
+        "derived": True,
+        "fluent": True,
+        "arity": 2,
+        "signature": ["entity", "entity"],
+        "symmetry": "symmetric",
+        "functional": False,
+        "total": False,
+        "rule": {"form": "partners_related", "pair_fluent": pair_fluent, "relation": None},
     }
 
 
@@ -279,6 +316,7 @@ def et(
 DEFINITION = {
     "version": 1,
     "rule_set_id": "",
+    "sorts": world_sorts(True).record(),
     "symbols": [
         sym("PROPERTY.1", "property"),
         sym("PROPERTY.2", "property", derived=True),
@@ -300,6 +338,7 @@ DEFINITION = {
         pairsym("PAIRFL.1", "symmetric", False),
         pairsym("PAIRFL.2", "asymmetric", False),
         pairsym("PAIRFL.3", "symmetric", True),
+        samesym("PAIRFL.3"),
         sym("BOOLFL.4", "fluent", derived=True, fluent=True),
         sym("EVENTTYPE2.2", "event_type", arity=2),
         sym("EVENTTYPE2.3", "event_type", arity=2),
@@ -307,6 +346,7 @@ DEFINITION = {
         sym("EVENTTYPE2.5", "event_type", arity=2),
         sym("EVENTTYPE2.6", "event_type", arity=2),
         pairsym("PAIRFL.4", "general", True, total=True),
+        samesym("PAIRFL.4"),
         sym("EVENTTYPE2.7", "event_type", arity=2),
         sym("PLACEPROPERTY.1", "place_property"),
         sym("PLACEEVENTTYPE.1", "place_event_type", arity=2),

@@ -249,6 +249,7 @@ def test_the_symbols_carry_the_profiles_and_are_hashed(pairs_world: WorldResult)
             "symmetry": fluent.symmetry,
             "functional": fluent.functional,
             "total": False,
+            "signature": ["entity", "entity"],  # stage d1
             "initial_rate": fluent.initial_rate,
         }
     # the pair fluent symbols follow the numeric fluents and precede the event types
@@ -1153,11 +1154,15 @@ def test_the_loader_validates_pair_records(pairs_folder: Path) -> None:
     broken = json.loads(json.dumps(record))
     symbol = next(s for s in broken["symbols"] if s["label"] == "PAIRFL.1")
     symbol["total"] = True
+    # stage d1: a total pair fluent goes toward places, which its signature must say
+    with pytest.raises(DefinitionError, match="signature .* between individuals of one sort"):
+        runtime_definition(rehash(broken), entities, places, pairs)
+    symbol["signature"] = ["entity", "place"]
     with pytest.raises(DefinitionError, match="general and functional"):
         runtime_definition(rehash(broken), entities, places, pairs)
     broken = json.loads(json.dumps(record))
     symbol = next(s for s in broken["symbols"] if s["label"] == "PAIRFL.3")
-    symbol.update({"total": True, "symmetry": "general"})
+    symbol.update({"total": True, "symmetry": "general", "signature": ["entity", "place"]})
     with pytest.raises(DefinitionError, match="initial rate"):
         runtime_definition(rehash(broken), entities, places, pairs)
     symbol["initial_rate"] = None

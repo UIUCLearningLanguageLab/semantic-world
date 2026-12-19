@@ -83,6 +83,7 @@ from semantic_world.world.event_file import EventFile, ExplicitEventType
 from semantic_world.world.fluents import Fluents
 from semantic_world.world.numeric import NumericFluents, drawn, empty_numeric
 from semantic_world.world.pair_fluents import PairFluent, PairFluents, empty_pair_fluents
+from semantic_world.world.sorts import ENTITY_SORT
 from semantic_world.world.statics import StaticWorld
 from semantic_world.world.streams import WorldStreams
 
@@ -191,6 +192,15 @@ class EventType:
     @property
     def roles(self) -> tuple[str, ...]:
         return ROLES[: self.arity]
+
+    @property
+    def signature(self) -> tuple[str, ...]:
+        """The sorts of the arguments (stage d1): entities in every role."""
+        return (ENTITY_SORT,) * self.arity
+
+    @property
+    def role_sorts(self) -> dict[str, str]:
+        return dict(zip(self.roles, self.signature, strict=True))
 
     @property
     def kind(self) -> str:
@@ -392,7 +402,7 @@ def compiled_literals(effect: Effect, fluent: PairFluent) -> list[PairLiteral]:
         return []
     assert effect.second is not None
     found: list[PairLiteral] = []
-    if fluent.total:
+    if fluent.location:
         return [
             PairLiteral(PAIR_KIND, fluent.label, effect.role, effect.second, False, MOVE_ORIGIN)
         ]
@@ -1071,7 +1081,7 @@ class _Dynamics:
                 self.pair_stats["pair_literals_redrawn"] += 1
                 self.pair_stats["pair_literals_redrawn_implied"] += 1
                 continue
-            if literal.kind == PAIR_SAME and fluent.total:
+            if literal.kind == PAIR_SAME and fluent.location:
                 self.pair_stats["same_location_replacements"] += 1
             return literal
         return None
@@ -1801,9 +1811,9 @@ class _Dynamics:
                 where,
                 f"{lit.key}: SAME needs a functional pair fluent, and {fluent.label} is not",
             )
-        from semantic_world.world.definition import location_literal_problem
+        from semantic_world.world.definition import pair_literal_sort_problem
 
-        problem = location_literal_problem(lit, fluent.total, False)
+        problem = pair_literal_sort_problem(lit, fluent, et.role_sorts)
         if problem is not None:
             raise ConfigError(source, where, f"{lit.key} {problem}")
 
@@ -1830,18 +1840,20 @@ class _Dynamics:
         assert effect.second is not None
         self._check_role(source, where, et, effect.second, effect.key)
         fluent = self.pair_fluents[effect.fluent]
-        if fluent.total:
+        from semantic_world.world.definition import pair_effect_sort_problem
+
+        problem = pair_effect_sort_problem(effect, fluent, et.role_sorts)
+        if problem is not None:
             raise ConfigError(
                 source,
                 where,
-                f"{effect.text} "
+                f"{effect.text} {problem}"
                 + (
-                    "writes the location fluent"
-                    if effect.value
-                    else "deletes a pair of the location fluent"
-                )
-                + f" {fluent.label}; only a move (a place_event_types entry of kind move) "
-                f"writes a location fluent, and nothing deletes a pair of it",
+                    "; only a move (a place_event_types entry of kind move) writes a location "
+                    "fluent, and nothing deletes a pair of it"
+                    if fluent.location
+                    else ""
+                ),
             )
         if effect.condition and effect.value and (fluent.asymmetric or fluent.functional):
             raise ConfigError(
@@ -2348,7 +2360,7 @@ class _Dynamics:
             if any(
                 isinstance(lit, PairLiteral)
                 and lit.kind == PAIR_SAME
-                and self.pair_fluents[lit.pair_fluent].total
+                and self.pair_fluents[lit.pair_fluent].location
                 for lit in draft.precondition
             ):
                 continue
@@ -2903,13 +2915,11 @@ def _check_pair_effect(
     assert effect.second is not None
     if effect.second not in et.roles:
         raise ValueError(f"{et.label}: the effect {effect.text} uses a role it has not")
-    if fluent.total:
-        raise ValueError(
-            f"{et.label}: the effect {effect.text} writes a location fluent, which moves alone "
-            f"write"
-            if effect.value
-            else f"{et.label}: the effect {effect.text} deletes a pair of a location fluent"
-        )
+    from semantic_world.world.definition import pair_effect_sort_problem
+
+    problem = pair_effect_sort_problem(effect, fluent, et.role_sorts)
+    if problem is not None:
+        raise ValueError(f"{et.label}: the effect {effect.text} {problem}")
     key = pair_effect_key(effect, fluent)
     if key in effect_keys:
         raise ValueError(f"{et.label}: two effects write {effect.key}")

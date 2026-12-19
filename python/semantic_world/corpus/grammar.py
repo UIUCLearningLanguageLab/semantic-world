@@ -156,20 +156,14 @@ from semantic_world.corpus.propositions import (
 from semantic_world.corpus.world import (
     FLUENT_PREFIX,
     PAIR_PREFIX,
-    PLACE_CATEGORY_PREFIX,
-    PLACE_EVENT_PREFIX,
-    PLACE_PART_PREFIX,
-    PLACE_PATIENT_CAPACITY_PREFIX,
-    PLACE_PREFIX,
-    PLACE_PROPERTY_PREFIX,
-    PLACE_SCALAR_PREFIX,
     PROPERTY_PREFIX,
     SAME_PREFIX,
-    SCALAR_PREFIX,
     SOMEPLACE,
     THING,
+    World,
 )
 from semantic_world.world.runtime import RANGE
+from semantic_world.world.sorts import PLACE_SORT, Sorts
 
 CLASS_NP = "class"
 INSTANCE_NP = "instance"
@@ -183,14 +177,6 @@ OBJECT_QUANTIFIERS = ("some", "no")
 """The determiner words of a quantified object of a preposition (stage c5a, WM.55): "near some
 things" says ``SOME`` of the pair fluent, and "near no things" its negation."""
 CLAUSE_KINDS = (CAN, VERB, PLACE_EVENT, PROJECTION, MEMBER)
-PLACE_FEATURE_PREFIXES = (
-    PLACE_PROPERTY_PREFIX,
-    PLACE_PART_PREFIX,
-    PLACE_CATEGORY_PREFIX,
-    PLACE_SCALAR_PREFIX,
-)
-"""The concepts that are said of a place (stage c4c): its properties, parts, categories, and
-poles."""
 """The predicates a relative clause can hold, apart from the negated PROPERTY literals of the
 restriction. A positive PROPERTY literal, a scalar pole, and a PART literal are never in a
 relative clause: they are adjectives and with-phrases. A pair state (stage c4b) is never in one
@@ -234,21 +220,28 @@ class NounPhrase:
         is that participant's generic noun, ``THING`` or ``SOMEPLACE``."""
         return self.kind == CLASS_NP and self.noun is None
 
-    @property
-    def place(self) -> bool:
-        """Whether the phrase mentions a place (stage c4b): a referent of the kind ``instance``
-        whose label is a place's. A place is introduced with ``a`` and mentioned later with
-        ``the``, named by a category of places, told apart by place features, and never a
-        pronoun; it takes no relative clause."""
-        return self.kind == INSTANCE_NP and self.referent.startswith(PLACE_PREFIX)
+    def sort(self, sorts: Sorts) -> str | None:
+        """The sort of what the phrase refers to (stage d1), by the declared prefixes and
+        generic nouns of the sorts: an instance's by its instance prefix, a class-level
+        phrase's by its category prefix or its generic noun; None for a label of no sort."""
+        if self.kind == INSTANCE_NP:
+            return sorts.instance_sort(self.referent)
+        found = sorts.sort_of_generic_noun(self.referent)
+        return found if found is not None else sorts.category_sort(self.referent)
 
-    @property
-    def place_category(self) -> bool:
+    def is_place(self, sorts: Sorts) -> bool:
+        """Whether the phrase mentions a place (stage c4b): a referent of the kind ``instance``
+        of the place sort. A place is introduced with ``a`` and mentioned later with ``the``,
+        named by a category of places, told apart by place features, and never a pronoun; it
+        takes no relative clause."""
+        return self.kind == INSTANCE_NP and self.sort(sorts) == PLACE_SORT
+
+    def is_place_category(self, sorts: Sorts) -> bool:
         """Whether the phrase is a class-level noun phrase about a category of places (stage
-        c5b): the subject of a class-level fact about places, or the object of a place event
-        type in a relation fact ("owls can go to deserts"). It takes place features as its
-        modifiers, and no relative clause."""
-        return self.kind == CLASS_NP and self.referent.startswith(PLACE_CATEGORY_PREFIX)
+        c5b), by the declared category prefix of the place sort: the subject of a class-level
+        fact about places, or the object of a place event type in a relation fact ("owls can
+        go to deserts"). It takes place features as its modifiers, and no relative clause."""
+        return self.kind == CLASS_NP and sorts.category_sort(self.referent) == PLACE_SORT
 
     @property
     def negated(self) -> tuple[Literal, ...]:
@@ -630,12 +623,11 @@ def quantified_things(some: bool) -> NounPhrase:
     return NounPhrase(CLASS_NP, THING, THING, "some" if some else "no")
 
 
-def event_kind(event_type: str) -> str:
-    """The predicate kind of the verb that names the events of an event type: a one-place
-    event type, a place event type (stage c5a), or a two-place event type or category."""
-    if event_type.startswith("EVENTTYPE1."):
-        return CAN
-    return PLACE_EVENT if event_type.startswith(PLACE_EVENT_PREFIX) else VERB
+def event_kind(world: World, event_type: str) -> str:
+    """The predicate kind of the verb that names the events of an event type, by its signature
+    (stage d1): a one-place event type, a place event type (stage c5a), or a two-place event
+    type or category."""
+    return world.event_kind(event_type)
 
 
 def pair_phrase_of(term: PairTerm, determiner: str | None = None) -> NounPhrase:
@@ -678,14 +670,14 @@ def _things_under(condition: tuple[Condition, ...], role: str, noun: str = THING
     return NounPhrase(CLASS_NP, noun, noun, None, literals, clause)
 
 
-def event_phrase_of(term: EventTerm, determiner: str | None = None) -> NounPhrase:
+def event_phrase_of(world: World, term: EventTerm, determiner: str | None = None) -> NounPhrase:
     """The subject noun phrase of a causal statement: the generic noun with "all" or bare, and
     a relative clause naming the events of the term's event type, in which the head is the
     agent (a subject relative: "things that catch things", "things that sleep") or the patient
     (an object relative: "things that things catch"). The condition of a conditional statement
     (stage b3b) goes on the head (its static literals as modifiers, its fluent literals as
     ``before`` predications joined to the subject relative) and on the other participant."""
-    kind = event_kind(term.event_type)
+    kind = event_kind(world, term.event_type)
     head = _things_under(term.condition, term.role)
     other_role = AGENT if term.role == PATIENT else PATIENT
     if term.role == PATIENT:
@@ -697,7 +689,11 @@ def event_phrase_of(term: EventTerm, determiner: str | None = None) -> NounPhras
             )
         clause = RelativeClause((bound,), _things_under(term.condition, other_role))
     else:
-        target = _things_under(term.condition, other_role, term.other_noun) if kind != CAN else None
+        target = (
+            _things_under(term.condition, other_role, term.other_noun(world))
+            if kind != CAN
+            else None
+        )
         bound = Predication(kind, term.event_type, True, target, EVENT_VARIABLE, PRESENT)
         before = head.clause.predications if head.clause is not None else ()
         clause = RelativeClause((bound, *before))
@@ -726,12 +722,17 @@ def condition_adjective(label: str) -> bool:
     )
 
 
-def phrase_of(term: CategoryTerm | EventTerm, determiner: str | None = None) -> NounPhrase:
+def phrase_of(
+    term: CategoryTerm | EventTerm, determiner: str | None = None, world: World | None = None
+) -> NounPhrase:
     """The class-level noun phrase of a category term. Its clauses make one relative clause: an
     object relative for a clause with an agent category, and a subject relative otherwise. An
-    event term gives the subject of a causal statement."""
+    event term gives the subject of a causal statement, and needs ``world`` for the sort of its
+    other participant (stage d1)."""
     if isinstance(term, EventTerm):
-        return event_phrase_of(term, determiner)
+        if world is None:
+            raise GrammarError("the phrase of an event term needs the world: its signatures")
+        return event_phrase_of(world, term, determiner)
     if isinstance(term, PairTerm):
         return pair_phrase_of(term, determiner)
     clause: RelativeClause | None = None
@@ -767,15 +768,16 @@ def _depth(phrase: NounPhrase | None) -> int:
 # ---------------------------------------------------------------------------------------------
 
 
-def check_plan(plan: SentencePlan) -> None:
+def check_plan(plan: SentencePlan, world: World) -> None:
     """Stop with a :class:`GrammarError` when a plan is not one the grammar realizes. The
-    planner makes only plans that pass."""
+    planner makes only plans that pass. ``world`` supplies the sorts and signatures (stage d1),
+    which tell a place from an entity and a place event type from an event type."""
     subject, predication = plan.subject, plan.predication
     if subject.kind == CLASS_NP and predication.event is not None:
         raise GrammarError("an event is about an instance, not about a category")
     if plan.causal:
-        _check_causal(plan)
-        _check_phrase(subject, CLASS, top=True, causal=True)
+        _check_causal(plan, world)
+        _check_phrase(subject, CLASS, world, top=True, causal=True)
         return
     if plan.profile:
         _check_profile(plan)
@@ -799,9 +801,9 @@ def check_plan(plan: SentencePlan) -> None:
             )
     elif plan.quantifier is not None:
         raise GrammarError("only a class-level sentence has a quantifier")
-    _check_phrase(subject, plan.level, top=True)
-    _check_place_subject(plan)
-    _check_predication(predication, subject, plan.level, in_clause=False)
+    _check_phrase(subject, plan.level, world, top=True)
+    _check_place_subject(plan, world)
+    _check_predication(predication, subject, plan.level, world, in_clause=False)
     if predication.kind == MEMBER and predication.label == subject.noun:
         raise GrammarError(
             f"the subject is already named as a {subject.noun}: name it by another category"
@@ -816,10 +818,10 @@ def check_plan(plan: SentencePlan) -> None:
     if predication.kind == COMPARISON and predication.numeric and predication.time is None:
         raise GrammarError("a numeric pole is stated at a time point of a scene")
     if predication.kind == COMPARATIVE:
-        _check_comparative(plan)
+        _check_comparative(plan, world)
 
 
-def _check_place_subject(plan: SentencePlan) -> None:
+def _check_place_subject(plan: SentencePlan, world: World) -> None:
     """A place is the subject of an instance-level sentence about its own static features alone
     (stage c4c, Jon's ruling 3 of WM.73): a place property or part, membership in a category of
     places, a place pole, or a comparative with another place on a place scalar. It is never the
@@ -827,9 +829,12 @@ def _check_place_subject(plan: SentencePlan) -> None:
     sentence; and a place feature is said of a place, never of an entity."""
     subject, predication = plan.subject, plan.predication
     label = predication.label
-    about_a_place = label.startswith(PLACE_FEATURE_PREFIXES)
-    capacity = predication.kind == PROJECTION and label.startswith(PLACE_PATIENT_CAPACITY_PREFIX)
-    if subject.place_category:
+    sorts = world.sorts
+    # what the predicate is said of, by the signatures (stage d1); a pair state's first
+    # argument is an entity, so a pair state is never about a place here
+    about_a_place = world.sort_said_of(label) == PLACE_SORT
+    capacity = predication.kind == PROJECTION and about_a_place
+    if subject.is_place_category(sorts):
         # a category of places (stage c5b) is the subject of a class-level sentence about the
         # features of places alone: a place property or part, a place patient capacity,
         # membership in a category of places, a place pole, or a comparative with another
@@ -843,11 +848,13 @@ def _check_place_subject(plan: SentencePlan) -> None:
                 "place scalar"
             )
         target = predication.object
-        if predication.kind == COMPARATIVE and (target is None or not target.place_category):
+        if predication.kind == COMPARATIVE and (
+            target is None or not target.is_place_category(sorts)
+        ):
             raise GrammarError("a category of places is compared with a category of places")
         return
-    if not subject.place:
-        if (about_a_place and predication.kind != PAIR_STATE) or capacity:
+    if not subject.is_place(sorts):
+        if about_a_place:
             raise GrammarError(f"{label} is said of a place, and the subject is an entity")
         return
     if plan.level != INSTANCE or predication.time is not None or predication.event is not None:
@@ -861,11 +868,11 @@ def _check_place_subject(plan: SentencePlan) -> None:
             "pole, or a comparative on a place scalar"
         )
     target = predication.object
-    if predication.kind == COMPARATIVE and (target is None or not target.place):
+    if predication.kind == COMPARATIVE and (target is None or not target.is_place(sorts)):
         raise GrammarError("a place is compared with another place")
 
 
-def _check_comparative(plan: SentencePlan) -> None:
+def _check_comparative(plan: SentencePlan, world: World) -> None:
     """A comparative: the comparative form of a pole adjective, a positive polarity, an object
     of the subject's kind (an instance with an instance, a plain category with a plain
     category), and no time point; a numeric comparative (stage b3b) compares two instances at
@@ -873,12 +880,9 @@ def _check_comparative(plan: SentencePlan) -> None:
     subject, predication = plan.subject, plan.predication
     target = predication.object
     label = predication.label
-    # a scalar pole, a numeric pole, or (stage c4c) a place pole, for a comparative of places
-    scalar = (
-        label.startswith(SCALAR_PREFIX)
-        or label.startswith(PLACE_SCALAR_PREFIX)
-        or is_numeric(label)
-    )
+    # a scalar pole of any sort (stage c4c: a place pole for a comparative of places; stage
+    # d1: by the sorts), or a numeric pole
+    scalar = world.is_scalar_pole(label) or is_numeric(label)
     if not scalar or label.rsplit(".", 1)[1] not in (HIGH, LOW):
         raise GrammarError("a comparative is the comparative form of a pole adjective")
     if not predication.polarity:
@@ -908,7 +912,7 @@ def _check_comparative(plan: SentencePlan) -> None:
         raise GrammarError("a thing is not compared with itself")
 
 
-def _check_causal(plan: SentencePlan) -> None:
+def _check_causal(plan: SentencePlan, world: World) -> None:
     """A causal statement: the generic noun with one event-bound relative clause, ``nec_all``,
     said with "all" or bare, and an effect or a precondition with no object, no event, and no
     time point. The subject's modifiers and ``before`` predications, and those of the other
@@ -941,7 +945,7 @@ def _check_causal(plan: SentencePlan) -> None:
     clause = subject.clause
     assert clause is not None
     bound = bound_predication(clause)
-    kind = event_kind(term.event_type)
+    kind = event_kind(world, term.event_type)
     if bound.kind != kind or bound.event != EVENT_VARIABLE:
         raise GrammarError(
             "the relative clause of a causal statement names the events of a one-place, a "
@@ -956,7 +960,7 @@ def _check_causal(plan: SentencePlan) -> None:
     if kind == CAN:
         if other is not None or clause.object_relative:
             raise GrammarError("a one-place event type has an agent only")
-    elif other is None or other.kind != CLASS_NP or other.referent != term.other_noun:
+    elif other is None or other.kind != CLASS_NP or other.referent != term.other_noun(world):
         raise GrammarError(
             "the other participant of the event of a causal statement is the generic noun, of "
             "places for a place event type"
@@ -984,7 +988,7 @@ def _check_causal(plan: SentencePlan) -> None:
                     "the relative clause of a causal statement holds the bound verb and the "
                     "before predications of its fluent or numeric condition"
                 )
-    if subject != event_phrase_of(term, subject.determiner):
+    if subject != event_phrase_of(world, term, subject.determiner):
         raise GrammarError(
             "the condition of a causal statement is said in one way: static literals as "
             "modifiers, fluent and numeric literals with before, each on its role's noun phrase"
@@ -1074,9 +1078,13 @@ def _check_profile(plan: SentencePlan) -> None:
         raise GrammarError("a profile statement is timeless")
 
 
-def _check_phrase(phrase: NounPhrase, level: str, top: bool = False, causal: bool = False) -> None:
+def _check_phrase(
+    phrase: NounPhrase, level: str, world: World, top: bool = False, causal: bool = False
+) -> None:
     """``causal`` says the phrase is in a causal statement, whose class-level relative clauses
-    may hold ``before`` predications (a fluent condition, stage b3b)."""
+    may hold ``before`` predications (a fluent condition, stage b3b). ``world`` tells the sort
+    of the phrase's referent and of its modifiers (stage d1)."""
+    sorts = world.sorts
     if phrase.kind not in (CLASS_NP, INSTANCE_NP):
         raise GrammarError(f"unknown kind of noun phrase {phrase.kind!r}")
     if (phrase.kind == CLASS_NP) != (level == CLASS):
@@ -1102,33 +1110,33 @@ def _check_phrase(phrase: NounPhrase, level: str, top: bool = False, causal: boo
             raise GrammarError("a pronoun takes no determiner, modifier, or relative clause")
     elif phrase.determiner not in INSTANCE_DETERMINERS:
         raise GrammarError(f"an instance is mentioned with a or the, not {phrase.determiner!r}")
-    if phrase.place:
+    if phrase.is_place(sorts):
         # a mention of a place (stage c4b): named by a category of places, told apart by place
         # features, never a pronoun, and without a relative clause
-        if phrase.noun is None or not phrase.noun.startswith("PLACECATEGORY."):
+        if phrase.noun is None or sorts.category_sort(phrase.noun) != PLACE_SORT:
             raise GrammarError("a place is mentioned by a category of places, never by a pronoun")
         if phrase.clause is not None:
             raise GrammarError("a place takes no relative clause in phase (c)")
         for literal in phrase.restriction:
-            if not literal.feature.startswith("PLACE"):
+            if world.sort_said_of(literal.feature) != PLACE_SORT:
                 raise GrammarError(
                     f"{literal.feature} is not a place feature: a place is told apart by its "
                     "own features"
                 )
-    elif phrase.place_category:
+    elif phrase.is_place_category(sorts):
         # a category of places (stage c5b): restricted by place features, and never by a
         # relative clause
         if phrase.clause is not None:
             raise GrammarError("a category of places takes no relative clause")
         for literal in phrase.restriction:
-            if not literal.feature.startswith("PLACE"):
+            if world.sort_said_of(literal.feature) != PLACE_SORT:
                 raise GrammarError(
                     f"{literal.feature} is not a place feature: a category of places is "
                     "restricted by place features"
                 )
     elif phrase.kind == INSTANCE_NP or phrase.referent != SOMEPLACE:
         for literal in phrase.restriction:
-            if literal.feature.startswith("PLACE"):
+            if world.sort_said_of(literal.feature) == PLACE_SORT:
                 raise GrammarError(
                     f"{literal.feature} is a place feature: an entity, or a category of "
                     "entities, is described by its own features"
@@ -1160,29 +1168,31 @@ def _check_phrase(phrase: NounPhrase, level: str, top: bool = False, causal: boo
             or predication.object is not None
         ):
             raise GrammarError("an object relative has one verb, whose patient is the head noun")
-        _check_phrase(clause.agent, level, causal=causal)
+        _check_phrase(clause.agent, level, world, causal=causal)
         _check_predication(
-            predication, clause.agent, level, in_clause=True, gap=True, causal=causal
+            predication, clause.agent, level, world, in_clause=True, gap=True, causal=causal
         )
         return
     for predication in clause.predications:
-        _check_predication(predication, phrase, level, in_clause=True, causal=causal)
+        _check_predication(predication, phrase, level, world, in_clause=True, causal=causal)
 
 
 def _check_predication(
     predication: Predication,
     subject: NounPhrase,
     level: str,
+    world: World,
     in_clause: bool,
     gap: bool = False,
     causal: bool = False,
 ) -> None:
     kind = predication.kind
+    sorts = world.sorts
     if in_clause and causal and predication.bound:
         # the verb of a causal statement's subject, checked by _check_causal; its object is the
         # other participant, which may carry a condition (stage b3b)
         if predication.object is not None:
-            _check_phrase(predication.object, level, causal=True)
+            _check_phrase(predication.object, level, world, causal=True)
         return
     if in_clause and causal and kind == PRECONDITION:
         # a fluent or numeric condition of a conditional causal statement, "that are asleep
@@ -1244,20 +1254,29 @@ def _check_predication(
         target = predication.object
         if target is None or target.kind != INSTANCE_NP:
             raise GrammarError("a pair state has an object: an instance or a place")
-        if subject.place:
+        if subject.is_place(sorts):
             raise GrammarError("the first argument of a pair state is an entity")
         if target.referent == subject.referent:
             raise GrammarError("a thing is never in a pair with itself")
-        if predication.label.startswith(SAME_PREFIX) and target.place:
-            # SAME relates two entities with the same partner (stage c4c, WM.73)
-            raise GrammarError("the object of a SAME preposition is an entity")
+        # the object's sort is the pair symbol's second argument (stage d1): an entity for a
+        # pair fluent between entities and for SAME (stage c4c, WM.73), a place for a location
+        wanted = world.signature(predication.label)[1]
+        if target.sort(sorts) != wanted:
+            if wanted != PLACE_SORT and world.is_same_literal(predication.label) is not None:
+                raise GrammarError("the object of a SAME preposition is an entity")
+            raise GrammarError(
+                f"the object of {predication.label} is "
+                f"{'an' if wanted[0] in 'aeiou' else 'a'} {wanted}"
+            )
     if kind == PLACE_EVENT:
         target = predication.object
-        if not gap and (target is None or not (target.place or target.place_category)):
+        if not gap and (
+            target is None or not (target.is_place(sorts) or target.is_place_category(sorts))
+        ):
             raise GrammarError(
                 "the object of a place event type is a place, or a category of places"
             )
-        if subject.place or subject.place_category:
+        if subject.is_place(sorts) or subject.is_place_category(sorts):
             raise GrammarError("the agent of a place event type is an entity")
     if kind == STATE_KIND and is_numeric(predication.label):
         if not predication.become:
@@ -1316,6 +1335,6 @@ def _check_predication(
             "only a report of an event, or a sentence about a time point, has a tense"
         )
     if predication.object is not None:
-        _check_phrase(predication.object, level, causal=causal)
+        _check_phrase(predication.object, level, world, causal=causal)
     if kind != COMPARISON and predication.standard is not None:
         raise GrammarError("only a class-level pole names a comparison class")

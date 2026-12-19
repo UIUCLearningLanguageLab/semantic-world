@@ -287,9 +287,8 @@ def test_relation_facts_about_place_event_types_agree_with_the_oracle(cases, nam
     assert stated
     for fact in stated:
         assert oracle.truth(form_of(fact)) is True
-        assert proposition_of(parse_propositional(_rendering(facts, fact))) == dataclasses.replace(
-            fact, grounding=None
-        )
+        parsed = proposition_of(parse_propositional(_rendering(facts, fact)), world)
+        assert parsed == dataclasses.replace(fact, grounding=None)
 
 
 def _rendering(facts, proposition: Proposition) -> str:
@@ -414,7 +413,9 @@ def test_documents_about_places_and_pair_fluents(cases, runs, name) -> None:
                         form = json.loads(json.dumps(sentence.logical_form))
                         assert oracle.truth(form) is True, form
                         assert (
-                            proposition_of(parse_propositional(sentence.propositional))
+                            proposition_of(
+                                parse_propositional(sentence.propositional), planner.world
+                            )
                             == proposition
                         )
                 assert not proposition.profile
@@ -448,7 +449,8 @@ def test_documents_about_places_and_pair_fluents(cases, runs, name) -> None:
                 sentence.plan.predication.standard,
             )
             assert read == sentence.plan and read.proposition() == proposition
-            assert proposition_of(parse_propositional(sentence.propositional)) == proposition
+            parsed = proposition_of(parse_propositional(sentence.propositional), planner.world)
+            assert parsed == proposition
             sections[kind, sentence.section] += 1
             subject, predicate = proposition.subject, proposition.predicate
             if place_category:
@@ -629,7 +631,7 @@ def test_the_profile_sets_and_their_observed_marks(worlds, name) -> None:
     for set_name, test_set in sets.items():
         made = [(t.proposition, f.proposition) for t, f in test_set.pairs]
         assert made == expected[set_name], set_name
-        assert test_set.stats()["true_statements"] == len({t for t, _ in made})
+        assert test_set.stats(case.world)["true_statements"] == len({t for t, _ in made})
         for true, false in test_set.pairs:
             assert true.input["document"] is None and false.input["document"] is None
             assert oracle.truth(true.input["logical_form"]) is True
