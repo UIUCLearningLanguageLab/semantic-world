@@ -1,0 +1,59 @@
+# The word bank
+
+Specification, December 18, 2026. Written in the planning conversation of phase (d), for handoff to Claude Code. **Not yet built.** Decided by Jon as ruling 17 of phase (d), logged as WM.93 (`docs/specs/WORLD_PHASE_D.md`, "Decisions"). It changes two sections of `docs/specs/WORDFORM_PIPELINE.md`, "Layer 1: word forms" and "Sound–meaning assignment", whose notes point here. It is stage **wb** of phase (d): built in parallel with the world stages, and before stage d8.
+
+## What changes, and why
+
+Today each corpus's word-form run makes a pool of `wordforms.count` forms and assigns them to the corpus's lexemes. The pool depends on the count, so a change of count gives nearly every lexeme another word (with 64 in place of 60, 57 of the 58 tiny content lexemes got another word, stage c5b). Every phase that adds words then either reshuffles every word or works against a full budget.
+
+The sound rules are orthogonal to the world and to the corpus. So the forms are made once, in a **word bank**, and each corpus draws from it. What is about the corpus stays per corpus: which concepts get words, how sound is tied to meaning, and the order of the function words by frequency.
+
+## The bank
+
+- **What it holds.** `bank.count` content forms (default 10,000), the short forms for function words, and the affixes, made by the existing generator of layer 1 and of the closed-class forms, from the same sound settings (syllable weights, stress, onsets and rimes, rejections, the IPA table).
+- **One bank per sound system.** A bank's identity, `bank_id`, is the SHA-256 hash of its sound settings, its seed, and its generator's version. A language with another phonology (no consonant clusters, tones) is another bank. A corpus's word-form run names the bank it uses, and its outputs record the `bank_id`.
+- **Prefix stability.** The bank is generated in a fixed order, so that the first `n` forms of a bank of any larger count are the bank of count `n`. A study that needs more forms raises the count without changing any earlier form.
+- **Tags.** Each form carries its properties in `bank/words.csv`: the phonemes (ARPABET and IPA), the spelling, the syllable count, the stress pattern, the first sound and its class (consonant or vowel), the length in phonemes, and the flags of the existing statistics. An assignment can filter and weight by them.
+- **Where it lives.** `runs/wordforms/banks/<bank_id>/` (ignored by git), with `bank.yaml` (the settings and the identity), `words.csv`, `short_forms.csv`, `affixes.csv`, and `derived.csv`.
+
+## Derived entries
+
+A form built from a bank form by a rule is a **derived entry**: an inflected form today, and later a derived word or a member of a word family (on the language to-do list). Each derived entry records its parent form, its operation (an affix and its position, or a later rule), and its result. The same parent and the same operation always give the same result. A derived entry that collides with a bank form or another derived entry is an error that names both. Derived entries are added to `derived.csv` as corpora need them, and are synthesized and cached like any form.
+
+## Assignment
+
+- **Stable by label.** In the `arbitrary` mode (the default), each concept's word is drawn from the bank by a draw keyed to the concept's label: the stream part `assign:<label>` of the bank's seed draws candidate indices until it finds a form that no other lexeme of the corpus holds and that passes the corpus's checks (for example, that it can take the affixes its part of speech needs). Adding or removing a lexeme then changes no other lexeme's word, and two corpora that share a concept give it the same word, when no collision intervenes.
+- **The other modes** (`target_correlation`, `branch_markers`, `acoustic_mapping`) choose among bank forms as they choose among pool forms today. They optimize over the whole set of lexemes, so their stability holds for one set of lexemes, not across sets. The stated property is the arbitrary mode's.
+- **Function words** keep their order by frequency in the corpus (WM.76 (4)); the most frequent half take the bank's short forms, in the bank's order. The to-do items on a noisy relation of frequency and length, and on forms stable across corpora, stay open.
+- **Affixes** come from the bank's affixes.
+
+## Audio and embeddings
+
+- **Once per form, lazily.** A form is synthesized, for each speaker and token of a run's settings, the first time any corpus uses it, and the clips are stored in the existing audio cache (`runs/wordforms/cache/`, keyed by a hash of the phonemes and the synthesis settings). Every later run reads them. The front ends and the fixed embeddings (HuBERT and the others that need no training) are cached per token the same way.
+- **Learned encoders** trained on a study's own audio stay per run, as now.
+- **The acoustic mapping** changes a form's recordings by its meaning, so its clips are cached under the mapping's settings and never shared with unmapped runs.
+
+## Configuration
+
+A word-form configuration gains `bank: {count: 10000, seed: 1}` beside its sound settings, and drops `wordforms.count`. `data/wordforms/corpus_tiny.yaml` and `corpus_default.yaml` name the same bank.
+
+## Determinism
+
+The bank is a function of its settings, its seed, and the generator's version. The keyed assignment is a function of the bank, the concept labels, and the corpus's checks. Every corpus's words, given a bank, are independent of the order and the number of its other lexemes in the arbitrary mode.
+
+## Migration
+
+Every word of every corpus changes once, when the bank arrives. The tiny and default word forms are remade from the bank; the snapshot of figures and the guides' figures are rewritten by their commands; `docs/guides/WORDFORMS.md` describes the bank. No later phase changes an existing word by adding a lexeme.
+
+## Acceptance
+
+- Prefix stability: the bank of count 5,000 equals the first 5,000 forms of the bank of count 10,000.
+- Label stability: removing a lexeme from the tiny corpus's request changes no other lexeme's word; adding a new concept changes no existing word.
+- Two corpora that share a concept give it the same word (the tiny and default corpora, on their shared function and generic concepts, and on any shared content concept).
+- No two lexemes of a corpus share a form; no derived entry collides.
+- The bank's forms follow the configured sound rules: the statistics of layer 1 (syllable and stress distributions, phonotactic checks) hold of the bank within sampling margins stated from the configuration.
+- A second run of a corpus synthesizes nothing new; its run time is recorded in the guides.
+
+## Not in this change
+
+Part-of-speech shape preferences, derivational morphology, and word families with drift, each a later use of the tags and the derived entries (on the language to-do list).

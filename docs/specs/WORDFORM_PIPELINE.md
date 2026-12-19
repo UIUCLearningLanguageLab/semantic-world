@@ -47,6 +47,8 @@ Tokens of function words and inflected forms extend their labels the same way: `
 
 ## Layer 1: word forms
 
+**Note (December 18, 2026).** The word bank (`docs/specs/WORD_BANK.md`, stage wb of phase (d), WM.93), not yet built, will change this section: the forms are made once, in a bank shared by every corpus, and each corpus's lexemes are assigned bank forms by a draw keyed to their labels.
+
 ### English source
 
 The English source is the CMU Pronouncing Dictionary (CMUdict), in ARPAbet with stress marks.
@@ -267,6 +269,8 @@ Two example scripts go in `examples/`, as plumbing demonstrations rather than ex
 - `wordforms_contrastive.py`: a CLIP-style model that aligns token sound embeddings with meaning vectors, such as the taxonomy generator's category vectors, under an arbitrary assignment of words to meanings. The script reports retrieval accuracy for held-out speakers and for novel words.
 
 ## Sound–meaning assignment
+
+**Note (December 18, 2026).** The word bank (`docs/specs/WORD_BANK.md`, stage wb of phase (d), WM.93), not yet built, will change this section: the forms are made once, in a bank shared by every corpus, and each corpus's lexemes are assigned bank forms by a draw keyed to their labels.
 
 Stage 7 assigns word forms to meanings. The meanings are any table of IDs with binary feature vectors, such as the taxonomy generator's `categories_generative.csv`. Which meanings receive words is set in the configuration. The default is every category.
 
