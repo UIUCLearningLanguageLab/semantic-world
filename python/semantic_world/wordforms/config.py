@@ -19,6 +19,19 @@ import yaml
 
 from semantic_world.wordforms.labels import word_label, word_number
 
+
+def real_word_slot(index: int, share: float) -> bool:
+    """Whether the form at ``index`` of a bank is a real English word, for a share ``share`` of
+    real words: slot ``i`` is real when ``floor((i + 1) share)`` exceeds ``floor(i share)``, so
+    that every prefix of ``n`` forms holds exactly ``floor(n share)`` real words at positions
+    that never move when the bank grows (:mod:`semantic_world.wordforms.generate`)."""
+    if share <= 0:
+        return False
+    if share >= 1:
+        return True
+    return math.floor((index + 1) * share + 1e-9) > math.floor(index * share + 1e-9)
+
+
 SEED_MAX = 2**64 - 1
 
 SOURCES = ("pseudowords", "english", "mixed")
@@ -52,6 +65,14 @@ DEFAULT_PRETRAINED_LAYER = 8
 """The default layer of a pretrained model: the best HuBERT base layer for telling words apart
 across speakers in the stage 4 layer sweep."""
 DEVICES = ("auto", "cpu", "cuda", "mps")
+DEFAULT_BANK_DIR = "runs/wordforms/banks"
+"""Where the word banks live (``bank.dir``). The tests point it at a folder of their own."""
+DEFAULT_BANK_COUNT = 10_000
+"""The content forms of a bank (``bank.count``, ``docs/specs/WORD_BANK.md``)."""
+DEFAULT_POOL = 500
+"""The forms of the bank that a run draws on beyond the keyed draw (``wordforms.pool``): the
+content words of a run without a request, and the forms that the assignment modes which
+optimize over a set of lexemes choose among."""
 
 LEARNED_KINDS = ("contrastive", "cpc")
 TRAINING_TOKENS = ("clean", "all")
@@ -79,10 +100,43 @@ class ConfigError(ValueError):
 
 
 @dataclass(frozen=True)
+class BankConfig:
+    """The word bank a run draws from (``docs/specs/WORD_BANK.md``): its size, its seed, and
+    its folder. The bank's forms are a function of the run's sound settings (``wordforms`` and
+    the closed-class shapes), the seed, and the generator's version; the counts extend a bank
+    in place, so they take no part in its identity."""
+
+    count: int
+    """The content forms of the bank."""
+    seed: int
+    dir: str
+    """The folder that holds the banks, one subfolder per bank identity."""
+    short_forms: int
+    """The most short forms of each shape class (two phonemes, three phonemes) the bank holds for
+    function words; the bank holds fewer when the rules leave no more."""
+    suffixes: int
+    prefixes: int
+    """The affixes the bank holds, by position."""
+
+    def resolved(self) -> dict[str, Any]:
+        return {
+            "count": self.count,
+            "seed": self.seed,
+            "dir": self.dir,
+            "short_forms": self.short_forms,
+            "affixes": {"suffixes": self.suffixes, "prefixes": self.prefixes},
+        }
+
+
+@dataclass(frozen=True)
 class WordformsConfig:
     source: str
     mixed_proportion_english: float
-    count: int
+    pool: int
+    """The forms of the bank a run draws on beyond the keyed draw: a run without a request takes
+    the first ``pool`` forms as its content words, and the assignment modes that optimize over
+    a set of lexemes (target correlation, branch markers) choose among the first ``pool``
+    forms. Not a sound setting: it takes no part in the bank's identity."""
     syllables: dict[int, float]
     """Syllable counts and their probabilities, normalized to sum to 1, in ascending order."""
     initial_stress_probability: float
@@ -97,19 +151,31 @@ class WordformsConfig:
     the sound patterns are learned from."""
 
     @property
-    def english_count(self) -> int:
-        """How many of the words are real English words."""
+    def english_share(self) -> float:
+        """The share of the bank's forms that are real English words: 1 for ``english``,
+        ``mixed_proportion_english`` for ``mixed``, and 0 for pseudowords."""
         if self.source == "english":
-            return self.count
+            return 1.0
         if self.source == "mixed":
-            return _round_half_up(self.mixed_proportion_english * self.count)
-        return 0
+            return self.mixed_proportion_english
+        return 0.0
+
+    def english_count(self, count: int) -> int:
+        """How many of the first ``count`` forms of a bank are real English words."""
+        return sum(real_word_slot(i, self.english_share) for i in range(count))
+
+    def sound_settings(self) -> dict[str, Any]:
+        """The settings that shape the forms: everything but ``pool``. Part of a bank's
+        identity."""
+        settings = self.resolved()
+        del settings["pool"]
+        return settings
 
     def resolved(self) -> dict[str, Any]:
         return {
             "source": self.source,
             "mixed_proportion_english": self.mixed_proportion_english,
-            "count": self.count,
+            "pool": self.pool,
             "syllables": dict(self.syllables),
             "initial_stress_probability": self.initial_stress_probability,
             "exclude_real_words": self.exclude_real_words,
@@ -800,6 +866,7 @@ class Config:
     """The configuration file, for messages."""
     name: str
     seed: int
+    bank: BankConfig
     wordforms: WordformsConfig
     synthesis: SynthesisConfig
     frontends: FrontendsConfig
@@ -820,6 +887,7 @@ class Config:
         return {
             "name": self.name,
             "seed": self.seed,
+            "bank": self.bank.resolved(),
             "wordforms": self.wordforms.resolved(),
             "synthesis": self.synthesis.resolved(),
             "frontends": self.frontends.resolved(),
@@ -1070,10 +1138,32 @@ class _Node:
 # ---------------------------------------------------------------------------------------------
 
 
+def _read_bank(node: _Node) -> BankConfig:
+    affixes = node.mapping("affixes")
+    config = BankConfig(
+        count=node.int("count", DEFAULT_BANK_COUNT, min=1),
+        seed=node.int("seed", 1, min=0, max=SEED_MAX),
+        dir=node.string("dir", DEFAULT_BANK_DIR),
+        short_forms=node.int("short_forms", 40, min=1),
+        suffixes=affixes.int("suffixes", 6, min=0),
+        prefixes=affixes.int("prefixes", 0, min=0),
+    )
+    affixes.finish()
+    node.finish()
+    return config
+
+
 def _read_wordforms(node: _Node) -> WordformsConfig:
+    if "count" in node.data:
+        raise node.error(
+            "count",
+            "the forms come from the word bank since stage wb (docs/specs/WORD_BANK.md): set "
+            "bank.count for the bank's forms, and wordforms.pool for the forms a run without a "
+            "request takes",
+        )
     source = node.choice("source", "pseudowords", SOURCES)
     proportion = node.probability("mixed_proportion_english", 0.5)
-    count = node.int("count", 500, min=1)
+    pool = node.int("pool", DEFAULT_POOL, min=1)
     syllables = _read_syllables(node)
     min_zipf = node.get("english_min_zipf", 3.0, nullable=True)
     if min_zipf is not None:
@@ -1081,7 +1171,7 @@ def _read_wordforms(node: _Node) -> WordformsConfig:
     config = WordformsConfig(
         source=source,
         mixed_proportion_english=proportion,
-        count=count,
+        pool=pool,
         syllables=syllables,
         initial_stress_probability=node.probability("initial_stress_probability", 0.8),
         exclude_real_words=node.bool("exclude_real_words", True),
@@ -1746,7 +1836,7 @@ def _check_request(
     root: _Node,
     request: RequestConfig | None,
     closed_class: ClosedClassConfig | None,
-    wordforms: WordformsConfig,
+    bank: BankConfig,
     assignment: AssignmentConfig,
 ) -> None:
     """The checks that tie a request's lexemes to the rest of the configuration. An error in a
@@ -1795,11 +1885,11 @@ def _check_request(
             "lexemes are assigned by",
         )
     needed = len(request.leaders)
-    if needed > wordforms.count:
+    if needed > bank.count:
         raise root.error(
-            "wordforms.count",
-            f"the request has {needed} lexemes that need distinct forms, and the run makes "
-            f"only {wordforms.count} content words",
+            "bank.count",
+            f"the request has {needed} lexemes that need distinct forms, and the bank has only "
+            f"{bank.count} content forms",
         )
 
 
@@ -1909,12 +1999,13 @@ def parse_config(data: Any, source: str, *, seed: int | None = None) -> Config:
                 source, "seed", f"the seed override must be an integer in [0, {SEED_MAX}]"
             )
         file_seed = seed
+    bank = _read_bank(root.mapping("bank"))
     wordforms = _read_wordforms(root.mapping("wordforms"))
     synthesis = _read_synthesis(root.mapping("synthesis"))
     frontends = _read_frontends(root.mapping("frontends"), synthesis.sample_rate)
     embeddings = _read_embeddings(root, frontends)
     request_file, request = _read_request(root)
-    closed_class = _read_closed_class(root, wordforms.count, request_file)
+    closed_class = _read_closed_class(root, wordforms.pool, request_file)
     augmentation = _read_augmentation(root)
     word_node = root.mapping("word_embeddings")
     word_embeddings = WordEmbeddingsConfig(
@@ -1930,11 +2021,12 @@ def parse_config(data: Any, source: str, *, seed: int | None = None) -> Config:
     device = root.choice("device", "auto", DEVICES)
     root.get("provenance", None, nullable=True)  # written by a run; ignored when read back
     root.finish()
-    _check_request(root, request, closed_class, wordforms, assignment)
+    _check_request(root, request, closed_class, bank, assignment)
     return Config(
         source=source,
         name=name,
         seed=file_seed,
+        bank=bank,
         wordforms=wordforms,
         synthesis=synthesis,
         frontends=frontends,

@@ -1,6 +1,8 @@
 """The command line: ``python -m semantic_world.wordforms <subcommand> ...``.
 
-Subcommands: ``forms CONFIG [--seed N] [--out DIR]`` generates the word forms, with the
+Subcommands: ``bank CONFIG [--check]`` makes or extends the word bank of a configuration's
+sound settings and reports it (``--check`` also checks its forms against the sound rules);
+``forms CONFIG [--seed N] [--out DIR]`` generates the word forms, with the
 closed-class forms when the configuration has them; ``synth`` also
 synthesizes them; ``frontends`` also computes the auditory front ends; ``embed`` also computes
 the sound embeddings; ``eval`` also evaluates them; ``assign`` generates the word forms and
@@ -20,6 +22,7 @@ from pathlib import Path
 import yaml
 
 from semantic_world.wordforms import (
+    ensure_bank,
     load_config,
     run_assignment,
     run_embeddings,
@@ -57,6 +60,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             default=None,
             help="the output folder (default: runs/wordforms/<name>_seed<seed>)",
         )
+    bank = subparsers.add_parser("bank", help="make or extend the word bank, and report it")
+    bank.add_argument("config", help="the YAML configuration file")
+    bank.add_argument(
+        "--check", action="store_true", help="check the bank's forms against the sound rules"
+    )
     check = subparsers.add_parser("check-ipa", help="compare the IPA table with espeak-ng")
     check.add_argument("--sample", type=int, default=500, help="the number of words to compare")
     check.add_argument("--seed", type=int, default=0, help="the seed of the sample")
@@ -71,6 +79,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     whisper.add_argument("--model", default="openai/whisper-small.en", help="the Whisper model")
     whisper.add_argument("--out", default=None, help="write the report to this YAML file")
     args = parser.parse_args(argv)
+
+    if args.command == "bank":
+        from semantic_world.wordforms.bank import BankError, check_bank_rules
+        from semantic_world.wordforms.english import load_english
+
+        try:
+            config = load_config(args.config)
+            english = load_english(
+                config.wordforms.english_min_zipf, config.wordforms.exclude_inflections
+            )
+            bank = ensure_bank(config, progress=_progress)
+            report = {
+                "bank": bank.resolved(),
+                "generated_now": bank.generated,
+                "summary": bank.summary,
+            }
+            if args.check:
+                report["rules"] = check_bank_rules(bank, english)
+        except (ConfigError, GenerationError, BankError) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        print(yaml.safe_dump(report, sort_keys=False, allow_unicode=True), end="")
+        return 0
 
     if args.command == "check-ipa":
         if espeak_path() is None:
@@ -102,7 +133,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         config = load_config(args.config, seed=args.seed)
-        run = run_forms(config)
+        run = run_forms(config, progress=_progress)
         assigning = args.command in ("assign", "all")
         # The assignment comes before the synthesis, because branch markers add word forms and
         # acoustic mappings change tokens. It waits for the embeddings only when its sound
@@ -130,6 +161,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 1
     summary = run.summary()
+    bank = summary.get("bank")
+    if bank:
+        print(f"bank {bank['id'][:12]} in {bank['folder']}: {bank['count']} forms")
     print(
         f"wrote {folder}: {summary['words']} words ({summary['real_words']} real), "
         f"{summary['minimal_pairs']} minimal pairs, "
@@ -197,8 +231,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(
                 f"lexemes: {lexemes['count']} lexemes have forms: "
                 f"{lexemes['assigned_by_the_mode']} by the mode, "
-                f"{lexemes['assigned_at_random']} at random, {lexemes['sharing_a_form']} "
-                f"sharing a form; {lexemes['words_without_a_lexeme']} words have no lexeme"
+                f"{lexemes['assigned_by_keyed_draws']} by keyed draws, {lexemes['sharing_a_form']} "
+                f"sharing a form; {lexemes['keyed_draws']['at_the_first_draw']} at the first draw, "
+                f"{lexemes['keyed_draws']['with_a_collision']} with a collision"
             )
         print(
             f"assignment ({assignment['mode']}): {assignment['meanings']} meanings, "

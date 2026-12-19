@@ -1,6 +1,10 @@
-# The word forms of the tiny corpus (data/corpus/tiny.yaml): 60 content words for its 60 content
-# lexemes (44 before stage c4b, which added the prepositions and the places' words, 57 before stage c5a, which added the generic noun for places, and 58 before stage c5b, which added the prepositions of the two pair fluents that no literal reads as a pair, WM.75). The count stays at 60, with no word to spare: a larger count changes the words the earlier lexemes get (with 64, 57 of the 58 earlier content lexemes get another word), and with 60 every earlier lexeme keeps its word. 3 speakers per engine, 1 token per speaker, and fixed embeddings only. Generate the
-# corpus first, so that its request exists:
+# The word forms of the tiny corpus (data/corpus/tiny.yaml), from the default word bank
+# (docs/specs/WORD_BANK.md, stage wb): every lexeme's word is drawn from the bank by a draw keyed
+# to its concept's label, so the tiny and the default corpus give a shared concept the same
+# word, and adding a lexeme changes no other lexeme's word. Before the bank the pool was 60
+# words for 60 content lexemes (44 before stage c4b, 57 before stage c5a, 58 before stage c5b),
+# kept exactly full because a larger pool reshuffled the words. 3 speakers per engine, 1 token
+# per speaker, and fixed embeddings only. Generate the corpus first, so that its request exists:
 #
 #   python -m semantic_world.corpus generate data/corpus/tiny.yaml
 #   python -m semantic_world.wordforms all data/wordforms/corpus_tiny.yaml
@@ -11,8 +15,8 @@ seed: 1
 # The corpus's request: its lexemes, function words, affixes, inflected forms, and meanings.
 request: runs/corpus/tiny_seed1/wordform_request.yaml
 
-wordforms:
-  count: 60
+# The same bank as corpus_default.yaml: the default sound settings, seed 1, 10,000 forms.
+bank: {count: 10000, seed: 1}
 
 synthesis:
   tokens_per_speaker: 1

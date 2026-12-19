@@ -69,7 +69,8 @@ def assign_config(tmp_path, count: int = 60, **assignment):
     return parse_config(
         {
             "name": "assign_test",
-            "wordforms": {"count": count},
+            "bank": {"count": max(count, 200)},
+            "wordforms": {"pool": count},
             "synthesis": {
                 "cache_dir": str(tmp_path / "cache"),
                 "tokens_per_speaker": 1,

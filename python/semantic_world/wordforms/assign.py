@@ -301,7 +301,7 @@ MEANING_NAMES = {"hamming": "Hamming", "cosine": "cosine", "jaccard": "Jaccard"}
 def _check_counts(words: list[WordForm], meanings: list[str]) -> None:
     if len(meanings) > len(words):
         raise AssignmentError(
-            f"there are {len(meanings)} meanings and only {len(words)} words; raise wordforms.count"
+            f"there are {len(meanings)} meanings and only {len(words)} words; raise wordforms.pool"
         )
 
 
@@ -404,7 +404,7 @@ def assign_target_correlation(
         if strict:
             raise AssignmentError(
                 f"{warning}; change the target, raise target_correlation.max_swaps or "
-                "wordforms.count, or set assignment.strict to false to keep the closest value"
+                "wordforms.pool, or set assignment.strict to false to keep the closest value"
             )
     chosen = order[:n]
     assigned = [words[int(i)] for i in chosen]
@@ -649,7 +649,7 @@ def assign_branch_markers(
             if word is None:
                 raise AssignmentError(
                     f"no word is left for {table.ids[row]} that can take its affixes; raise "
-                    f"wordforms.count"
+                    f"wordforms.pool"
                 )
             free.discard(word.label)
             base_of[row] = word

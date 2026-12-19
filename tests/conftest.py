@@ -56,3 +56,19 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 @pytest.fixture
 def smoke_config() -> Path:
     return REPO / "data" / "experiments" / "m1_smoke.yaml"
+
+
+@pytest.fixture(autouse=True, scope="session")
+def test_banks(tmp_path_factory: pytest.TempPathFactory):
+    """Every word bank a test makes goes in a folder of the test session, never in
+    ``runs/wordforms/banks``, and a bank defaults to 200 forms, enough for the tests' pools:
+    the configurations the tests build leave ``bank`` out. A test that needs more forms sets
+    ``bank.count``. Each xdist worker has its own session folder, so two suites never share a
+    bank."""
+    from semantic_world.wordforms import config
+
+    folder = tmp_path_factory.mktemp("banks")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(config, "DEFAULT_BANK_DIR", str(folder))
+        patch.setattr(config, "DEFAULT_BANK_COUNT", 200)
+        yield folder

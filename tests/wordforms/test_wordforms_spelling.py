@@ -159,12 +159,12 @@ def test_colliding_spellings_get_numeric_suffixes(common_english, speller):
 @needs_cmudict
 @needs_wordfreq
 def test_generated_spellings_are_unique():
+    from semantic_world.wordforms.bank import bank_stream
     from semantic_world.wordforms.config import parse_config
-    from semantic_world.wordforms.generate import generate_lexicon
-    from semantic_world.wordforms.streams import Streams
+    from semantic_world.wordforms.generate import generate_forms
 
-    config = parse_config({"wordforms": {"count": 400, "syllables": {1: 1}}}, "x")
-    lexicon = generate_lexicon(config, Streams(config.seed).generate)
+    config = parse_config({"wordforms": {"syllables": {1: 1}}}, "x")
+    lexicon = generate_forms(config.wordforms, 400, bank_stream(config.bank.seed, "content"))
     spellings = [w.spelling for w in lexicon.words]
     assert len(set(spellings)) == len(spellings)
     assert all(s.rstrip("0123456789").isalpha() for s in spellings)

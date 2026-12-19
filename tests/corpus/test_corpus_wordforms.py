@@ -17,6 +17,7 @@ with audio runs in the word-form pipeline's own suite and in the stage's report.
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -52,6 +53,9 @@ INFLECTED = {
 """Number and tense as affixes, and aspect as a word (the default realizations)."""
 AMBIGUOUS = {"lexicon": {"synonym_rate": 0.3, "homonym_rate": 0.3}}
 WORD_COUNTS = {"tiny": 80, "default": 320}
+# the bank the test runs draw from: larger than the pool, so that the keyed draws of a lexeme
+# that must take an affix, or a marker and an affix, find a form that passes the checks
+BANK_COUNTS = {"tiny": 200, "default": 1000}
 
 
 def lines(path: Path) -> list[dict]:
@@ -66,13 +70,16 @@ def files_of(folder: Path) -> dict[str, bytes]:
     }
 
 
-def wordform_config(request: Path, name: str = "tiny", seed: int = 1, **assignment):
+def wordform_config(
+    request: Path, name: str = "tiny", seed: int = 1, bank_seed: int = 1, **assignment
+):
     """A word-form configuration for a corpus's request, with its synthesis cache beside the
     request (never the shared ``runs/wordforms/cache``, so that two suites can run at once)."""
     data = {
         "name": "corpus_forms",
         "request": str(request),
-        "wordforms": {"count": WORD_COUNTS[name]},
+        "bank": {"count": BANK_COUNTS[name], "seed": bank_seed},
+        "wordforms": {"pool": WORD_COUNTS[name]},
         "synthesis": {"cache_dir": str(request.parent / "cache")},
         "assignment": {"null_samples": 20, **assignment},
     }
@@ -469,7 +476,7 @@ def test_marked_forms_are_inflected(chains) -> None:
                 )
                 if words[form["stem"]]["kind"] == "marked":
                     marked_plurals += 1
-                    assert word.count(".MARKER.") == 1 and word.endswith(".AFFIX.1")
+                    assert word.count(".MARKER.") == 1 and re.search(r"\.AFFIX\.\d+$", word)
                     assert form["spelling"].startswith(words[form["stem"]]["spelling"])
     assert marked_plurals > 20 and plurals > marked_plurals  # verbs agree, and are unmarked
 
@@ -545,7 +552,7 @@ def test_the_generate_wordforms_and_render_commands(tmp_path, capsys) -> None:
     spellings = set(pl.read_csv(forms / "words.csv")["spelling"].to_list())
     assert set(text.split()) <= spellings
     # the word forms of tiny.yaml are too few for the tiny corpus, as the specification says
-    data["wordforms"] = {"count": 20}
+    data["bank"] = {"count": 20}
     config.write_text(yaml.safe_dump(data), encoding="utf-8")
     assert wordforms_main(["forms", str(config), "--out", str(forms)]) == 1
     assert "need distinct forms" in capsys.readouterr().err
@@ -559,17 +566,19 @@ def test_the_word_form_configuration_for_the_default_corpus() -> None:
 
     data = yaml.safe_load(Path("data/wordforms/corpus_default.yaml").read_text(encoding="utf-8"))
     assert data["request"] == "runs/corpus/default_seed1/wordform_request.yaml"
-    assert set(data) == {"name", "seed", "request", "wordforms", "assignment"}
+    assert set(data) == {"name", "seed", "request", "bank", "assignment"}
     config = parse_config({**data, "request": None}, "corpus_default")
     defaults = parse_config({}, "defaults")
-    assert config.wordforms == defaults.wordforms and config.wordforms.count == 500
+    assert config.wordforms == defaults.wordforms and config.bank.count == 10_000
+    tiny = yaml.safe_load(Path("data/wordforms/corpus_tiny.yaml").read_text(encoding="utf-8"))
+    assert tiny["bank"] == data["bank"]  # the two corpora draw from one bank
     assert config.synthesis == defaults.synthesis and config.embeddings == defaults.embeddings
     assert len(config.embeddings) == 5 and config.assignment == defaults.assignment
     corpus = load_config("data/corpus/default.yaml")
     assert (corpus.name, corpus.seed) == ("default", 1)  # the run folder that the request is in
     lexicon = build_lexicon(corpus, load_world(corpus), Streams(corpus.seed))
     content = lexicon.content_lexemes
-    assert 0 < len(content) <= config.wordforms.count
+    assert 0 < len(content) <= config.bank.count
     assert sum(x.same_form_as is None for x in content) == len(content)  # no homonyms
     assert len(lexicon.function_lexemes) == len(FUNCTION_WORDS)
 
@@ -586,7 +595,7 @@ def test_render_errors_leave_the_folder_unchanged(cases, chains, tmp_path, capsy
 
     fails(tmp_path / "nowhere", "is missing")
     # a word-form run without a request has assigned no lexemes
-    plain = run_forms(parse_config({"wordforms": {"count": 20}}, "plain")).write(tmp_path / "plain")
+    plain = run_forms(parse_config({"wordforms": {"pool": 20}}, "plain")).write(tmp_path / "plain")
     fails(plain, "assigned no words")
     # a run made from another corpus's request: more lexemes, or other function words
     other = chains("tiny", **AMBIGUOUS)[3]
@@ -601,8 +610,11 @@ def test_render_errors_leave_the_folder_unchanged(cases, chains, tmp_path, capsy
     assert "assigned no words" in capsys.readouterr().err
     with pytest.raises(CorpusError, match="not a corpus run folder"):
         render(tmp_path / "nowhere", forms)
-    # the same corpus renders with another word-form run of its request
-    again = run_forms(wordform_config(folder / REQUEST_FILE, seed=2)).write(tmp_path / "again")
+    # the same corpus renders with another word-form run of its request: another bank seed
+    # gives other words (the run's own seed changes no word since stage wb)
+    again = run_forms(wordform_config(folder / REQUEST_FILE, seed=2, bank_seed=2)).write(
+        tmp_path / "again"
+    )
     first = render(folder, forms)
     spelled = (folder / "corpus.txt").read_bytes()
     second = render(folder, again)

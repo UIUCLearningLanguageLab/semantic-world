@@ -1,6 +1,6 @@
 # The word bank
 
-Specification, December 18, 2026. Written in the planning conversation of phase (d), for handoff to Claude Code. **Not yet built.** Decided by Jon as ruling 17 of phase (d), logged as WM.93 (`docs/specs/WORLD_PHASE_D.md`, "Decisions"). It changes two sections of `docs/specs/WORDFORM_PIPELINE.md`, "Layer 1: word forms" and "Sound–meaning assignment", whose notes point here. It is stage **wb** of phase (d): built in parallel with the world stages, and before stage d8.
+Specification, December 18, 2026. Written in the planning conversation of phase (d), for handoff to Claude Code. **Built on December 19, 2026** (see "As built" below). Decided by Jon as ruling 17 of phase (d), logged as WM.93 (`docs/specs/WORLD_PHASE_D.md`, "Decisions"). It changes two sections of `docs/specs/WORDFORM_PIPELINE.md`, "Layer 1: word forms" and "Sound–meaning assignment", whose notes point here. It is stage **wb** of phase (d): built in parallel with the world stages, and before stage d8.
 
 ## What changes, and why
 
@@ -53,6 +53,10 @@ Every word of every corpus changes once, when the bank arrives. The tiny and def
 - No two lexemes of a corpus share a form; no derived entry collides.
 - The bank's forms follow the configured sound rules: the statistics of layer 1 (syllable and stress distributions, phonotactic checks) hold of the bank within sampling margins stated from the configuration.
 - A second run of a corpus synthesizes nothing new; its run time is recorded in the guides.
+
+## As built
+
+Stage wb was built on December 19, 2026, as specified, with the engineering choices WF.34 to WF.52 of `docs/DECISIONS.md` (the proposal file is `docs/proposals/2026-12-19-wordforms-stage-wb-decisions.md`). The cause of the reshuffle that the stage set out from was the assignment's permutations of the pool, not the generator, whose forms were already prefix-stable; the one count-dependent draw of the generator, the slots of the real words in the `english` and `mixed` sources, follows a counting rule now. The bank's identity covers the sound settings, the closed-class shapes, the seed, and the generator's version, and a larger count extends a bank in its folder. The short forms are two ordered lists, two-phoneme and three-phoneme, up to `bank.short_forms` of each, each from a stream of its own so that both are prefix-stable (a run keeps its function words apart across the two lists), and the affixes are drawn against a fixed sample of 1,000 pseudowords, the suffixes (`AFFIX.<n>`) and the prefixes (`PREFIX.<n>`) each from a stream of its own. A run without a request, which inflects the first forms of the pool with every affix, skips an inflected form that would collide and reports it (WF.52); the error for a colliding derived entry is kept for runs with a request, whose keyed draws avoid such words. The keyed draw's collisions are recorded in the run's summary, under `assignment.lexemes.keyed_draws`, so a word that depends on another lexeme is named. The front ends and the configured layer of a pretrained embedding are cached per clip; the fixed projections and the learned encoders stay per run. `python -m semantic_world.wordforms bank CONFIG [--check]` makes or extends a bank and checks it against the sound rules.
 
 ## Not in this change
 

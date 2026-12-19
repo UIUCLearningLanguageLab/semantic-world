@@ -5,7 +5,6 @@ words, and the inflected forms are made from the forms that the lexemes got."""
 
 from __future__ import annotations
 
-import hashlib
 import re
 
 import numpy as np
@@ -75,7 +74,7 @@ def request_data(inflect="all") -> dict:
 def write_request(tmp_path, data: dict | None = None, name: str = "request.yaml"):
     """A request file in ``tmp_path/corpus``, beside its meanings table."""
     folder = tmp_path / "corpus"
-    folder.mkdir(exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
     taxonomy_file(folder)  # writes meanings.csv
     path = folder / name
     path.write_text(yaml.safe_dump(request_data() if data is None else data, sort_keys=False))
@@ -86,7 +85,8 @@ def request_config(tmp_path, request, count: int = 90, seed: int = 1, **sections
     data = {
         "name": "request_test",
         "request": str(request) if not isinstance(request, dict) else request,
-        "wordforms": {"count": count},
+        "bank": {"count": max(count, 200)},
+        "wordforms": {"pool": count},
         "synthesis": {
             "cache_dir": str(tmp_path / "cache"),
             "tokens_per_speaker": 2,
@@ -179,9 +179,9 @@ def test_request_errors_name_the_file_and_the_field(tmp_path):
     # the request's meanings and assignment.meanings cannot both be given
     found = error(lambda d: None, assignment={"meanings": str(tmp_path / "corpus/meanings.csv")})
     assert found.field == "assignment.meanings" and "must be null" in found.message
-    # too few content words for the lexemes that need distinct forms
-    found = error(lambda d: None, count=25)
-    assert found.field == "wordforms.count" and "26 lexemes" in found.message
+    # too few forms in the bank for the lexemes that need distinct forms
+    found = error(lambda d: None, bank={"count": 25})
+    assert found.field == "bank.count" and "26 lexemes" in found.message
     # a request file asks for function words, so the closed class cannot be off
     found = error(lambda d: None, closed_class=None)
     assert found.field == "closed_class"
@@ -196,25 +196,23 @@ def test_request_errors_name_the_file_and_the_field(tmp_path):
     assert info.value.field == "request"
 
 
-def test_a_configuration_without_a_request_is_unchanged():
-    """The word tables of the two example configurations, as they were before the request gained
-    lexemes: the same bytes, and no ``pos`` column."""
-    expected = {
-        # The digests of the tables with the labels of stage a6. Mapped back to the old labels,
-        # the tables hash to b80903c6837a0499225ab203398db400f68386d7ff10fe8b08b6fa699ed835dc
-        # and dbfb05963ac3a9b929d0d61ef87aae6f54e4259d30df512e3299e2b10e159fff, as before.
-        "tiny.yaml": "e526b061d76b3323f62a9ab62453e2d3dbf899e67359565da86440d8eb22c4e6",
-        "default.yaml": "85cb8d4b60489650b0405cb95db28db2b3708ae1b77e438b6f576410cda66de5",
-    }
-    for name, digest in expected.items():
-        config = load_config(DATA / name)
-        assert config.request is None and not config.assigns_lexemes
-        run = run_forms(config)
-        assert run.assignment is None
-        frame = words_frame(run.lexicon)
-        assert tuple(frame.columns) == WORD_COLUMNS
-        text = frame.write_csv(None, float_precision=6)
-        assert hashlib.sha256(text.encode("utf-8")).hexdigest() == digest, name
+def test_a_configuration_without_a_request_takes_the_first_forms_of_the_bank():
+    """A configuration without a request has no assignment and no ``pos`` column, and its
+    content words are the first ``wordforms.pool`` forms of the bank, as they are in the bank
+    (stage wb; before the bank, this test pinned the digests of the stage-7 tables)."""
+    config = load_config(DATA / "tiny.yaml")
+    assert config.request is None and not config.assigns_lexemes
+    run = run_forms(config)
+    assert run.assignment is None
+    frame = words_frame(run.lexicon)
+    assert tuple(frame.columns) == WORD_COLUMNS
+    content = frame.filter(pl.col("kind") == "content")
+    assert content.height == config.wordforms.pool
+    assert content["label"].to_list() == [w.label for w in run.bank.words[: config.wordforms.pool]]
+    assert content["bank_form"].to_list() == content["label"].to_list()
+    assert content["arpabet"].to_list() == [
+        w.arpabet for w in run.bank.words[: config.wordforms.pool]
+    ]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -268,19 +266,26 @@ def test_every_lexeme_gets_a_form(runs, mode):
     assert [w.label for w in assignment.words] == [rows[label]["word"] for label in categories]
     summary = assignment.summary
     assert summary["mode"] == mode and summary["meanings"] == 13
-    assert summary["lexemes"] == {
-        "count": 28,
-        "assigned_by_the_mode": 13,
-        "assigned_at_random": 13,
-        "sharing_a_form": 2,
-        "of_categories_sharing_a_form": 0,
-        "words_without_a_lexeme": 90 - 26,
-        "affixes_required": summary["lexemes"]["affixes_required"],
-    }
-    required = summary["lexemes"]["affixes_required"]
+    lexemes = summary["lexemes"]
+    assert lexemes["count"] == 28 and lexemes["sharing_a_form"] == 2
+    assert lexemes["of_categories_sharing_a_form"] == 0
+    assert lexemes["assigned_by_the_mode"] == 13 and lexemes["assigned_by_keyed_draws"] == 13
+    assert lexemes["bank_forms"] == run.bank.count
+    # the keyed draws: every leader in the arbitrary mode, the lexemes outside the meanings
+    # table in the optimizing modes; the record lists the lexemes that needed more than one draw
+    keyed = lexemes["keyed_draws"]
+    assert keyed["lexemes"] == (26 if mode == "arbitrary" else 13)
+    assert keyed["at_the_first_draw"] + len(keyed["draws"]) == keyed["lexemes"]
+    assert all(n > 1 for n in keyed["draws"].values())
+    assert keyed["most_draws"] == max(keyed["draws"].values(), default=1)
+    assert set(keyed["collisions"]) <= set(keyed["draws"])
+    assert keyed["with_a_collision"] == len(keyed["collisions"])
+    required = lexemes["affixes_required"]
     assert required["PLURAL"]["lexemes"] == 20 and required["PAST"]["lexemes"] == 6
-    # the words that no lexeme got are kept
-    assert len(run.lexicon.content) == 90
+    # the run's content words are the forms the lexemes got, in the bank's order
+    assert len(run.lexicon.content) == 26
+    positions = [int(w.label.split(".")[1]) for w in run.lexicon.content]
+    assert positions == sorted(positions)
     if mode == "target_correlation":
         report = summary["target_correlation"]
         assert report["reached"] and abs(summary["correlation"] - 0.3) <= 0.05
@@ -292,7 +297,9 @@ def test_every_lexeme_gets_a_form(runs, mode):
     assert pos[rows["L.3"]["word"]] == f"{NOUN}; {ADJECTIVE}"
     assert pos[rows["L.15"]["word"]] == f"{ADJECTIVE}; {VERB}"
     unassigned = [w for w in run.lexicon.content if w.label not in set(frame["base_word" if mode == "branch_markers" else "word"].to_list())]  # fmt: skip
-    assert len(unassigned) == 64 and all(w.pos is None for w in unassigned)
+    assert unassigned == []
+    if mode != "branch_markers":  # the base word of a marked form carries no pos of its own
+        assert all(w.pos is not None for w in run.lexicon.content)
 
 
 def test_category_lexemes_carry_their_branch_marker(runs):
@@ -368,7 +375,7 @@ def test_inflecting_lexemes_get_words_that_take_their_affixes(runs, mode, common
         # marked forms take affixes: WORD.12.MARKER.2.AFFIX.1
         marked = [w for w in inflected if by_label[w.stem].kind == "marked"]
         assert len(marked) == 13 and all(w.label.count(".MARKER.") == 1 for w in marked)
-        assert all(w.label.endswith(".AFFIX.1") for w in marked)
+        assert all(w.label.endswith("." + affixes["PLURAL"].label) for w in marked)
         assert all(by_label[w.stem].stem in by_label for w in marked)
 
 
@@ -382,7 +389,7 @@ def test_words_that_cannot_take_an_affix(common_english):
     not a common English word, and repeats no other form."""
     config = parse_config(
         {
-            "wordforms": {"count": 200},
+            "wordforms": {"pool": 200},
             "closed_class": {
                 "affixes": {"max_skipped": 1.0, "shapes": {"C": 1.0}},
                 "inflect": [],
@@ -431,7 +438,7 @@ def test_categories_setting_and_a_request_without_meanings(tmp_path):
     run = run_forms(config)
     summary = run.assignment.summary
     assert summary["meanings"] == 0 and summary["correlation"] is None
-    assert summary["lexemes"]["assigned_at_random"] == 26
+    assert summary["lexemes"]["assigned_by_keyed_draws"] == 26
     assert set(run.assignment.frame()["assigned"].to_list()) == {RANDOM, SAME_FORM}
     assert len([w for w in run.lexicon.words if w.kind == "inflected"]) == 26
 
@@ -589,9 +596,11 @@ def test_two_passes_with_an_embedding_as_the_sound_distance(tmp_path):
     with pytest.raises(AssignmentError, match="needs the run's embeddings"):
         from semantic_world.wordforms.lexemes import assign_lexemes
 
-        assign_lexemes(config, run.lexicon, run.streams)
+        assign_lexemes(config, run.lexicon, run.streams, bank=run.bank)
     embedded(tmp_path, run, "run")
     first = np.asarray(run.embeddings["logmel_fixed"].types).copy()
+    first_rows = {w.label: i for i, w in enumerate(run.lexicon.words)}
+    assert len(first) == 40  # the pool, embedded for the mode's sound distance
     run_assignment(run, tmp_path / "run")
     summary = run.assignment.summary
     assert summary["sound_distance"] == "cosine distance of logmel_fixed"
@@ -601,8 +610,20 @@ def test_two_passes_with_an_embedding_as_the_sound_distance(tmp_path):
     assert run.synthesis is None and run.frontends is None and run.embeddings is None
     embedded(tmp_path, run, "run")
     second = np.asarray(run.embeddings["logmel_fixed"].types)
-    assert [w.kind for w in run.lexicon.words[40:45]] == ["function"] * 5
-    assert len(second) == len(first) + 5 + 26 and np.array_equal(second[: len(first)], first)
+    # the second pass holds the lexemes' words (not the whole pool, since stage wb), then the
+    # five function words, then the inflected forms, and the words keep their embeddings
+    content = run.lexicon.content
+    assert 0 < len(content) < 40
+    # the mode chose among the pool's words; the keyed draws range over the whole bank
+    in_pool = [w for w in content if w.label in first_rows]
+    assert len(in_pool) >= summary["lexemes"]["assigned_by_the_mode"]
+    kinds = [w.kind for w in run.lexicon.words]
+    assert kinds[len(content) : len(content) + 5] == ["function"] * 5
+    assert len(second) == len(content) + 5 + 26
+    # the fixed embedding's basis is fitted over the run's tokens, which the second pass
+    # changed, so the vectors differ; the dimensions and the words' order do not
+    assert second.shape[1] == first.shape[1]
+    assert [w.label for w in run.lexicon.words[: len(content)]] == [w.label for w in content]
     assert len(run.synthesis.tokens) == len(run.lexicon.words) * 3 * 2
 
 
@@ -619,7 +640,7 @@ def test_the_forms_command_assigns_the_lexemes(tmp_path, capsys):
     out = tmp_path / "out"
     assert main(["forms", str(config_path), "--out", str(out)]) == 0
     printed = capsys.readouterr().out
-    assert "28 lexemes have forms: 13 by the mode, 13 at random, 2 sharing a form" in printed
+    assert "28 lexemes have forms: 13 by the mode, 13 by keyed draws, 2 sharing a form" in printed
     assert "26 inflected forms" in printed and "3 branch markers" in printed
     words = pl.read_csv(out / "words.csv")
     assert words.columns == [*WORD_COLUMNS, "pos"]

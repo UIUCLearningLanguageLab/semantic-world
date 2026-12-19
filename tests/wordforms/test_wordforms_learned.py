@@ -40,7 +40,7 @@ def learned_config(tmp_path, embeddings=None, count: int = 12, **extra):
     return parse_config(
         {
             "name": "learned_test",
-            "wordforms": {"count": count},
+            "wordforms": {"pool": count},
             "synthesis": {
                 "cache_dir": str(tmp_path / "cache"),
                 "tokens_per_speaker": 3,

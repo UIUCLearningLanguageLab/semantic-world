@@ -12,6 +12,7 @@ from semantic_world.wordforms.config import (
     PretrainedEmbeddingConfig,
     load_config,
     parse_config,
+    real_word_slot,
 )
 
 
@@ -19,7 +20,7 @@ def test_default_config_matches_the_spec_example(default_config):
     c = default_config
     assert c.name == "default" and c.seed == 1
     assert c.wordforms.source == "pseudowords"
-    assert c.wordforms.count == 500
+    assert c.wordforms.pool == 500 and c.bank.count == 10_000 and c.bank.seed == 1
     assert c.wordforms.syllables == {1: 0.3, 2: 0.5, 3: 0.2}
     assert c.wordforms.initial_stress_probability == 0.8
     assert c.wordforms.exclude_real_words is True
@@ -49,12 +50,16 @@ def test_default_config_matches_the_spec_example(default_config):
 
 
 def test_empty_config_equals_the_default_config(default_config):
-    assert parse_config({}, "empty").resolved() == default_config.resolved()
+    # the test session gives every run a small bank in a temporary folder (tests/conftest.py),
+    # so the bank's count and folder are taken from the file; the file states the real defaults
+    assert default_config.bank.count == 10_000 and default_config.bank.dir == "runs/wordforms/banks"
+    bank = {"count": default_config.bank.count, "dir": default_config.bank.dir}
+    assert parse_config({"bank": bank}, "empty").resolved() == default_config.resolved()
 
 
 def test_tiny_config(tiny_config):
     c = tiny_config
-    assert c.wordforms.count == 20
+    assert c.wordforms.pool == 20
     assert c.synthesis.tokens_per_speaker == 1
     assert c.synthesis.piper.speakers == 3 and c.synthesis.espeak.speakers == 3
     assert [e.encoder for e in c.embeddings] == ["fixed", "fixed"]
@@ -173,11 +178,18 @@ def test_english_min_zipf():
 
 
 def test_english_count():
-    assert parse_config({"wordforms": {"source": "english"}}, "x").wordforms.english_count == 500
-    mixed = parse_config(
-        {"wordforms": {"source": "mixed", "count": 11, "mixed_proportion_english": 0.5}}, "x"
-    )
-    assert mixed.wordforms.english_count == 6
+    # the real words of the first n forms of a bank, by the counting rule of the slots (stage wb):
+    # every form for english, none for pseudowords, and the share for mixed, to within one
+    english = parse_config({"wordforms": {"source": "english"}}, "x").wordforms
+    assert english.english_count(500) == 500 and english.english_share == 1.0
+    pseudo = parse_config({}, "x").wordforms
+    assert pseudo.english_count(500) == 0
+    mixed = parse_config({"wordforms": {"source": "mixed", "mixed_proportion_english": 0.5}}, "x")
+    assert mixed.wordforms.english_count(10) == 5 and mixed.wordforms.english_count(11) in (5, 6)
+    # a prefix of the bank has a prefix of the real-word slots
+    slots = [real_word_slot(i, 0.3) for i in range(100)]
+    assert slots[:40] == [real_word_slot(i, 0.3) for i in range(40)]
+    assert abs(sum(slots) - 30) <= 1
 
 
 @pytest.mark.parametrize(
@@ -210,7 +222,7 @@ def test_unknown_keys_name_the_file_and_the_field(data, field, tmp_path):
 @pytest.mark.parametrize(
     ("data", "field", "message"),
     [
-        ({"wordforms": {"count": 0}}, "wordforms.count", "at least 1"),
+        ({"wordforms": {"pool": 0}}, "wordforms.pool", "at least 1"),
         ({"wordforms": {"source": "latin"}}, "wordforms.source", "expected one of"),
         ({"wordforms": {"syllables": {0: 1}}}, "wordforms.syllables.0", "positive"),
         ({"wordforms": {"syllables": {1: 0, 2: 0}}}, "wordforms.syllables", "positive"),
