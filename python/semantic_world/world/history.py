@@ -449,29 +449,31 @@ def pair_changes_of(
         k = definition.pair_index(effect.fluent)
         i = event.binding[et.roles.index(effect.role)]
         j = event.binding[et.roles.index(effect.second)]
-        if definition.pair_fluents[k].total:
-            places = definition.place_labels
+        fluent = definition.pair_fluents[k]
+        targets = definition.labels_of(fluent.targets_sort)  # the second argument's sort (d1)
+        if fluent.total:
+            # the total functional replacement (stage c3a): the old pair of the row goes too
             if before.pairs[k][i, j] == after.pairs[k][i, j]:
                 continue
             for old in np.flatnonzero(before.pairs[k][i] & ~after.pairs[k][i]):
-                found.append(PairChange(effect.fluent, labels[i], places[int(old)], False))
-            found.append(PairChange(effect.fluent, labels[i], places[j], True))
+                found.append(PairChange(effect.fluent, labels[i], targets[int(old)], False))
+            found.append(PairChange(effect.fluent, labels[i], targets[j], True))
             continue
         if before.pairs[k][i, j] != after.pairs[k][i, j]:
             found.append(
-                PairChange(effect.fluent, labels[i], labels[j], bool(after.pairs[k][i, j]))
+                PairChange(effect.fluent, labels[i], targets[j], bool(after.pairs[k][i, j]))
             )
     return found
 
 
 def _touched_entities(definition: RuntimeDefinition, events: Sequence[Event]) -> list[int]:
-    """The entities the events bind: the agent alone of a place event (stage c3a), whose
-    patient is a place."""
+    """The entities the events bind: the roles whose sort has fluents (stage d1), which leaves
+    out the patient of a place event (stage c3a), a place."""
     found: set[int] = set()
     for event in events:
         et = definition.event_type(event.event_type)
         for role, index in zip(et.roles, event.binding, strict=True):
-            if not (et.place and role == "patient"):
+            if definition.sorts[et.sort_of(role)].fluents:
                 found.add(int(index))
     return sorted(found)
 

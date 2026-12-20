@@ -143,7 +143,7 @@ def plans_of(case, limit: int = 2):
                 plans.append(plan_for(facts, fact))
                 plans.append(plan_for(facts, fact, low=True))
     for plan in plans:
-        check_plan(plan)
+        check_plan(plan, case.world)
     return plans
 
 

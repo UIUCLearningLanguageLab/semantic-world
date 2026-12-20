@@ -51,10 +51,15 @@ from semantic_world.world.config import Config
 from semantic_world.world.constraints import Constraint, _ConstraintSampler
 from semantic_world.world.dynamics import AnyLiteral, Effect, precondition_text
 from semantic_world.world.projections import project
+from semantic_world.world.sorts import ENTITY_SORT, PLACE_SORT
 from semantic_world.world.streams import WorldStreams
 
 PLACE_EVENT_TYPE = "PLACEEVENTTYPE"
 PLACE_EVENT_TYPE_KIND = "place_event_type"
+PLACE_EVENT_SIGNATURE = (ENTITY_SORT, PLACE_SORT)
+"""The signature of every place event type (stage d1): an entity as the agent, a place as the
+patient."""
+PLACE_EVENT_ROLE_SORTS = dict(zip(("agent", "patient"), PLACE_EVENT_SIGNATURE, strict=True))
 """The symbol kind of a place event type in ``definition.json``."""
 PLACE_KIND_OF_TYPE = {"property": "place_property", "part": "place_part"}
 """The symbol kinds of the place features, by the taxonomy's feature type."""
@@ -149,6 +154,15 @@ class PlaceEventType:
     @property
     def arity(self) -> int:
         return 2
+
+    @property
+    def signature(self) -> tuple[str, str]:
+        """The sorts of the arguments (stage d1): an entity at a place."""
+        return PLACE_EVENT_SIGNATURE
+
+    @property
+    def role_sorts(self) -> dict[str, str]:
+        return dict(zip(self.roles, self.signature, strict=True))
 
     @property
     def expression(self) -> str:

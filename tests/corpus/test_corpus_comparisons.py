@@ -98,6 +98,7 @@ def test_every_comparison_sentence_is_true_by_the_oracle(cases, runs, name) -> N
     corpus = runs(name, **MANY)
     oracle = case.oracle(**MANY)
     facts, config = corpus.planner.facts, corpus.config
+    world = corpus.planner.world
     counts: Counter = Counter()
     for document, sentence, form in forms_of(corpus):
         proposition = sentence.proposition
@@ -146,11 +147,11 @@ def test_every_comparison_sentence_is_true_by_the_oracle(cases, runs, name) -> N
             if proposition.level == CLASS:
                 assert sentence.section == "characteristic"
                 counts["class comparative"] += 1
-            elif sentence.plan.subject.place:
+            elif sentence.plan.subject.is_place(world.sorts):
                 # a comparison of two places (stage c4c): the place just introduced, as the
                 # subject, with a place mentioned before, on a place scalar
                 assert sentence.section == PLACE_COMPARATIVE
-                assert sentence.plan.predication.object.place
+                assert sentence.plan.predication.object.is_place(world.sorts)
                 counts["place comparative"] += 1
                 continue
             else:
@@ -170,7 +171,7 @@ def test_every_comparison_sentence_is_true_by_the_oracle(cases, runs, name) -> N
         # the rendering parses back to the proposition, and the tree reads back as the plan
         text = sentence.propositional
         names = document.referents if config.propositional_referents == "local" else None
-        assert proposition_of(parse_propositional(text), names) == proposition
+        assert proposition_of(parse_propositional(text), world, names) == proposition
         assert Proposition.from_json(form) == proposition
         record = sentence.sentence
         plan = sentence.plan
@@ -202,7 +203,7 @@ def test_every_comparison_sentence_is_true_by_the_oracle(cases, runs, name) -> N
                 form = json.loads(json.dumps(form))
                 assert oracle.truth(form) is True, form
                 assert form["predicate"]["class"] == facts.comparison_class(category)
-                assert proposition_of(parse_propositional(propositional(form))) == fact
+                assert proposition_of(parse_propositional(propositional(form)), world) == fact
                 counts["class pole facts"] += 1
     assert counts["class pole facts"] > 0, counts
     if name == "default":
@@ -510,6 +511,8 @@ def test_than_follows_the_adposition_setting_and_a_class_pole_needs_its_standard
 def test_plans_the_grammar_rejects(cases) -> None:
     from semantic_world.corpus.grammar import GrammarError, check_plan
 
+    world = cases("tiny").world
+
     owl = NounPhrase(INSTANCE_NP, "INSTANCE.1.1.1", "CATEGORY.1.1", "the")
     mouse = NounPhrase(INSTANCE_NP, "INSTANCE.2.1.1", "CATEGORY.2.1", "the")
     owls = NounPhrase(CLASS_NP, "CATEGORY.1.1", "CATEGORY.1.1")
@@ -562,9 +565,9 @@ def test_plans_the_grammar_rejects(cases) -> None:
     )
     for reason, plan in bad.items():
         with pytest.raises(GrammarError, match=reason):
-            check_plan(plan)
-    check_plan(comparative_plan(owls, mice, "SCALARDIM.1"))
-    check_plan(comparative_plan(owl, mouse, "SCALARDIM.1", low=True))
+            check_plan(plan, world)
+    check_plan(comparative_plan(owls, mice, "SCALARDIM.1"), world)
+    check_plan(comparative_plan(owl, mouse, "SCALARDIM.1", low=True), world)
 
 
 # ---------------------------------------------------------------------------------------------

@@ -167,7 +167,7 @@ def test_every_sentence_is_true_and_reads_back(cases, corpora, name) -> None:
         assert document.sentences
         for sentence in document.sentences:
             plan, proposition = sentence.plan, sentence.proposition
-            check_plan(plan)
+            check_plan(plan, planner.world)
             # the plan says the proposition, and the proposition is true
             assert plan.proposition() == proposition
             assert planner.truth.is_true(proposition), sentence.label
@@ -221,7 +221,7 @@ def test_the_propositional_rendering_parses_back_to_the_logical_form(corpora, na
         assert parsed == formula(form, mode)
         # and to the proposition, which the JSON logical form gives too: the two agree
         names = document.referents if mode == "local" else None
-        assert proposition_of(parsed, names) == sentence.proposition
+        assert proposition_of(parsed, planner.world, names) == sentence.proposition
         assert Proposition.from_json(form) == sentence.proposition
         assert form["id"] == sentence.proposition.id
         assert form["grounding"] == sentence.proposition.grounding
@@ -401,7 +401,7 @@ def test_every_distinguishing_mention_picks_out_one_participant(cases, corpora, 
                     continue
                 # what the noun phrase says is true of its referent
                 assert described.fits(phrase.referent, phrase)
-                if phrase.place:
+                if phrase.is_place(case.world.sorts):
                     fitting = [q for q in places if described.fits(q, phrase)]
                     assert flag == (fitting == [phrase.referent])
                     place_flags[flag] += 1
@@ -560,7 +560,7 @@ def test_noun_levels_apply_to_instances_only(cases, corpora, name) -> None:
                 # a class-level noun phrase is always named by its own noun; the bound
                 # pronoun of a statement about a pair literal (stage c5a) has none
                 assert phrase.bound_pronoun or phrase.noun == phrase.referent
-            elif phrase.place:
+            elif phrase.is_place(planner.world.sorts):
                 # a place (stage c4b) is named by a category of places above it, at a level of
                 # the place tree by mention.place_level_weights
                 assert phrase.noun in Described.path(phrase.referent)
@@ -580,7 +580,8 @@ def test_noun_levels_apply_to_instances_only(cases, corpora, name) -> None:
     named: Counter = Counter()
     for _, sentence in sentences_of(documents, *NARRATIVES):
         for phrase in sentence.plan.noun_phrases():
-            if phrase.pronoun or phrase.place:  # a place's level is place_level_weights'
+            if phrase.pronoun or phrase.is_place(planner.world.sorts):
+                # a place's level is place_level_weights'
                 continue
             level = Described.path(phrase.referent).index(phrase.noun) + 1
             named[level] += 1
@@ -884,7 +885,8 @@ def test_narratives(cases, corpora) -> None:
             elif sentence.section in (PLACE_DESCRIPTION, PLACE_COMPARATIVE):
                 # a description of a place, or a comparison of two places (stage c4c): an
                 # instance-level sentence with a place as its subject
-                assert proposition.level == INSTANCE and sentence.plan.subject.place
+                assert proposition.level == INSTANCE
+                assert sentence.plan.subject.is_place(planner.world.sorts)
             elif sentence.section != DESCRIPTION:
                 # an initial state, a result, or a blocked sentence (test_corpus_states.py)
                 assert sentence.section in (INITIAL_STATE, RESULT, BLOCKED)
@@ -1545,7 +1547,7 @@ def test_a_lexicon_with_unnamed_concepts(cases) -> None:
         # every concept of every sentence has a word
         for token in sentence.sentence.tokens:
             assert planner.lexicon.lexeme(token_parts(token)[0])
-        for concept in sentence.proposition.concepts():
+        for concept in sentence.proposition.concepts(planner.world):
             assert concept in named
         assert planner.truth.is_true(sentence.proposition)
     assert {d.type for d in documents} == {*ENCYCLOPEDIC, *NARRATIVES}
@@ -1565,7 +1567,9 @@ def test_a_language_with_nothing_to_say(cases) -> None:
     for document, sentence in sentences_of(documents, *NARRATIVES):
         assert all(phrase.pronoun for phrase in sentence.plan.noun_phrases())
         assert (
-            proposition_of(parse_propositional(sentence.propositional), document.referents)
+            proposition_of(
+                parse_propositional(sentence.propositional), planner.world, document.referents
+            )
             == sentence.proposition
         )
 
@@ -1586,6 +1590,6 @@ def test_a_world_without_verbs_and_scalars(world_files) -> None:
             assert planner.world.is_place_pole(proposition.predicate.label)
         assert planner.truth.is_true(proposition)
         parsed = parse_propositional(sentence.propositional)
-        assert proposition_of(parsed, document.referents) == proposition
+        assert proposition_of(parsed, planner.world, document.referents) == proposition
     with pytest.raises(ConfigError):
         corpus_config(world_files["plain"], documents={"sibling_contrast_rate": 2})

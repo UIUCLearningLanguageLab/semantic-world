@@ -278,7 +278,7 @@ def test_the_fixed_set_in_the_default_order(tiny, name) -> None:
     assert sentence.plan == PLANS[name]
 
 
-def test_the_levels_of_the_fixed_set() -> None:
+def test_the_levels_of_the_fixed_set(tiny) -> None:
     levels = {name: plan.level for name, plan in PLANS.items()}
     assert [levels[n] for n in ("generic", "rule", "capacity", "pronoun", "event", "ran")] == [
         CLASS,
@@ -289,7 +289,7 @@ def test_the_levels_of_the_fixed_set() -> None:
         EVENT,
     ]
     for plan in PLANS.values():
-        check_plan(plan)
+        check_plan(plan, tiny.world)
 
 
 def test_trees_of_the_default_order(tiny) -> None:

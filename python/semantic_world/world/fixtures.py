@@ -67,6 +67,7 @@ from semantic_world.world.runtime import (
     increase,
     legal_bindings,
 )
+from semantic_world.world.sorts import ENTITY_SORT, PLACE_SORT, SIGNATURE_KEY, SORTS_KEY, Sorts
 
 FIXTURE_VERSION = 1
 FIXTURES_DIR = Path("tests/fixtures/world")
@@ -114,7 +115,11 @@ class BruteForce:
         places: Sequence[Mapping[str, Any]] = (),
     ) -> None:
         self.record = record
+        self.sorts = Sorts.from_record(record[SORTS_KEY])
+        """The sorts (stage d1): a label's sort by its declared prefix, a symbol's arguments'
+        sorts by its signature."""
         self.symbols = {s["label"]: s for s in record["symbols"]}
+        self.signatures = {s["label"]: tuple(s[SIGNATURE_KEY]) for s in record["symbols"]}
         self.literals = list(record["literals"])
         self.rules = {r["output"]: r for r in record["rules"]}
         self.event_types = {e["label"]: e for e in record["event_types"]}
@@ -151,7 +156,11 @@ class BruteForce:
         self.scalars = [s["label"] for s in record["symbols"] if s["kind"] == "scalar"]
         self.pair_fluents = [s["label"] for s in record["symbols"] if s["kind"] == "pair_fluent"]
         self.pair_profile = {s["label"]: s for s in record["symbols"] if s["kind"] == "pair_fluent"}
-        self.location_fluents = [f for f in self.pair_fluents if self.pair_profile[f].get("total")]
+        self.location_fluents = [
+            f for f in self.pair_fluents if self.signatures[f][1] == PLACE_SORT
+        ]
+        self.individuals = {ENTITY_SORT: self.entity_labels, PLACE_SORT: self.place_labels}
+        """The individuals of each sort, in table order."""
         self._numeric: BruteNumeric | None = None
         """The numeric part of the state being evaluated (set by the operations)."""
         self._pairs: BrutePairs | None = None
@@ -210,11 +219,21 @@ class BruteForce:
         return self.pair_profile[fluent]["symmetry"] == "symmetric"
 
     def total(self, fluent: str) -> bool:
-        """A location fluent (stage c3a): its pairs go from entities to places."""
+        """The total profile (stage c3a): exactly one pair in each row, which makes an add a
+        replacement of the row's pair."""
         return bool(self.pair_profile[fluent].get("total"))
 
+    def targets(self, fluent: str) -> list[str]:
+        """The individuals a pair fluent's second argument ranges over, by its signature
+        (stage d1): the places for a location fluent, the entities otherwise."""
+        return self.individuals[self.signatures[fluent][1]]
+
     def is_place_event_type(self, label: str) -> bool:
-        return self.event_types[label]["kind"] == "place_event_type"
+        """Whether an event type's patient is a place, by its signature (stage d1)."""
+        return PLACE_SORT in self.signatures[label]
+
+    def role_sorts(self, label: str) -> dict[str, str]:
+        return dict(zip(("agent", "patient"), self.signatures[label], strict=False))
 
     def pair_literal(self, literal: Mapping[str, Any], roles: Mapping[str, str]) -> bool:
         """A pair literal of a rule (``role`` null: the entity itself), a precondition, or a
@@ -245,10 +264,10 @@ class BruteForce:
 
     def _row(self, label: str) -> Mapping[str, Any]:
         """The static facts of an entity, or of a place."""
-        row = self.entities.get(label)
-        if row is None:
-            row = self.places[label]
-        return row
+        sort = self.sorts.sort_of_label(label)
+        if sort == PLACE_SORT:
+            return self.places[label]
+        return self.entities[label]
 
     def feature(self, label: str, entity: str) -> int:
         if self.symbols[label]["derived"]:
@@ -343,7 +362,7 @@ class BruteForce:
         pool = [e for e in self.entity_labels if entities is None or e in set(entities)]
         if et["arity"] == 1:
             return [{"agent": e} for e in pool]
-        if et["kind"] == "place_event_type":
+        if self.is_place_event_type(event_type):
             return [{"agent": a, "patient": p} for a in pool for p in self.place_labels]
         return [{"agent": a, "patient": p} for a in pool for p in pool if a != p]
 
@@ -369,7 +388,7 @@ class BruteForce:
             label
             for label, e in self.event_types.items()
             if e["kind"] == "event_type"
-            or (e["kind"] == "place_event_type" and (e["precondition"]["literals"] or e["effects"]))
+            or (self.is_place_event_type(label) and (e["precondition"]["literals"] or e["effects"]))
         ]
 
     def cone(self, fluent: str) -> set[str]:
@@ -494,13 +513,13 @@ class BruteForce:
     def _row_pairs(self, fluent: str, entity: str) -> set[tuple[str, str, str]]:
         """Every pair of the entity's row: to every other entity, or (a location fluent) to
         every place."""
-        if self.total(fluent):
-            return {(fluent, entity, q) for q in self.place_labels}
+        if self.signatures[fluent][1] != self.signatures[fluent][0]:
+            return {(fluent, entity, q) for q in self.targets(fluent)}
         return {(fluent, entity, z) for z in self.entity_labels if z != entity}
 
     def _column_pairs(self, fluent: str, target: str) -> set[tuple[str, str, str]]:
         """Every pair of the column of an entity, or (a location fluent) of a place."""
-        if self.total(fluent):
+        if self.signatures[fluent][1] != self.signatures[fluent][0]:
             return {(fluent, z, target) for z in self.entity_labels}
         return {(fluent, z, target) for z in self.entity_labels if z != target}
 
@@ -679,16 +698,15 @@ class BruteForce:
         pair fluent in symbol order, then by first and second in entity order (the second of a
         location fluent's pair in place order)."""
         order = {label: i for i, label in enumerate(self.entity_labels)}
-        place_order = {label: i for i, label in enumerate(self.place_labels)}
+        target_order = {
+            f: {label: i for i, label in enumerate(self.targets(f))} for f in self.pair_fluents
+        }
         return [
             [fluent, a, b]
             for fluent in self.pair_fluents
             for a, b in sorted(
                 pairs[fluent],
-                key=lambda p, f=fluent: (
-                    order[p[0]],
-                    place_order[p[1]] if self.total(f) else order[p[1]],
-                ),
+                key=lambda p, f=fluent: (order[p[0]], target_order[f][p[1]]),
             )
         ]
 

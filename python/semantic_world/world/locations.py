@@ -182,7 +182,7 @@ def habitat_stats(
     requirements = list(requirements)
     found: dict[str, Any] = {}
     for fluent, matrix in zip(pair_fluents.fluents, pair_fluents.initial_pairs, strict=True):
-        if not fluent.total:
+        if not fluent.location:
             continue
         places = np.argmax(matrix, axis=1)
         place_count = matrix.shape[1]
@@ -257,7 +257,7 @@ def location_columns(
     order, each entity's initial place as a place label."""
     columns: dict[str, list[str]] = {}
     for fluent, matrix in zip(pair_fluents.fluents, pair_fluents.initial_pairs, strict=True):
-        if not fluent.total:
+        if not fluent.location:
             continue
         places = np.argmax(matrix, axis=1)
         if not matrix.any(axis=1).all():
@@ -276,7 +276,7 @@ def location_matrices_from_columns(
     :class:`WorldError`."""
     found: dict[str, np.ndarray] = {}
     for fluent in fluents:
-        if not fluent.total:
+        if not fluent.location:
             continue
         choices = np.zeros(len(rows), dtype=np.intp)
         for i, row in enumerate(rows):

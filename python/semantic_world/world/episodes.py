@@ -70,6 +70,7 @@ from semantic_world.world.runtime import (
     legal_bindings,
     place_able_table,
 )
+from semantic_world.world.sorts import ENTITY_SORT
 from semantic_world.world.statics import StaticWorld
 
 EPISODE_STREAM = "world:episodes"
@@ -457,7 +458,7 @@ class EpisodeGenerator:
         return self._habitat_weights
 
     def _location_indices(self) -> list[int]:
-        return [i for i, f in enumerate(self.definition.pair_fluents) if f.total]
+        return [i for i, f in enumerate(self.definition.pair_fluents) if f.location]
 
     def _redraw_places(
         self, rng: np.random.Generator, participants: tuple[int, ...], pairs: list[np.ndarray]
@@ -533,7 +534,7 @@ class EpisodeGenerator:
             rows = np.array(sorted(participants), dtype=np.intp)
             redrawn = []
             for fluent, matrix in zip(definition.pair_fluents, pairs, strict=True):
-                if fluent.total:
+                if fluent.location:
                     redrawn.append(matrix)  # the places are redrawn after every pair (c3a)
                     continue
                 local = draw_initial_pairs(fluent, rows.size, rng)
@@ -556,7 +557,7 @@ class EpisodeGenerator:
         mask[list(participants)] = True
         keep = np.outer(mask, mask)
         return tuple(
-            matrix if fluent.total else matrix & keep
+            matrix if fluent.location else matrix & keep
             for fluent, matrix in zip(self.definition.pair_fluents, self.start.pairs, strict=True)
         )
 
@@ -602,10 +603,14 @@ class EpisodeGenerator:
             else {}
         )
         between = [
-            (f, m) for f, m in zip(definition.pair_fluents, state.pairs, strict=True) if not f.total
+            (f, m)
+            for f, m in zip(definition.pair_fluents, state.pairs, strict=True)
+            if not f.location
         ]
         initial_pairs = (
-            tuple(pair_rows([f for f, _ in between], [m for _, m in between], labels))
+            tuple(
+                pair_rows([f for f, _ in between], [m for _, m in between], {ENTITY_SORT: labels})
+            )
             if definition.pair_fluents
             else None
         )

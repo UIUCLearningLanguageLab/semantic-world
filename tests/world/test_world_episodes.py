@@ -509,7 +509,13 @@ def test_quiescence_ends_an_episode() -> None:
         "PLACEEVENTTYPE.3",
         "PAIRFL.4",
     }
-    record["symbols"] = [s for s in record["symbols"] if s["label"] not in always]
+    record["symbols"] = [
+        s
+        for s in record["symbols"]
+        if s["label"] not in always
+        # stage d1: the computed SAME fact of a removed pair fluent goes with it
+        and (s["kind"] != "computed" or s["rule"]["pair_fluent"] not in always)
+    ]
     record["event_types"] = [e for e in record["event_types"] if e["label"] not in always]
     entities = [{**row, "PROPERTY.1": 1} for row in fixture["entities"]]
     rehashed = fixture_record("quiet", "", record, entities, {}, [], None)["definition"]

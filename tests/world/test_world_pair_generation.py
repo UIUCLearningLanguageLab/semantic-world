@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 import yaml
 
-from semantic_world.figures import baseline_identity, world_figures
+from semantic_world.figures import SNAPSHOT_FILE, baseline_identity, load_snapshot, world_figures
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.world.config import PairFluentsConfig, config_from_mapping, load_config
 from semantic_world.world.definition import RuntimeDefinition
@@ -85,9 +85,11 @@ from semantic_world.world.streams import STREAM_NAMES, WorldStreams
 
 DATA = Path("data/world")
 SLOW = pytest.mark.slow
-C2A_TINY_PAIRS_IDENTITY = "7585db2f22a8e41b0990d73bad462150d282e2da49a2cf4352b52acb19dbbba2"
-"""The rule-set identity of ``data/world/tiny_pairs.yaml`` in stage c2a, which generation must
-leave as it is (WM.63)."""
+C2A_TINY_PAIRS_IDENTITY = load_snapshot(SNAPSHOT_FILE)["tiny_pairs"]["world"]["rule_set_id"]
+"""The rule-set identity of ``data/world/tiny_pairs.yaml``, the world of stage c2a as the
+snapshot of figures records it, which generation must leave as it is (WM.63); since stage d1 it
+moves only when the definition's format does (the signatures), and then the snapshot moves with
+it."""
 RANDOM_STATES = 1000
 SEEDS = (1, 2, 3, 4, 5)
 TINY_SEEDS = (1, 2, 3, 4, 5, 8, 10, 13, 15, 17, 18, 19, 20)

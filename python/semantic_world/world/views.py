@@ -32,6 +32,7 @@ from semantic_world.world.derived import DERIVED_DIR, load_derived_csv
 from semantic_world.world.errors import WorldError
 from semantic_world.world.identity import read_json
 from semantic_world.world.places import PLACE_CAPACITIES_FILE, PLACES_DIR, PLACES_FILE
+from semantic_world.world.sorts import ENTITY_SORT, PLACE_SORT, SORTS_KEY, Sort, Sorts
 
 PRESETS = ("base", "static", "classic")
 VIEWS_DIR = "views"
@@ -63,6 +64,14 @@ def _group(column: str) -> int:
     return len(_ORDER)
 
 
+def _columns_of(frame: pl.DataFrame, sort: Sort, *what: str) -> list[str]:
+    """The columns of a table that carry a sort's features of the given kinds, by the sort's
+    declared label prefixes (stage d1): ``property`` and ``part`` for the base features,
+    ``scalar`` for the scalars."""
+    prefixes = tuple(f"{sort.prefixes[w]}." for w in what)
+    return [c for c in frame.columns if c.startswith(prefixes)]
+
+
 def available_columns(run: Path) -> tuple[pl.DataFrame, dict[str, list[str]]]:
     """Every column a view can hold, as one frame keyed by entity, and the columns by kind."""
     definition = read_json(run / DEFINITION_FILE)
@@ -76,9 +85,10 @@ def available_columns(run: Path) -> tuple[pl.DataFrame, dict[str, list[str]]]:
     )
     isa = _isa_frame(run, entities)
     frame = frame.join(isa, on="label", how="left")
+    sort = Sorts.from_record(definition[SORTS_KEY])[ENTITY_SORT]
     kinds = {
-        "base": [c for c in entities.columns if c.startswith(("PROPERTY.", "PART."))],
-        "scalars": [c for c in entities.columns if c.startswith("SCALARDIM.")],
+        "base": _columns_of(entities, sort, "property", "part"),
+        "scalars": _columns_of(entities, sort, "scalar"),
         "fluents": [c for c in entities.columns if c.startswith("BOOLFL.")],
         "numeric": [c for c in entities.columns if c.startswith("NUMFL.")],
         "derived_static": [c for c in static.columns if c != "label"],
@@ -108,9 +118,10 @@ def available_place_columns(run: Path) -> tuple[pl.DataFrame, dict[str, list[str
     )
     isa = _isa_frame(run, places, PLACES_DIR)
     frame = frame.join(isa, on="label", how="left")
+    sort = Sorts.from_record(definition[SORTS_KEY])[PLACE_SORT]
     kinds = {
-        "base": [c for c in places.columns if c.startswith(("PLACEPROPERTY.", "PLACEPART."))],
-        "scalars": [c for c in places.columns if c.startswith("PLACESCALARDIM.")],
+        "base": _columns_of(places, sort, "property", "part"),
+        "scalars": _columns_of(places, sort, "scalar"),
         "fluents": [],
         "numeric": [],
         "derived_static": [c for c in static.columns if c != "label"],

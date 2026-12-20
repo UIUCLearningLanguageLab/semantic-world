@@ -85,7 +85,7 @@ def test_the_plan_of_a_proposition_says_the_proposition(cases, name) -> None:
     for proposition in propositions:
         for bare in (False, True):
             plan = plan_for(facts, proposition, bare=bare)
-            check_plan(plan)
+            check_plan(plan, facts.world)
             assert plan.proposition() == proposition
             assert plan.level == proposition.level
             if proposition.level == CLASS:
@@ -174,7 +174,7 @@ def test_a_membership_sentence_never_names_the_subject_by_the_predicate(cases) -
     assert plans["CATEGORY.1.2"].subject.noun == "CATEGORY.1.2.1"
     assert plans["CATEGORY.1.2.1"].subject.noun == "CATEGORY.1.2"  # "the bird is a penguin"
     for plan in plans.values():
-        check_plan(plan)
+        check_plan(plan, facts.world)
     # a world of one level has no category above the leaf: the subject is a pronoun
     flat = cases("tiny").facts()
     still = cases("still").facts()
@@ -222,7 +222,7 @@ def test_a_relative_clause_expresses_a_true_proposition_about_its_head(cases, na
     plans, facts = attach_all(case, rate_settings(rate=0.7, max_depth=2), level)
     clauses = 0
     for plan in plans:
-        check_plan(plan)
+        check_plan(plan, facts.world)
         main = plan.proposition()
         assert facts.truth.is_true(main)
         said = [main]
@@ -345,7 +345,7 @@ def test_negated_literals_keep_the_clause_a_subject_relative(cases) -> None:
     fact = facts.instance_facts(instance)[0]
     for _ in range(30):
         plan = clauses.attach(rng, plan_for(facts, fact, {instance: phrase}), labels[:8])
-        check_plan(plan)
+        check_plan(plan, facts.world)
         # the negated literal is a verb phrase of the clause, so the drawn clause joins it
         assert plan.subject.clause is None or plan.subject.clause.agent is None
     assert plan.subject.clause is not None
@@ -393,7 +393,7 @@ def test_the_plan_of_a_proposition_with_a_restrictive_clause(cases) -> None:
                 continue
             for fact in facts.class_facts(term, patients=facts.categories[:3])[::5]:
                 plan = plan_for(facts, fact)
-                check_plan(plan)
+                check_plan(plan, facts.world)
                 # the clause of the noun phrase is the clause of the category term
                 assert plan.proposition() == fact
                 assert plan.subject.clause is not None and plan.depth() >= 1

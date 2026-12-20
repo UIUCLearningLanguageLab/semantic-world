@@ -24,6 +24,7 @@ import numpy as np
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.taxonomy.generate import TaxonomyResult
 from semantic_world.world.config import Config
+from semantic_world.world.sorts import ENTITY_SORT, SIGNATURE_KEY
 from semantic_world.world.streams import WorldStreams
 
 NUMERIC_PREFIX = "NUMFL"
@@ -159,6 +160,7 @@ class NumericFluent:
             "derived": False,
             "fluent": True,
             "arity": 1,
+            SIGNATURE_KEY: [ENTITY_SORT],
             "range": [float(self.low), float(self.high)],
             "initial": self.initial.record(),
             "drift": float(self.drift),
