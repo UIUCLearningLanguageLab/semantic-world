@@ -3,6 +3,7 @@ kind."""
 
 from __future__ import annotations
 
+import math
 import re
 
 import numpy as np
@@ -307,6 +308,51 @@ def test_function_words_meet_every_rule(common_english):
         assert any(len(w.phones) == 3 for w in function)
 
 
+def test_a_function_word_beyond_the_two_phoneme_class_has_its_long_form_alone():
+    """The two-phoneme class is small (its forms, two phonemes apart, pair consonants with
+    vowels), and the bank holds every form of it the rules allow. A request with more function
+    words than that gives every word a long form, and a short form to as many words as the
+    class holds, in frequency order; a word with no short form left uses its long form whatever
+    its frequency, and the report names it. The words before it keep their pairs."""
+    glosses = [f"g{i}" for i in range(1, 31)]
+    run = run_forms(config_with({"function_words": {"glosses": glosses}}))
+    bank = run.bank
+    allowed = bank.summary["short_forms"]["two_phoneme_allowed"]
+    assert allowed == len(bank.two_phoneme()) < len(glosses)
+    report = run.lexicon.closed_class["function_words"]
+    function = forms_of(run, "function")
+    assert [w.gloss for w in function] == glosses and report["count"] == 30
+    without = report["without_a_short_form"]
+    assert without and set(without) <= set(glosses)
+    other = {w.stripped for w in run.lexicon.words if w.kind != "function"}
+    free = [c for c in bank.two_phoneme() if c.stripped not in other]
+    with_short = [g for g in glosses if report["pairs"][g]["short"] is not None]
+    # every two-phoneme form the run does not hold otherwise went to a function word
+    assert len(with_short) == len(free) and len(with_short) + len(without) == 30
+    assert sorted(report["pairs"][g]["short"] for g in with_short) == sorted(c.label for c in free)
+    half = math.ceil(len(glosses) / 2)
+    for index, word in enumerate(function):
+        pair = report["pairs"][word.gloss]
+        assert pair["long"] is not None and len(bank_form(bank, pair["long"]).phones) == 3
+        if word.gloss in without:
+            assert pair["short"] is None and pair["used"] == "long" and len(word.phones) == 3
+        else:
+            assert pair["used"] == ("short" if index < half else "long")
+            assert word.bank_form == pair[pair["used"]]
+    # the first fifteen glosses alone give the same pairs
+    fewer = run_forms(config_with({"function_words": {"glosses": glosses[:15]}}))
+    pairs = fewer.lexicon.closed_class["function_words"]["pairs"]
+    for gloss in glosses[:15]:
+        assert {k: pairs[gloss][k] for k in ("short", "long")} == {
+            k: report["pairs"][gloss][k] for k in ("short", "long")
+        }
+    assert fewer.lexicon.closed_class["function_words"]["without_a_short_form"] == []
+
+
+def bank_form(bank, label: str):
+    return next(w for w in bank.short_forms if w.label == label)
+
+
 def test_function_words_use_the_common_word_counts_only_through_their_shape():
     config = config_with({"function_words": {"shapes": {"CVC": 1}}}, count=10)
     for word in forms_of(run_forms(config), "function"):
@@ -329,9 +375,9 @@ def test_min_distance_between_function_words():
 
 
 def test_adding_a_gloss_keeps_the_earlier_function_words():
-    # the function words take the bank's short forms in order, so a gloss added at the end
-    # changes none before it, as long as the most frequent half (rounded up) stays the same:
-    # 3 and 4 glosses both give two of them two-phoneme forms
+    # each function word's pair of forms is keyed to its gloss (WF.53), so a gloss added at the
+    # end changes none before it; which form of its pair a word uses follows the most frequent
+    # half (rounded up), and 3 and 4 glosses both give two of them two-phoneme forms
     short = forms_of(
         run_forms(config_with({"function_words": {"glosses": ["a", "the", "of"]}})), "function"
     )

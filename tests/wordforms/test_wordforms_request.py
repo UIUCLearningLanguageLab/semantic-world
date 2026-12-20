@@ -465,7 +465,11 @@ def test_the_function_words_never_change_a_lexemes_word(tmp_path, mode, common_e
     forms = [
         {w.gloss: w.arpabet for w in run.lexicon.words if w.kind == "function"} for run in made
     ]
-    assert len(forms[0]) == 5 and len(forms[1]) == 11 and forms[0]["the"] != forms[1]["the"]
+    assert len(forms[0]) == 5 and len(forms[1]) == 11
+    # a function word's pair of forms is keyed to its gloss (WF.53): "the" uses its short form
+    # in both runs (first of 5, fifth of 11), and "can" its long form in one and its short form
+    # in the other (fifth of 5, first of 11)
+    assert forms[0]["the"] == forms[1]["the"] and forms[0]["can"] != forms[1]["can"]
     for run in made:
         function = [w for w in run.lexicon.words if w.kind == "function"]
         assert [w.label for w in function] == [f"FUNCWORD.{i + 1}" for i in range(len(function))]

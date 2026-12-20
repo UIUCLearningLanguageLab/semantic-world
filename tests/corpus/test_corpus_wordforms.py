@@ -30,7 +30,7 @@ from semantic_world.corpus.__main__ import main
 from semantic_world.corpus.generate import generate
 from semantic_world.corpus.io import corpus_text
 from semantic_world.corpus.lexicon import FUNCTION_WORDS, LEXICON_COLUMNS
-from semantic_world.corpus.render import wordform_identity
+from semantic_world.corpus.render import wordform_draws, wordform_identity
 from semantic_world.corpus.request import MEANINGS_FILE, REQUEST_FILE, affix_items, takes
 
 pytest.importorskip("cmudict", reason="the cmudict package is not installed (the 'speech' extra)")
@@ -399,7 +399,37 @@ def test_rendering_leaves_the_rest_of_the_folder_byte_identical(chains, name, mo
     assert list(after) == list(before)
     changed = {name for name in before if after[name] != before[name]}
     tests = {name for name in before if name.startswith("tests/") and before[name]}
-    assert changed == {"config.yaml", "corpus.txt", "documents.jsonl", "lexicon.csv"} | tests
+    assert (
+        changed
+        == {
+            "config.yaml",
+            "corpus.txt",
+            "documents.jsonl",
+            "lexicon.csv",
+            "stats.yaml",
+        }
+        | tests
+    )
+    # stats.yaml: only the block wordforms, the keyed draws of the word-form run's assignment,
+    # copied from its summary with the labels of the lexemes involved (Jon's ruling WF.55)
+    old_stats, new_stats = (
+        yaml.safe_load(data) for data in (before["stats.yaml"], after["stats.yaml"])
+    )
+    draws = new_stats.pop("wordforms")
+    assert new_stats == old_stats and "wordforms" not in old_stats
+    summary = yaml.safe_load((forms / "summary.yaml").read_text(encoding="utf-8"))
+    keyed = summary["assignment"]["lexemes"]["keyed_draws"]
+    assert draws == wordform_draws(forms)
+    assert list(draws) == ["first_draw", "later_draw", "collisions"]
+    assert draws["first_draw"] == keyed["at_the_first_draw"]
+    assert draws["later_draw"] == {"count": len(keyed["draws"]), "lexemes": keyed["draws"]}
+    assert draws["collisions"] == {
+        "count": len(keyed["collisions"]),
+        "lexemes": keyed["collisions"],
+    }
+    assert draws["first_draw"] + draws["later_draw"]["count"] == keyed["lexemes"]
+    assert set(draws["collisions"]["lexemes"]) <= set(draws["later_draw"]["lexemes"])
+    assert all(n > 1 for n in draws["later_draw"]["lexemes"].values())
 
     # documents.jsonl and the test sets: only the word labels and the spelled rendering
     def cleared(text: bytes, items: bool) -> str:

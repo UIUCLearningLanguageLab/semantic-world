@@ -21,8 +21,9 @@ checked to be the prefix of the new ones.
 **Streams.** ``bank:content``, ``bank:short_forms_2``, ``bank:short_forms_3``,
 ``bank:suffixes``, ``bank:prefixes``, and ``bank:affix_stems``
 are seeded from the bank's seed. The keyed draws of the assignment are too: ``assign:<label>``
-for a concept (``assign:<label>:<k>`` for its k-th synonym), and ``assign:affix:<gloss>`` for an
-affix.
+for a concept (``assign:<label>:<k>`` for its k-th synonym), ``assign:affix:<gloss>`` for an
+affix, and ``assign:function:<gloss>:short`` and ``assign:function:<gloss>:long`` for the two
+forms of a function word (Jon's ruling WF.53).
 
 **Derived entries.** A form built from a bank form by a rule (an inflected form today) records
 its parent, its operation (the affix and its position), and its result in ``derived.csv``. The
@@ -66,9 +67,11 @@ from semantic_world.wordforms.labels import affix_label, joined_label, prefix_la
 from semantic_world.wordforms.phonemes import load_tables
 from semantic_world.wordforms.spelling import Speller
 
-BANK_VERSION = 1
+BANK_VERSION = 2
 """The generator's version, part of every bank's identity. Raise it when a change to the
-generators would change the forms of an existing bank."""
+generators would change the forms of an existing bank. Version 2 (December 20, 2026) draws the
+three-phoneme short forms apart from the whole two-phoneme class, for the pairs of Jon's ruling
+WF.53."""
 BANK_FILE = "bank.yaml"
 WORDS_FILE = "words.csv"
 SHORT_FORMS_FILE = "short_forms.csv"
@@ -80,7 +83,8 @@ AFFIX_STEMS = 1000
 on no count."""
 SHORT_FORM_PREFIX = "SHORTFORM"
 """The label of a short form in the bank, ``SHORTFORM.<n>``. A corpus's function word that takes
-it is labeled ``FUNCWORD.<n>`` by the corpus's order of frequency."""
+it is labeled ``FUNCWORD.<n>`` by the corpus's order of frequency; the run's summary records the
+pair of short forms, two-phoneme and three-phoneme, that each function word draws."""
 MAX_DRAWS_PER_FORM = 50
 """A keyed draw tries at most this many times the bank's count before it gives up."""
 
@@ -588,10 +592,12 @@ def _generate_short_forms(
     their weights) from the stream ``bank:short_forms_2``, and up to ``per_class`` three-phoneme
     forms (CVC) from ``bank:short_forms_3``, every one at least ``min_distance`` from every
     short form of its class before it, drawn as a run's function words were drawn before the
-    bank. Each class has its own stream and its own distance check, so that each list is a
-    prefix of the list of a larger ``per_class``; a run keeps its function words ``min_distance``
-    apart across the two classes when it selects them. A class whose rules leave no more form
-    ends early, and the report says so."""
+    bank. Since the pairs of Jon's ruling WF.53 (bank version 2) every three-phoneme form is
+    also at least ``min_distance`` from every two-phoneme form the rules allow, the whole class
+    and not only the first ``per_class``, so that any short form and any long form of the bank
+    are apart, whatever a configuration's ``bank.short_forms``. Each class has its own stream
+    and its own distance check, so that each list is a prefix of the list of a larger
+    ``per_class``. A class whose rules leave no more form ends early, and the report says so."""
     from semantic_world.wordforms.closed_class import (
         _add_statistics,
         _draw,
@@ -604,15 +610,16 @@ def _generate_short_forms(
         possible = function_candidates(english, shape)
         legal = [(s, w) for s, w in possible if english.phonotactic(s.phones)]
         pools[shape] = [(s, w) for s, w in legal if not english.is_common_pronunciation(s.phones)]
-    forms: list[WordForm] = []
     report: dict[str, Any] = {"per_class": per_class, "shapes": {}}
-    spellings: set[str] = set()
-    for name, length in (("two_phoneme", 2), ("three_phoneme", 3)):
+
+    def draw_class(length: int, limit: int | None, apart_from: list[tuple[str, ...]]):
+        """The forms of one class, up to ``limit`` (None: until the rules leave none), each
+        ``min_distance`` from ``apart_from`` and from the forms of the class before it."""
         rng = bank_stream(seed, f"short_forms_{length}")
-        accepted: list[tuple[str, ...]] = []
+        accepted = list(apart_from)
         allowed = {s for s in shapes.function_shapes if len(s) == length}
-        made = 0
-        while made < per_class:
+        syllables: list[tuple[str, Syllable]] = []
+        while limit is None or len(syllables) < limit:
             used_up: set[str] = set()
             syllable = None
             while True:
@@ -627,21 +634,32 @@ def _generate_short_forms(
                 ]
                 if live:
                     syllable = _draw(rng, live)
-                    report["shapes"][shape] = report["shapes"].get(shape, 0) + 1
+                    syllables.append((shape, syllable))
                     break
                 used_up.add(shape)
             if syllable is None:
                 break
+            accepted.append(strip_stress(syllable.phones))
+        return syllables
+
+    # the whole two-phoneme class, so that the three-phoneme forms are apart from all of it
+    two_all = draw_class(2, None, [])
+    three = draw_class(3, per_class, [strip_stress(s.phones) for _, s in two_all])
+    two = two_all[:per_class]
+    forms: list[WordForm] = []
+    spellings: set[str] = set()
+    for name, made in (("two_phoneme", two), ("three_phoneme", three)):
+        for shape, syllable in made:
+            report["shapes"][shape] = report["shapes"].get(shape, 0) + 1
             form = WordForm(
                 f"{SHORT_FORM_PREFIX}.{len(forms) + 1}", (syllable,), real_word=False, kind="short"
             )
             spelling = speller.spell_avoiding(form.phones, english.pattern_words)
             _add_statistics(form, spelling, english, tables, [], spellings)
             forms.append(form)
-            accepted.append(strip_stress(syllable.phones))
-            made += 1
-        report[name] = made
-        report[f"{name}_exhausted"] = made < per_class
+        report[name] = len(made)
+        report[f"{name}_exhausted"] = len(made) < per_class
+    report["two_phoneme_allowed"] = len(two_all)
     return forms, report
 
 

@@ -8,7 +8,13 @@ in the corpus run:
   ``documents.jsonl`` and of every item in ``tests/``;
 - ``corpus.txt``, which then holds the spelled rendering;
 - the word-form columns of ``lexicon.csv`` (``word`` and ``spelling``);
-- ``provenance.wordforms`` in ``config.yaml``: the word-form run's identity.
+- ``provenance.wordforms`` in ``config.yaml``: the word-form run's identity;
+- the block ``wordforms`` of ``stats.yaml`` (Jon's ruling WF.55 of December 20, 2026): the
+  keyed draws of the word-form run's assignment, copied from its summary, so that a study sees
+  without opening the word-form run how many lexemes got their first candidate
+  (``first_draw``), which needed later draws and how many (``later_draw``), and which met a
+  collision with another lexeme's form, so that their words depend on that lexeme
+  (``collisions``), each with the labels of the lexemes involved.
 
 Nothing else in the folder changes, byte for byte. Rendering again, with the same word-form run
 or with another one made from the same request, replaces what the earlier rendering wrote.
@@ -43,6 +49,29 @@ def _rows(path: Path, what: str) -> list[dict[str, str]]:
         raise CorpusError(f"{path} is missing: {what}")
     with path.open(encoding="utf-8", newline="") as file:
         return list(csv.DictReader(file))
+
+
+def wordform_draws(folder: str | Path) -> dict[str, Any]:
+    """The block ``wordforms`` of a corpus run's ``stats.yaml``: the keyed draws of the
+    word-form run's assignment (``assignment.lexemes.keyed_draws`` of its ``summary.yaml``),
+    with the labels of the lexemes that needed more than one draw or met a collision."""
+    path = Path(folder) / "summary.yaml"
+    if not path.is_file():
+        raise CorpusError(f"{path} is missing: {folder} is not a word-form run folder")
+    summary = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    draws = (summary.get("assignment") or {}).get("lexemes", {}).get("keyed_draws")
+    if not isinstance(draws, dict):
+        raise CorpusError(
+            f"{path} records no keyed draws (assignment.lexemes.keyed_draws): the run was not "
+            f"made from a corpus's request"
+        )
+    later = dict(draws.get("draws") or {})
+    collisions = dict(draws.get("collisions") or {})
+    return {
+        "first_draw": int(draws.get("at_the_first_draw", 0)),
+        "later_draw": {"count": len(later), "lexemes": later},
+        "collisions": {"count": len(collisions), "lexemes": collisions},
+    }
 
 
 def wordform_identity(folder: str | Path) -> dict[str, Any]:
@@ -149,6 +178,7 @@ def render(run: str | Path, wordforms: str | Path) -> dict[str, Any]:
     lexicon = _rows(lexicon_path, f"{run} is not a corpus run folder")
     forms = WordForms(wordforms, lexicon)
     identity = wordform_identity(wordforms)
+    draws = wordform_draws(wordforms)
 
     documents_path = run / "documents.jsonl"
     if not documents_path.is_file():
@@ -183,6 +213,10 @@ def render(run: str | Path, wordforms: str | Path) -> dict[str, Any]:
     config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     config["provenance"]["wordforms"] = identity
     config_path.write_text(_yaml(config), encoding="utf-8")
+    stats_path = run / "stats.yaml"
+    stats = yaml.safe_load(stats_path.read_text(encoding="utf-8"))
+    stats["wordforms"] = draws
+    stats_path.write_text(_yaml(stats), encoding="utf-8")
     return {
         "documents": len(documents),
         "sentences": sentences,

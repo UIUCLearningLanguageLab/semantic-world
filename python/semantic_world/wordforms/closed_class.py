@@ -8,7 +8,7 @@ forms").
   its rime are drawn from the counts that a stressed monosyllabic content word uses, restricted
   to single consonants. A form is never a common English word, never a content word, passes the
   phonotactic check, and lies at least ``min_distance`` from every other function word. The
-  glosses come in order of frequency, and the most frequent half get two-phoneme shapes. With
+  glosses come in order of frequency, and the most frequent half use two-phoneme shapes. With
   ``source: english``, each gloss takes its English citation pronunciation instead, and the
   dictionary's other pronunciations are recorded as its weak forms.
 - An **affix** is a bound form of shape C, VC, or V, with an unstressed vowel. A suffix is drawn
@@ -25,14 +25,17 @@ forms").
 Since stage wb of phase (d) the closed-class forms come from the word bank
 (``docs/specs/WORD_BANK.md``, :mod:`semantic_world.wordforms.bank`): the generators here make
 the bank's affixes and short forms once per sound system, and a run takes its affixes from the
-bank by a draw keyed to each gloss (``assign:affix:<gloss>``), and its function words from the
-bank's short forms in the bank's order, the most frequent half from the two-phoneme forms and
-the rest from the three-phoneme forms, skipping a form that the run's content words or their
-inflected forms reserve and a form that cannot take the affixes an inflect entry gives its
-word. An inflected form of a bank form is a derived entry of the bank, recorded with its parent
-and its affix. With ``source: english``, the English forms are used as before, and are not the
-bank's. The run's ``wordforms:closed_class`` stream draws nothing since the bank: it is kept
-for the stream list of the earlier stages.
+bank by a draw keyed to each gloss (``assign:affix:<gloss>``), and its function words as pairs
+of short forms, a two-phoneme and a three-phoneme form each by a draw keyed to the gloss
+(``assign:function:<gloss>:short`` and ``:long``, Jon's ruling WF.53 of December 20, 2026);
+the most frequent half of the glosses use their two-phoneme forms and the rest their
+three-phoneme forms, so the frequency decides only which of its own two forms a word uses. A
+candidate that the run's content words or their inflected forms reserve, or that cannot take
+the affixes an inflect entry gives its word, is drawn again. An inflected form of a bank form
+is a derived entry of the bank, recorded with its parent and its affix. With
+``source: english``, the English forms are used as before, and are not the bank's. The run's
+``wordforms:closed_class`` stream draws nothing since the bank: it is kept for the stream list
+of the earlier stages.
 """
 
 from __future__ import annotations
@@ -735,78 +738,150 @@ def select_function_words(
     avoid: set[tuple[str, ...]] | None = None,
     requirements: dict[str, list[Affix]] | None = None,
 ) -> tuple[list[WordForm], dict[str, Any]]:
-    """One function word for each gloss, from the bank's short forms in the bank's order: the
-    glosses come in order of frequency, the first ``SHORT_SHARE`` of them (rounded up) take the
-    two-phoneme forms and the rest the three-phoneme forms, each list falling through to the
-    other when it runs out. A short form is skipped when it is a content word of the run or a
-    form in ``avoid`` (a form a content word could have with an affix, a marked form, a
-    marker), when it is within ``min_distance`` of a function word already chosen (the bank
-    keeps each class of short forms apart, and the run keeps the two classes apart), and, for a
-    gloss that an inflect entry names, when it cannot take the entry's affixes or an inflected
-    form of it would collide with a bank form or a derived entry."""
-    from semantic_world.wordforms.bank import SHORT_FORM_PREFIX, copy_form
+    """One function word for each gloss, with a pair of forms from the bank's short forms: a
+    short form (two phonemes) and a long form (three phonemes), each by a draw keyed to the
+    gloss (``assign:function:<gloss>:short`` and ``assign:function:<gloss>:long`` of the bank's
+    seed). The glosses come in order of frequency, and the frequency decides only which of its
+    own two forms a word uses: the first ``SHORT_SHARE`` of the glosses (rounded up) use their
+    short forms and the rest their long forms (WM.76 (4), Jon's ruling WF.53). Both forms of a
+    word are reserved, whether used or not, so a word that crosses the boundary when a gloss is
+    added takes its own other form and no other function word changes. A candidate is drawn
+    again when it is a content word of the run or a form in ``avoid`` (a form a content word
+    could have with an affix, a marked form, a marker), when it is within ``min_distance`` of
+    either form of a function word before it (the bank keeps each class of short forms apart,
+    and the run keeps its pairs apart), and, for a gloss that an inflect entry names, when it
+    cannot take the entry's affixes or an inflected form of it would collide with a bank form or
+    a derived entry. A class that the bank's rules left empty (no two-phoneme shape weighted)
+    gives no form, and every word uses the form of the other class. The two-phoneme class is
+    small (its forms, ``min_distance`` apart, pair consonants with vowels: 22 under the default
+    rules), and the bank holds every form of it the rules allow; a word for which none is left
+    gets no short form, uses its long form whatever its frequency, and is named in the report
+    (``without_a_short_form``), so a corpus with more function words than the class holds
+    keeps the pairs of the words before them."""
+    from semantic_world.wordforms.bank import SHORT_FORM_PREFIX, copy_form, keyed_draw
 
     content_forms = {w.stripped for w in content} | (avoid or set())
     requirements = requirements or {}
-    two = list(bank.two_phoneme())
-    three = list(bank.three_phoneme())
+    classes = {"short": list(bank.two_phoneme()), "long": list(bank.three_phoneme())}
     short = math.ceil(SHORT_SHARE * len(settings.glosses))
     words: list[WordForm] = []
     shapes: Counter[str] = Counter()
     skipped = 0
     taken: set[str] = set()
     accepted: list[tuple[str, ...]] = []
+    pairs: dict[str, dict[str, str | None]] = {}
+
+    reasons: Counter[str] = Counter()
 
     def usable(form: WordForm, gloss: str) -> bool:
-        if form.label in taken or form.stripped in content_forms:
+        if form.label in taken:
+            reasons["taken by a function word before it"] += 1
             return False
-        # the bank keeps each class of short forms min_distance apart; across the two classes
-        # the run keeps its function words apart here
+        if form.stripped in content_forms:
+            reasons["reserved by the run's content words"] += 1
+            return False
         if lexicon_distance(form.stripped, accepted, settings.min_distance) < settings.min_distance:
+            reasons["within min_distance of a function word before it"] += 1
             return False
         for affix in requirements.get(gloss, []):
             joined = repair_join(english, form.phones, affix, settings.epenthesis, settings.glide)
-            if joined is None or english.is_common_pronunciation(joined[0]):
+            if joined is None:
+                reasons[f"cannot take {affix.gloss}"] += 1
+                return False
+            if english.is_common_pronunciation(joined[0]):
+                reasons[f"with {affix.gloss} a common English word"] += 1
                 return False
             if bank.collides(form.label, affix.label, strip_stress(joined[0])):
+                reasons[f"with {affix.gloss} a bank form or a derived entry"] += 1
                 return False
         return True
 
+    # the bank holds every two-phoneme form the sound rules allow (the class is small: CV forms
+    # min_distance apart pair consonants with vowels), so when none is left for a word, no
+    # setting could give it one, and the word has its long form alone
+    allowed = bank.summary.get("short_forms", {}).get("two_phoneme_allowed")
+    short_class_complete = allowed is not None and len(classes["short"]) >= allowed
+    without_short: list[str] = []
+
     for index, gloss in enumerate(settings.glosses):
-        lists = (two, three) if index < short else (three, two)
-        chosen = None
-        for candidates in lists:
-            for form in candidates:
-                if form.label in taken:
-                    continue
-                if usable(form, gloss):
-                    chosen = form
-                    break
+        pair: dict[str, WordForm] = {}
+        for name, candidates in classes.items():
+            if not candidates:
+                continue
+            if (
+                name == "short"
+                and short_class_complete
+                and not any(usable(c, gloss) for c in candidates)
+            ):
+                reasons.clear()
+                without_short.append(gloss)
+                continue
+
+            def accept(i: int, gloss: str = gloss, candidates: list[WordForm] = candidates) -> bool:
+                nonlocal skipped
+                if usable(candidates[i], gloss):
+                    return True
                 skipped += 1
-            if chosen is not None:
-                break
-        if chosen is None:
+                return False
+
+            reasons.clear()
+            try:
+                chosen = candidates[
+                    keyed_draw(bank, f"function:{gloss}:{name}", len(candidates), accept)
+                ]
+            except GenerationError:
+                why = "; ".join(f"{k}: {n}" for k, n in reasons.most_common())
+                held = sum(1 for c in candidates if c.label in taken)
+                raise GenerationError(
+                    f"no {name} form of the bank is left for the function word {gloss!r} "
+                    f"(number {index + 1} of {len(settings.glosses)}): the bank holds "
+                    f"{len(classes['short'])} two-phoneme and {len(classes['long'])} "
+                    f"three-phoneme forms, the function words before it hold {held} of the "
+                    f"{len(candidates)} {name} forms, and every {name} form was rejected over "
+                    f"{sum(reasons.values())} draws ({why}); raise bank.short_forms, or ask "
+                    f"for fewer function words"
+                ) from None
+            taken.add(chosen.label)
+            accepted.append(chosen.stripped)
+            pair[name] = chosen
+        if not pair:
+            if gloss in without_short:
+                raise GenerationError(
+                    f"no short form of the bank is left for the function word {gloss!r} "
+                    f"(number {index + 1} of {len(settings.glosses)}): the bank holds every "
+                    f"two-phoneme form the rules allow ({len(classes['short'])}), the function "
+                    f"words before it and the run's content words hold them all, and the rules "
+                    f"allow no three-phoneme form; ask for fewer function words, or weight a "
+                    f"three-phoneme shape in closed_class.function_words.shapes"
+                )
             raise GenerationError(
-                f"no short form of the bank is left for the function word {gloss!r}: the bank "
-                f"holds {len(two)} two-phoneme and {len(three)} three-phoneme forms, and the "
-                f"run's content words and their inflected forms reserve the rest; raise "
-                f"bank.short_forms, or ask for fewer function words"
+                f"the bank has no short form for the function word {gloss!r}: "
+                f"closed_class.function_words.shapes weights no shape the rules allow"
             )
-        taken.add(chosen.label)
-        accepted.append(chosen.stripped)
+        used = "short" if index < short else "long"
+        if used not in pair:
+            used = next(iter(pair))
+        chosen = pair[used]
         word = copy_form(chosen, "function")
         word.label = function_word_label(index + 1)
         word.gloss = gloss
         word.bank_form = chosen.label
         words.append(word)
         shapes[shape_of(chosen.phones)] += 1
+        pairs[gloss] = {
+            "short": pair["short"].label if "short" in pair else None,
+            "long": pair["long"].label if "long" in pair else None,
+            "used": used,
+        }
     report = {
         "source": "bank",
         "count": len(words),
         "two_phoneme_words": sum(len(w.phones) == 2 for w in words),
         "shapes": {s: shapes[s] for s in settings.function_shapes if shapes[s]},
-        "short_forms_skipped": skipped,
+        "candidates_drawn_again": skipped,
         "bank_forms": {w.gloss: w.bank_form for w in words},
+        "pairs": pairs,
+        "without_a_short_form": without_short,
     }
     assert SHORT_FORM_PREFIX  # the bank's label prefix, named for readers of the report
     return words, report

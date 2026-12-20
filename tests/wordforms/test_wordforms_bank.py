@@ -381,10 +381,16 @@ def test_the_run_is_deterministic_and_reads_the_bank_the_second_time(tmp_path):
 # ---------------------------------------------------------------------------------------------
 
 
-def test_function_words_take_the_short_forms_in_bank_order(tmp_path):
-    """The glosses come in order of frequency: the most frequent half (rounded up) take the
-    bank's two-phoneme forms in the bank's order, the rest its three-phoneme forms, and a form
-    that the run's content words or their inflected forms reserve is skipped."""
+def test_function_words_draw_keyed_pairs_of_short_forms(tmp_path):
+    """Each function word has a pair of forms of the bank, a two-phoneme and a three-phoneme
+    form, each by a draw keyed to its gloss (Jon's ruling WF.53). The glosses come in order of
+    frequency, and the frequency decides only which form of its pair a word uses: the most
+    frequent half (rounded up) use their short forms. Both forms of a pair are reserved: none is
+    a content word or a form the content words reserve, and every form of every pair is
+    ``min_distance`` from every form of every other pair."""
+    from semantic_world.wordforms.bank import keyed_draw
+    from semantic_world.wordforms.english import edit_distance
+
     path = write_request(tmp_path)
     run = run_forms(request_config(tmp_path, path, count=300))
     function_words = [w for w in run.lexicon.words if w.kind == "function"]
@@ -395,24 +401,78 @@ def test_function_words_take_the_short_forms_in_bank_order(tmp_path):
     assert all(len(w.phones) == 2 for w in function_words[:short])
     assert all(len(w.phones) == 3 for w in function_words[short:])
     bank = run.bank
-    two = [w.label for w in bank.two_phoneme()]
-    three = [w.label for w in bank.three_phoneme()]
-    taken_two = [w.bank_form for w in function_words[:short]]
-    taken_three = [w.bank_form for w in function_words[short:]]
-    assert [x for x in two if x in taken_two] == taken_two  # bank order
-    assert [x for x in three if x in taken_three] == taken_three
-    content = {w.stripped for w in run.lexicon.content}
-    for w in function_words:
-        assert w.stripped not in content and w.stripped not in run.assignment.reserved
+    by_label = {w.label: w for w in bank.short_forms}
     report = run.summary()["closed_class"]["function_words"]
-    assert report["source"] == "bank" and report["bank_forms"] == {
-        w.gloss: w.bank_form for w in function_words
+    pairs = report["pairs"]
+    assert list(pairs) == list(glosses)
+    for index, word in enumerate(function_words):
+        pair = pairs[word.gloss]
+        assert pair["used"] == ("short" if index < short else "long")
+        assert len(by_label[pair["short"]].phones) == 2
+        assert len(by_label[pair["long"]].phones) == 3
+        assert word.bank_form == pair[pair["used"]]
+        assert word.stripped == by_label[word.bank_form].stripped
+    assert report["bank_forms"] == {w.gloss: w.bank_form for w in function_words}
+    # every form of every pair is distinct and apart from every form of every other pair
+    forms = [by_label[pairs[g][k]].stripped for g in glosses for k in ("short", "long")]
+    assert len(set(forms)) == len(forms)
+    distance = run.config.closed_class.min_distance
+    for i, a in enumerate(forms):
+        for b in forms[i + 1 :]:
+            assert edit_distance(a, b) >= distance
+    content = {w.stripped for w in run.lexicon.content}
+    for form in forms:
+        assert form not in content and form not in run.assignment.reserved
+    # the first form of the stream assign:function:<gloss>:<class> that passes is the pair's
+    two, three = bank.two_phoneme(), bank.three_phoneme()
+    for gloss in glosses:
+        first_two = two[keyed_draw(bank, f"function:{gloss}:short", len(two), lambda i: True)]
+        first_three = three[keyed_draw(bank, f"function:{gloss}:long", len(three), lambda i: True)]
+        # the first candidate is the pair's form unless the run's checks rejected it
+        if pairs[gloss]["short"] != first_two.label:
+            assert first_two.stripped in run.assignment.reserved or first_two.stripped in forms
+        if pairs[gloss]["long"] != first_three.label:
+            assert first_three.stripped in run.assignment.reserved or first_three.stripped in forms
+
+
+def test_adding_a_function_word_changes_only_one_that_crosses_the_boundary(tmp_path):
+    """Jon's ruling WF.53: adding a function word to a request changes no other function word's
+    form, except one that crosses the boundary of the most frequent half, which takes its own
+    other form. Four glosses give two of them short forms; a fifth moves the boundary to three,
+    so the third gloss switches to its own short form; a sixth moves nothing."""
+    runs = {}
+    glosses = ["the", "a", "is", "not", "can", "with"]
+    for n in (4, 5, 6):
+        data = request_data()
+        data["function_words"] = glosses[:n]
+        folder = tmp_path / str(n)
+        runs[n] = run_forms(request_config(folder, write_request(folder, data), count=300))
+    forms = {
+        n: {w.gloss: w.arpabet for w in run.lexicon.words if w.kind == "function"}
+        for n, run in runs.items()
     }
+    pairs = {n: run.summary()["closed_class"]["function_words"]["pairs"] for n, run in runs.items()}
+    by_label = {w.label: w.arpabet for w in runs[4].bank.short_forms}
+    # four to five: the pairs of the first four glosses are the same, "is" crosses the boundary
+    # and takes its own short form, and the other three keep their forms
+    for gloss in glosses[:4]:
+        assert {k: pairs[4][gloss][k] for k in ("short", "long")} == {
+            k: pairs[5][gloss][k] for k in ("short", "long")
+        }
+    assert pairs[4]["is"]["used"] == "long" and pairs[5]["is"]["used"] == "short"
+    assert forms[5]["is"] == by_label[pairs[4]["is"]["short"]] != forms[4]["is"]
+    for gloss in ("the", "a", "not"):
+        assert forms[5][gloss] == forms[4][gloss]
+    # five to six: the boundary stays at three, and no earlier function word changes
+    for gloss in glosses[:5]:
+        assert forms[6][gloss] == forms[5][gloss] and pairs[6][gloss] == pairs[5][gloss]
+    assert len(runs[6].bank.two_phoneme()) >= 6  # the bank held a short form for every word
 
 
 def test_the_frequency_order_gives_the_forms_and_reversing_it_moves_them(tmp_path):
-    """The forms follow the order of the glosses (WM.76 (4)): the most frequent glosses get
-    the two-phoneme forms, so reversing the order gives the glosses other forms."""
+    """The frequency order picks the form each gloss uses (WM.76 (4), WF.53): the most frequent
+    half use their short forms. Reversing the order keeps every gloss's pair, keyed to the
+    gloss, and switches the words that cross the boundary to their own other form."""
     data = request_data()
     forward = run_forms(
         request_config(tmp_path / "f", write_request(tmp_path / "f", data), count=300)
@@ -423,7 +483,17 @@ def test_the_frequency_order_gives_the_forms_and_reversing_it_moves_them(tmp_pat
     )
     forms = lambda run: {w.gloss: w.arpabet for w in run.lexicon.words if w.kind == "function"}  # noqa: E731
     assert forms(forward) != forms(reverse)
-    assert forms(forward)["the"] == forms(reverse)["can"]  # the first gloss takes the first form
+    pairs = lambda run: run.summary()["closed_class"]["function_words"]["pairs"]  # noqa: E731
+    glosses = request_data()["function_words"]  # the forward order
+    # five glosses: the first three use their short forms, so the middle gloss keeps its form,
+    # and the others switch within their own pairs
+    for gloss in glosses:
+        f, r = pairs(forward)[gloss], pairs(reverse)[gloss]
+        if f["short"] == r["short"] and f["long"] == r["long"]:  # no collision intervened
+            assert (forms(forward)[gloss] == forms(reverse)[gloss]) == (f["used"] == r["used"])
+    middle = glosses[2]
+    assert pairs(forward)[middle]["used"] == pairs(reverse)[middle]["used"] == "short"
+    assert pairs(forward)[glosses[0]]["used"] == "short" != pairs(reverse)[glosses[0]]["used"]
     # the lexemes' words do not depend on the function words
     assert lexicon_of(forward) == lexicon_of(reverse)
 
