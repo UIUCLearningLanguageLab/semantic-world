@@ -38,6 +38,7 @@ import polars as pl
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.taxonomy.rules import _draw
 from semantic_world.world.errors import WorldError
+from semantic_world.world.sorts import ENTITY_SORT, PLACE_SORT, SIGNATURE_KEY
 
 PAIR_PREFIX = "PAIRFL"
 PAIR_FLUENT_KIND = "pair_fluent"
@@ -72,10 +73,33 @@ class PairFluent:
     total: bool = False
     """Always False for a pair fluent between entities; a location fluent (stage c3a) is total:
     general, functional, and total, from entities to places."""
+    signature: tuple[str, str] | None = None
+    """The sorts of the two arguments (stage d1, ``sorts.py``): ``(entity, entity)`` for a pair
+    fluent between entities, ``(entity, place)`` for a location fluent. Filled from ``total``
+    when not given; read from the symbol record when loaded."""
 
     def __post_init__(self) -> None:
         if self.symmetry not in SYMMETRIES:
             raise WorldError(f"{self.label}: unknown symmetry {self.symmetry!r}")
+        if self.signature is None:
+            object.__setattr__(
+                self, "signature", (ENTITY_SORT, PLACE_SORT if self.total else ENTITY_SORT)
+            )
+        elif len(self.signature) != 2:
+            raise WorldError(f"{self.label}: a pair fluent's signature names two sorts")
+        else:
+            object.__setattr__(self, "signature", tuple(self.signature))
+        if self.total != (self.signature[1] != self.signature[0]):
+            # in phase (c) a pair fluent is total exactly when it goes toward places (WM.38)
+            raise WorldError(
+                f"{self.label}: the profile says total={self.total}, but the signature "
+                f"{list(self.signature)} says "
+                + (
+                    "toward another sort"
+                    if self.signature[1] != self.signature[0]
+                    else "between individuals of one sort"
+                )
+            )
         if self.total:
             if self.symmetry != "general" or not self.functional:
                 raise WorldError(
@@ -97,8 +121,23 @@ class PairFluent:
 
     @property
     def location(self) -> bool:
-        """A location fluent (stage c3a): total, from entities to places."""
-        return self.total
+        """A location fluent (stage c3a): from entities to places, by its signature (stage d1);
+        in phase (c) exactly the total pair fluents."""
+        assert self.signature is not None
+        return self.signature[1] == PLACE_SORT
+
+    @property
+    def targets_sort(self) -> str:
+        """The sort of the second argument (stage d1): what the columns of the matrix are."""
+        assert self.signature is not None
+        return self.signature[1]
+
+    @property
+    def toward_other_sort(self) -> bool:
+        """Whether the second argument's sort differs from the first's: the matrix is not
+        square, and a column is an individual of another table."""
+        assert self.signature is not None
+        return self.signature[1] != self.signature[0]
 
     @property
     def rate(self) -> float:
@@ -115,6 +154,7 @@ class PairFluent:
             "derived": False,
             "fluent": True,
             "arity": 2,
+            SIGNATURE_KEY: list(self.signature or ()),
             "symmetry": self.symmetry,
             "functional": self.functional,
             "total": self.total,
@@ -128,6 +168,7 @@ class PairFluent:
         if prefix != PAIR_PREFIX or not number.isdigit():
             raise WorldError(f"{label} is not a pair fluent label")
         rate = data["initial_rate"]
+        signature = data.get(SIGNATURE_KEY)
         return cls(
             label,
             int(number),
@@ -135,6 +176,7 @@ class PairFluent:
             bool(data["functional"]),
             None if rate is None else float(rate),
             bool(data.get("total", False)),
+            None if signature is None else tuple(str(s) for s in signature),
         )
 
 
@@ -213,9 +255,10 @@ def profile_violations(fluent: PairFluent, matrix: np.ndarray) -> list[str]:
         raise WorldError(f"the pairs of {fluent.label} are a 2-D matrix, got {m.shape}")
     # Each check tests the whole matrix with ``any`` first and locates the first violation only
     # when there is one: the runtime checks every profile after every step of every episode.
-    # The checks over pairs of entities do not apply to a location fluent, whose columns are
-    # places (even when the world has as many places as entities).
-    if not fluent.total:
+    # The checks over pairs of one sort do not apply to a pair fluent whose signature names
+    # two sorts (a location fluent, whose columns are places), even when the world has as many
+    # places as entities: the signature says so, not the shape.
+    if not fluent.toward_other_sort:
         if m.shape[0] != m.shape[1]:
             raise WorldError(
                 f"the pairs of {fluent.label} are a square matrix over the entities, got {m.shape}"
@@ -398,18 +441,18 @@ def generate_pair_fluents(
 def pair_rows(
     fluents: Sequence[PairFluent],
     matrices: Sequence[np.ndarray],
-    labels: Sequence[str],
-    place_labels: Sequence[str] = (),
+    labels_by_sort: Mapping[str, Sequence[str]],
 ) -> list[tuple[str, str, str]]:
     """Every ordered pair that holds, as ``(pair fluent, first, second)`` label triples, by pair
-    fluent in label order, then by first and second in entity order; both directions of a
-    symmetric pair. The second argument of a location fluent's pair (stage c3a) is a place, by
-    ``place_labels``."""
+    fluent in label order, then by first and second in table order; both directions of a
+    symmetric pair. Each argument's label comes from the table of its sort (stage d1: the
+    signature says which; a location fluent's second argument is a place)."""
     rows: list[tuple[str, str, str]] = []
     for fluent, matrix in zip(fluents, matrices, strict=True):
-        targets = place_labels if fluent.total else labels
+        assert fluent.signature is not None
+        firsts, targets = (labels_by_sort[sort] for sort in fluent.signature)
         for x, y in zip(*np.nonzero(np.asarray(matrix, dtype=bool)), strict=True):
-            rows.append((fluent.label, labels[int(x)], targets[int(y)]))
+            rows.append((fluent.label, firsts[int(x)], targets[int(y)]))
     return rows
 
 
@@ -422,7 +465,7 @@ def initial_pairs_frame(pair_fluents: PairFluents, labels: Sequence[str]) -> pl.
         for f, m in zip(pair_fluents.fluents, pair_fluents.initial_pairs, strict=True)
         if not f.total
     ]
-    rows = pair_rows([f for f, _ in between], [m for _, m in between], labels)
+    rows = pair_rows([f for f, _ in between], [m for _, m in between], {ENTITY_SORT: labels})
     return pl.DataFrame(
         {
             "pair_fluent": [r[0] for r in rows],
@@ -436,19 +479,22 @@ def initial_pairs_frame(pair_fluents: PairFluents, labels: Sequence[str]) -> pl.
 def matrices_from_rows(
     rows: Sequence[Mapping[str, Any]] | Sequence[Sequence[str]],
     fluents: Sequence[PairFluent],
-    entity_index: Mapping[str, int],
+    index_by_sort: Mapping[str, Mapping[str, int]],
     what: str = "the initial pairs",
-    place_index: Mapping[str, int] | None = None,
 ) -> tuple[np.ndarray, ...]:
     """The pair matrices from rows of ``(pair fluent, first, second)``, given as mappings with
     those keys (the rows of ``initial_pairs.csv``) or as triples (a history's or a fixture's
-    ``initial_pairs``, or a state's pairs). An unknown pair fluent or entity, or a pair of an
-    entity with itself, is a :class:`WorldError`. A location fluent's matrix (stage c3a) has
-    the places of ``place_index`` as its columns, and its pairs name a place second."""
-    n = len(entity_index)
-    places = place_index or {}
+    ``initial_pairs``, or a state's pairs). Each matrix has the individuals of its first
+    argument's sort as rows and those of its second argument's sort as columns, by
+    ``index_by_sort`` (stage d1: the signature says which tables; a location fluent's columns
+    are the places). An unknown pair fluent, an argument that is not an individual of its
+    sort, or a pair of an individual with itself is a :class:`WorldError`."""
     index = {f.label: i for i, f in enumerate(fluents)}
-    matrices = [np.zeros((n, len(places) if f.total else n), dtype=bool) for f in fluents]
+    matrices = []
+    for f in fluents:
+        assert f.signature is not None
+        rows_of, columns_of = (index_by_sort.get(sort, {}) for sort in f.signature)
+        matrices.append(np.zeros((len(rows_of), len(columns_of)), dtype=bool))
     for row in rows:
         if isinstance(row, Mapping):
             fluent, first, second = str(row["pair_fluent"]), str(row["first"]), str(row["second"])
@@ -456,21 +502,21 @@ def matrices_from_rows(
             fluent, first, second = (str(v) for v in row)
         if fluent not in index:
             raise WorldError(f"{what} name {fluent}, which is not a pair fluent of the definition")
-        if first not in entity_index:
-            raise WorldError(f"{what} name {first}, which is not an entity of the definition")
-        if fluents[index[fluent]].total:
-            if second not in places:
-                raise WorldError(
-                    f"{what} name {second} as a place of {fluent}, which is not a place of the "
-                    f"definition"
-                )
-            matrices[index[fluent]][entity_index[first], places[second]] = True
-            continue
-        if second not in entity_index:
-            raise WorldError(f"{what} name {second}, which is not an entity of the definition")
+        spec = fluents[index[fluent]]
+        assert spec.signature is not None
+        first_sort, second_sort = spec.signature
+        firsts = index_by_sort.get(first_sort, {})
+        seconds = index_by_sort.get(second_sort, {})
+        if first not in firsts:
+            raise WorldError(f"{what} name {first}, which is not an {first_sort} of the definition")
+        if second not in seconds:
+            raise WorldError(
+                f"{what} name {second} as the second argument of {fluent}, which is not "
+                f"{'an' if second_sort[0] in 'aeiou' else 'a'} {second_sort} of the definition"
+            )
         if first == second:
             raise WorldError(f"{what} hold {fluent} between {first} and itself")
-        matrices[index[fluent]][entity_index[first], entity_index[second]] = True
+        matrices[index[fluent]][firsts[first], seconds[second]] = True
     return tuple(matrices)
 
 

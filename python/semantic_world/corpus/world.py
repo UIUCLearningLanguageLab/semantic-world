@@ -60,6 +60,7 @@ from semantic_world.world.episodes import Relatedness
 from semantic_world.world.generate import WorldResult, define
 from semantic_world.world.places import EVERYPLACE
 from semantic_world.world.runtime import ENTITY, able_table, place_able_table, place_facts
+from semantic_world.world.sorts import PLACE_SORT, Sorts
 from semantic_world.world.unary import EVENT_TYPE1_TYPE
 
 THING = "THING"
@@ -103,6 +104,11 @@ PLACE_PATIENT_CAPACITY_PREFIX = "CANBE.PLACEEVENTTYPE."
 """The prefix of a place patient capacity (``CANBE.PLACEEVENTTYPE.2``, stage c1), an adjective
 of places since stage c4b."""
 EVENT_TYPE1_KIND = "event_type1"
+EVENT_TYPE2_KIND = "event_type2"
+PLACE_EVENT_TYPE_KIND = "place_event_type"
+"""The predicate kinds of the three kinds of event type, as the corpus's propositions name them
+(``CAN``, ``VERB``, ``PLACE_EVENT`` in ``propositions.py``), told apart by their signatures
+since stage d1 (:meth:`World.event_kind`)."""
 FEATURE_KINDS = (PROPERTY_KIND, PART_KIND, EVENT_TYPE1_KIND)
 """The kinds of the world's feature table: a PROPERTY feature, a PART feature, and a one-place
 event type (whose column is the capacity to be its agent)."""
@@ -267,6 +273,10 @@ class World:
         self._taxonomy = taxonomy
         self.definition: RuntimeDefinition = result.definition.runtime()
         self.rule_set_id = result.rule_set_id
+        self.sorts: Sorts = self.definition.sorts
+        """The declared sorts (stage d1, WM.77): the one place the corpus reads which kind of
+        individual a label names, through :meth:`sort_of_instance`, :meth:`sort_of_class`,
+        :meth:`sort_said_of`, :meth:`event_kind`, and :meth:`is_place`."""
 
         # Categories and entities.
         self.categories: tuple[str, ...] = tuple(c.label for c in taxonomy.tree.categories)
@@ -344,13 +354,14 @@ class World:
         self.event_depth: int | None = max(
             (et.level for et in self.event_types.values() if et.arity == 2), default=None
         )
-        self.place_event_types: tuple[str, ...] = (
-            tuple(result.places.event_type_labels) if result.places is not None else ()
+        self.place_event_types: tuple[str, ...] = tuple(
+            et.label for et in self.definition.event_types if et.place
         )
         """The place event types (stage c1), whose events the scenes may hold since stage c3b:
-        not among ``event_types``, which holds the entity event types' tree. Since stage c4b a
-        place event type with dynamics (a move or an act) is a transitive verb with a place as
-        its object."""
+        the event types whose signature has a place as the patient (stage d1), not among
+        ``event_types``, which holds the entity event types' tree. Since stage c4b a place
+        event type with dynamics (a move or an act) is a transitive verb with a place as its
+        object."""
         self.pair_fluents: tuple[str, ...] = tuple(result.pair_fluents.labels)
         """The pair fluents (stage c2a), the location fluents last: the concepts of the
         prepositions since stage c4b."""
@@ -358,8 +369,10 @@ class World:
         """Each pair fluent's profile (``PairFluent``: ``symmetric``, ``functional``,
         ``total``), by label."""
         self.location_fluents: tuple[str, ...] = tuple(
-            f.label for f in result.pair_fluents.fluents if f.total
+            f.label for f in result.pair_fluents.fluents if f.location
         )
+        """The location fluents (stage c3a): the pair fluents whose signature goes from entities
+        to places (stage d1)."""
         self._able: dict[str, np.ndarray] | None = None
 
         # Places (stage c1), as the corpus reads them since stage c4b: a second tree of
@@ -579,14 +592,101 @@ class World:
         return label in self.location_fluents
 
     def is_same_literal(self, label: str) -> str | None:
-        """The pair fluent of a ``SAME`` concept (``SAME.PAIRFL.5``, stage c4c): a functional
-        pair fluent, on which two entities can have the same partner (at the same place, for a
-        location fluent). None for any other label."""
-        if not label.startswith(SAME_PREFIX):
+        """The pair fluent of a ``SAME`` concept (``SAME.PAIRFL.5``, stage c4c): a declared
+        computed fact of form 1 with identity as its relation (stage d1, WM.79), on a
+        functional pair fluent, on which two entities can have the same partner (at the same
+        place, for a location fluent). None for any other label."""
+        if not self.definition.is_computed(label):
             return None
-        fluent = label[len(SAME_PREFIX) :]
-        info = self.pair_fluent_info.get(fluent)
-        return fluent if info is not None and info.functional else None
+        fact = self.definition.computed_fact(label)
+        return fact.pair_fluent if fact.same else None
+
+    def symmetric(self, label: str) -> bool:
+        """Whether a pair symbol's declared profile is symmetric (stage d1): a pair fluent's, or
+        a computed fact's (``SAME``, declared symmetric, WM.79). The one place the corpus reads
+        whether a pair fact holds both ways: the mirror rule (WM.75) and the role swaps of the
+        causal and state sets."""
+        return self.definition.symmetric(label)
+
+    def symmetry(self, label: str) -> str:
+        """A pair symbol's declared symmetry: ``symmetric``, ``asymmetric``, or ``general``."""
+        return self.definition.declared_symmetry(label)
+
+    # Sorts (stage d1) ------------------------------------------------------------------------
+
+    def signature(self, label: str) -> tuple[str, ...]:
+        """The sorts of a symbol's arguments, as the definition declares them."""
+        return self.definition.signature(label)
+
+    def sort_of_instance(self, label: str) -> str | None:
+        """The sort of an individual's label by the declared instance prefixes (``entity`` for
+        ``INSTANCE.1.2.3``, ``place`` for ``PLACE.1.2``), or None for any other label."""
+        return self.sorts.instance_sort(label)
+
+    def sort_of_class(self, label: str) -> str | None:
+        """The sort a class-level noun ranges over: a category's by the declared category
+        prefixes, a generic noun's (``THING``, ``SOMEPLACE``), or a comparison root's
+        (``ENTITY``, ``EVERYPLACE``); None for any other label."""
+        found = self.sorts.sort_of_generic_noun(label)
+        if found is None:
+            found = self.sorts.category_sort(label)
+        if found is None and self.sorts.is_comparison_root(label):
+            found = self.sorts.sort_of_label(label)
+        return found
+
+    def sort_said_of(self, label: str) -> str | None:
+        """The sort of the thing a concept is said of, by the signatures: a feature's, scalar's,
+        fluent's, pair fluent's, or event type's first argument; a pole's dimension's; a
+        patient capacity's (``CANBE.<event type>``) the event type's patient; a category's,
+        generic noun's, or comparison root's own sort. None for a label the world has not."""
+        found = self.sort_of_class(label)
+        if found is not None:
+            return found
+        if label.startswith(PATIENT_CAPACITY_PREFIX):
+            event_type = label[len(PATIENT_CAPACITY_PREFIX) :]
+            if event_type in self.definition.signatures:
+                return self.signature(event_type)[-1]
+            return None
+        if label in self.definition.signatures:
+            return self.signature(label)[0]
+        dimension = label.rsplit(".", 1)[0]
+        if label.endswith(SCALAR_POLES) and dimension in self.definition.signatures:
+            return self.signature(dimension)[0]
+        return None
+
+    def is_event_type(self, label: str) -> bool:
+        """Whether a label is an event type of the world: a one-place one, a two-place one or a
+        category of them, or a place event type."""
+        return label in self.event_types or label in self.place_event_types
+
+    def event_kind(self, label: str) -> str:
+        """The predicate kind of the verb that names an event type's events, by its signature
+        (stage d1): ``event_type1`` for one argument, ``place_event_type`` when the patient is
+        a place, and ``event_type2`` for an event type or a category between entities."""
+        signature = self.signature(label)
+        if len(signature) == 1:
+            return EVENT_TYPE1_KIND
+        if signature[1] == PLACE_SORT:
+            return PLACE_EVENT_TYPE_KIND
+        return EVENT_TYPE2_KIND
+
+    def other_noun(self, event_type: str, role: str) -> str:
+        """The generic noun of the other participant of an event type's events, by the sort of
+        the other role's argument: ``THING`` for an entity, ``SOMEPLACE`` for a place."""
+        signature = self.signature(event_type)
+        other = signature[1] if role == "agent" else signature[0]
+        return self.sorts[other].generic_noun
+
+    def is_scalar(self, label: str) -> bool:
+        """Whether a label is a static scalar dimension of any sort."""
+        return any(label in self.definition.scalars_of(sort.name)[0] for sort in self.sorts)
+
+    def is_scalar_pole(self, label: str) -> bool:
+        """Whether a label is a pole of a static scalar of any sort (a relative adjective)."""
+        dimension, _, side = label.rpartition(".")
+        return side in SCALAR_POLES and any(
+            dimension in self.definition.scalars_of(sort.name)[0] for sort in self.sorts
+        )
 
     def pair_fluent_of(self, label: str) -> str:
         """The pair fluent that a pair state's label reads: the label itself, or the fluent of
@@ -626,7 +726,9 @@ class World:
     # Places (stage c4b) ----------------------------------------------------------------------
 
     def is_place(self, label: str) -> bool:
-        return label in self.place_index
+        """Whether a label names a place, by the declared instance prefix of the place sort
+        (stage d1)."""
+        return self.sort_of_instance(label) == PLACE_SORT
 
     def place_below(self, category: str) -> np.ndarray:
         """The indices of the places below a category of places (every place for

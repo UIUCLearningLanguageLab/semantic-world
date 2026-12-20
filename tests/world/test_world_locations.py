@@ -253,6 +253,7 @@ def test_the_location_fluent_has_the_fixed_profile_and_the_label_after_the_other
         "symmetry": "general",
         "functional": True,
         "total": True,
+        "signature": ["entity", "place"],  # stage d1
         "initial_rate": None,
     }
     # the profile is hashed: a different profile is a different identity
@@ -364,7 +365,7 @@ def test_the_loader_validates_location_records(chain: WorldResult, chain_folder:
         "second": "patient",
         "value": True,
     }
-    with pytest.raises(DefinitionError, match="between two entities"):
+    with pytest.raises(DefinitionError, match="an entity; PAIRFL.2 takes a place there"):
         runtime_definition(rehash(broken), entities, places, pairs)
     # SAME on a location fluent in a place event type
     broken = json.loads(json.dumps(record))
@@ -378,7 +379,8 @@ def test_the_loader_validates_location_records(chain: WorldResult, chain_folder:
             "value": True,
         }
     )
-    with pytest.raises(DefinitionError, match="SAME on a location fluent"):
+    # the sorts refuse it first (stage d1): SAME fills the fluent's first argument with a place
+    with pytest.raises(DefinitionError, match="the patient, a place; PAIRFL.2 takes an entity"):
         runtime_definition(rehash(broken), entities, places, pairs)
     # a delete on a location fluent
     broken = json.loads(json.dumps(record))
@@ -920,13 +922,13 @@ BROKEN = [
         "someof_of_the_agent_on_a_location_fluent",
         _with_place({"kind": "move", "precondition": f"SOMEOF.{LOCATION}(agent)"}),
         GO,
-        "SOMEOF reads the place",
+        "the agent, an entity; PAIRFL.2 takes a place there",
     ),
     (
         "same_in_a_place_event_type",
         _with_place({"kind": "move", "precondition": f"SAME.{LOCATION}(agent, patient)"}),
         GO,
-        "between an entity and a place",
+        "the patient, a place; PAIRFL.2 takes an entity there",
     ),
     ("unknown_kind", _with_place({"kind": "fly"}), GO, "kind"),
     (
@@ -963,13 +965,13 @@ BROKEN = [
         "pair_between_entities_in_a_place_event_type",
         _with_place({"kind": "move", "precondition": f"{NEAR}(agent, patient)"}),
         GO,
-        "only SOME and SOMEOF of the agent",
+        "the patient, a place; PAIRFL.1 takes an entity there",
     ),
     (
         "pair_effect_between_entities_in_a_place_event_type",
         _with_place({"kind": "move", "effects": [f"{NEAR}(agent, patient) := 1"]}),
         GO,
-        "pair between entities",
+        "the patient, a place; PAIRFL.1 takes an entity there",
     ),
     (
         "condition_on_the_place",
@@ -995,7 +997,7 @@ BROKEN = [
         "entity_event_type_reads_a_location_pair",
         _with_entity(f"{LOCATION}(agent, patient)"),
         APPROACH,
-        "between two entities",
+        "the patient, an entity; PAIRFL.2 takes a place there",
     ),
     (
         "entity_event_type_reads_some_on_a_location_fluent",

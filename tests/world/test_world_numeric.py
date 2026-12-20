@@ -830,11 +830,13 @@ def test_the_records_of_numeric_effects_literals_and_conditions(heavy: WorldResu
             "derived",
             "fluent",
             "arity",
+            "signature",  # stage d1
             "range",
             "initial",
             "drift",
         }
         assert symbol["fluent"] is True and symbol["derived"] is False
+        assert symbol["signature"] == ["entity"]
     literals = [lit for lit in record["literals"] if lit["kind"] == "numeric_threshold"]
     assert literals and all(lit["role"] is None and lit["operator"] == ">" for lit in literals)
     seen_effect = seen_literal = seen_condition = False

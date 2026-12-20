@@ -140,6 +140,7 @@ from semantic_world.corpus.propositions import (
 from semantic_world.corpus.propositions import PAST as PAST_TENSE
 from semantic_world.corpus.propositions import PROGRESSIVE as PROGRESSIVE_ASPECT
 from semantic_world.corpus.streams import Streams
+from semantic_world.corpus.world import World
 
 PLURAL = "PLURAL"
 PAST = "PAST"
@@ -211,11 +212,13 @@ class Sentence:
 class Realizer:
     """The grammar of one language: a lexicon and the grammar settings."""
 
-    def __init__(self, config: Config, lexicon: Lexicon, streams: Streams) -> None:
+    def __init__(self, config: Config, lexicon: Lexicon, streams: Streams, world: World) -> None:
         self.settings = config.grammar
         self.order = config.grammar.word_order
         self.morphology = config.grammar.morphology
         self.lexicon = lexicon
+        self.world = world
+        """The world, for the sorts and signatures the grammar's checks read (stage d1)."""
         self.able_now_word = "can" if config.lexicon.can_words == "shared" else ABLE_NOW_WORD
         """The auxiliary of an ``able_now`` sentence."""
         self._marker = {
@@ -232,7 +235,7 @@ class Realizer:
     def realize(self, plan: SentencePlan, rng: np.random.Generator) -> Sentence:
         """The words and the tree of a sentence plan. ``rng`` supplies the grammar's own
         choices."""
-        check_plan(plan)
+        check_plan(plan, self.world)
         return _Builder(self, rng).sentence(plan)
 
     # Renderings ------------------------------------------------------------------------------

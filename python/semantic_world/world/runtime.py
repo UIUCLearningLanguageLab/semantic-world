@@ -70,6 +70,7 @@ from semantic_world.world.matrices import AgreementReport, check_agreement
 from semantic_world.world.numeric import clamp
 from semantic_world.world.pair_fluents import matrices_from_rows, pair_rows, profile_violations
 from semantic_world.world.places import EVERYPLACE
+from semantic_world.world.sorts import ENTITY_SORT, PLACE_SORT
 
 Binding = tuple[int, ...]
 ABLE_CHUNK_ROWS = 32768
@@ -78,7 +79,6 @@ ENTITY = "ENTITY"
 """The world symbol for all entities: the comparison class of a top-level category."""
 RANGE = "RANGE"
 """The standard of an absolute comparison of a numeric fluent: the ends of its range."""
-PLACE_CATEGORY_PREFIX = "PLACECATEGORY."
 
 
 # ---------------------------------------------------------------------------------------------
@@ -231,8 +231,7 @@ class State:
             for row in pair_rows(
                 definition.pair_fluents,
                 self.pairs,
-                definition.entity_labels,
-                definition.place_labels,
+                {ENTITY_SORT: definition.entity_labels, PLACE_SORT: definition.place_labels},
             )
         ]
 
@@ -242,7 +241,7 @@ class State:
         _check_state(definition, self)
         found: dict[str, dict[str, str]] = {}
         for fluent, matrix in zip(definition.pair_fluents, self.pairs, strict=True):
-            if not fluent.total:
+            if not fluent.location:
                 continue
             for i, label in enumerate(definition.entity_labels):
                 where = np.flatnonzero(matrix[i])
@@ -311,9 +310,8 @@ def _pairs_of(
             matrices_from_rows(
                 pairs or [],
                 definition.pair_fluents,
-                entity_index,
+                {ENTITY_SORT: entity_index, PLACE_SORT: place_index},
                 "the state's pairs",
-                place_index,
             )
         )
         for entity, at in (places or {}).items():
@@ -322,7 +320,7 @@ def _pairs_of(
             for fluent, place in at.items():
                 if (
                     not definition.is_pair_fluent(fluent)
-                    or not definition.pair_fluent(fluent).total
+                    or not definition.pair_fluent(fluent).location
                 ):
                     raise WorldError(
                         f"the state's places name {fluent}, which is not a location fluent"
@@ -383,42 +381,35 @@ class Event:
             )
         return cls(
             event_type,
-            tuple(
-                definition.place_index(binding[role])
-                if et.place and role == "patient"
-                else definition.entity_index(binding[role])
-                for role in roles
-            ),
+            tuple(definition.index_of(et.sort_of(role), binding[role]) for role in roles),
         )
 
     def binding_labels(self, definition: RuntimeDefinition) -> dict[str, str]:
+        """Each role's label, from the table of the role's sort (stage d1)."""
         et = definition.event_type(self.event_type)
         return {
-            role: definition.place_labels[i]
-            if et.place and role == "patient"
-            else definition.entity_labels[i]
+            role: definition.labels_of(et.sort_of(role))[i]
             for role, i in zip(et.roles, self.binding, strict=True)
         }
 
     def describe(self, definition: RuntimeDefinition) -> str:
         """``EVENTTYPE2.1.2(agent=INSTANCE.1.1.1, patient=INSTANCE.1.2.1)``; the patient of a
-        place event type is a place label."""
+        place event type is a place label, by the role's sort."""
 
-        def name(i: int, place: bool = False) -> str:
-            labels = definition.place_labels if place else definition.entity_labels
+        def name(i: int, sort: str = ENTITY_SORT) -> str:
+            labels = definition.labels_of(sort)
             return labels[i] if 0 <= i < len(labels) else str(i)
 
         try:
             et = definition.event_type(self.event_type)
             roles = et.roles
-            place = et.place
+            role_sorts = et.role_sorts
         except WorldError:
             roles = ()
-            place = False
+            role_sorts = {}
         if len(roles) == len(self.binding):
             inside = ", ".join(
-                f"{r}={name(i, place and r == 'patient')}"
-                for r, i in zip(roles, self.binding, strict=True)
+                f"{r}={name(i, role_sorts[r])}" for r, i in zip(roles, self.binding, strict=True)
             )
         else:
             inside = ", ".join(name(i) for i in self.binding)
@@ -587,7 +578,7 @@ def _check_state(definition: RuntimeDefinition, state: State) -> None:
                 f"the pairs of {fluent.label} have shape {matrix.shape}; the definition needs "
                 f"{shape}"
             )
-        if not checked and not fluent.total and np.diagonal(matrix).any():
+        if not checked and not fluent.toward_other_sort and np.diagonal(matrix).any():
             raise WorldError(f"{fluent.label} never holds between an entity and itself")
     definition.cache["checked_state"] = state
 
@@ -1234,7 +1225,7 @@ def _pair_reads(
     if lit.kind == PAIR_SOME:
         return _row_keys(definition, fluent.label, first)
     if lit.kind == PAIR_SOMEOF:
-        if fluent.total:
+        if fluent.location:
             return [(PLACE_COLUMN, fluent.label, first)]
         return _column_keys(definition, fluent.label, first)
     assert lit.second is not None
@@ -1409,17 +1400,13 @@ def _fact(definition: RuntimeDefinition, key: Key) -> str:
     labels = definition.entity_labels
     if len(key) == 3:
         if key[0] == ROW:
-            what = "the place" if definition.pair_fluent(key[1]).total else "the row"
+            what = "the place" if definition.pair_fluent(key[1]).location else "the row"
             return f"{what} of {labels[key[2]]} on {key[1]}"
         if key[0] == COLUMN:
             return f"the column of {labels[key[2]]} on {key[1]}"
         if key[0] == PLACE_COLUMN:
             return f"the column of {definition.place_labels[key[2]]} on {key[1]}"
-        second = (
-            definition.place_labels[key[2]]
-            if definition.pair_fluent(key[0]).total
-            else labels[key[2]]
-        )
+        second = definition.labels_of(definition.pair_fluent(key[0]).targets_sort)[key[2]]
         return f"{key[0]} between {labels[key[1]]} and {second}"
     return f"{key[1]} of {labels[key[0]]}"
 
@@ -1545,7 +1532,7 @@ def _check_profiles(
         violations = profile_violations(fluent, matrix)
         if violations:
             labels = definition.entity_labels
-            targets = definition.place_labels if fluent.total else labels
+            targets = definition.labels_of(fluent.targets_sort)
             held = ", ".join(
                 f"({labels[int(i)]}, {targets[int(j)]})"
                 for i, j in zip(*np.nonzero(matrix), strict=True)
@@ -1592,9 +1579,18 @@ Argument = int | Mean
 """An argument of a comparison: an entity (by index) or a category mean."""
 
 
-def is_place_class(category: str) -> bool:
-    """Whether a comparison class is a class of places: ``EVERYPLACE`` or a place category."""
-    return category == EVERYPLACE or category.startswith(PLACE_CATEGORY_PREFIX)
+def class_sort(definition: RuntimeDefinition, category: str) -> str:
+    """The sort of a comparison class (stage d1): the sort whose comparison root the class is
+    (``ENTITY``, ``EVERYPLACE``) or whose category prefix it carries, by the sorts block."""
+    sort = definition.sort_of_label(category)
+    if sort is None:
+        raise WorldError(f"{category} is not a comparison class of any sort of the definition")
+    return sort
+
+
+def is_place_class(definition: RuntimeDefinition, category: str) -> bool:
+    """Whether a comparison class is a class of places, by its sort."""
+    return class_sort(definition, category) == PLACE_SORT
 
 
 def _leaf_members(leaves: Sequence[str], category: str) -> list[int]:
@@ -1607,15 +1603,15 @@ def members(definition: RuntimeDefinition, category: str) -> np.ndarray:
     it, read off the leaf labels (``CATEGORY.1.3.2`` is below ``CATEGORY.1.3``); every entity
     for ``ENTITY``. For a class of places (stage c1), ``EVERYPLACE`` or a place category, the
     indices of the places below it."""
-    if category == ENTITY:
-        return np.arange(definition.entity_count, dtype=np.intp)
-    if category == EVERYPLACE:
-        return np.arange(definition.place_count, dtype=np.intp)
-    leaves = definition.place_leaves if is_place_class(category) else definition.leaves
-    found = _leaf_members(leaves, category)
+    sort = class_sort(definition, category)
+    if definition.sorts.is_comparison_root(category):
+        return np.arange(definition.count_of(sort), dtype=np.intp)
+    found = _leaf_members(definition.leaves_of(sort), category)
     if not found:
-        what = "places" if is_place_class(category) else "entities"
-        raise WorldError(f"{category} is not a category of the definition's {what}")
+        raise WorldError(
+            f"{category} is not a category of the definition's "
+            f"{'places' if sort == PLACE_SORT else 'entities'}"
+        )
     return np.array(found, dtype=np.intp)
 
 
@@ -1653,17 +1649,13 @@ def comparison_classes(
     if cached is not None:
         return cached
     table: dict[tuple[str, str], tuple[int, float, float]] = {}
-    for category in (ENTITY, *categories(definition)):
-        rows = members(definition, category)
-        for j, scalar in enumerate(definition.scalars):
-            column = definition.scalar_values[rows, j]
-            table[(category, scalar)] = (int(rows.size), float(column.mean()), float(column.std()))
-    if definition.has_places:
-        assert definition.place_scalar_values is not None
-        for category in (EVERYPLACE, *place_categories(definition)):
+    for sort in definition.sorts:
+        scalars, values = definition.scalars_of(sort.name)
+        classes = (sort.comparison_root, *_ancestor_categories(definition.leaves_of(sort.name)))
+        for category in classes:
             rows = members(definition, category)
-            for j, scalar in enumerate(definition.place_scalars):
-                column = definition.place_scalar_values[rows, j]
+            for j, scalar in enumerate(scalars):
+                column = values[rows, j]
                 table[(category, scalar)] = (
                     int(rows.size),
                     float(column.mean()),
@@ -1689,15 +1681,25 @@ def _dimension_column(
     raise WorldError(f"{dimension} is not a scalar dimension or a numeric fluent")
 
 
+def _dimension_sort(definition: RuntimeDefinition, dimension: str) -> str:
+    """The sort of a dimension's argument (stage d1): a scalar's or a numeric fluent's."""
+    try:
+        return definition.signature(dimension)[0]
+    except WorldError:
+        raise WorldError(f"{dimension} is not a scalar dimension or a numeric fluent") from None
+
+
 def _check_class_of_dimension(definition: RuntimeDefinition, dimension: str, category: str) -> None:
-    """A comparison never mixes an entity scalar with a place scalar: a class of places goes
-    with a place scalar, and a class of entities with an entity scalar or a numeric fluent."""
-    place_dimension = definition.is_place_scalar(dimension)
-    if place_dimension != is_place_class(category):
+    """A comparison never mixes sorts (stage d1): the class's sort is the dimension's argument's
+    sort, so a place scalar takes a class of places and an entity dimension a class of
+    entities."""
+    dimension_sort = _dimension_sort(definition, dimension)
+    sort = class_sort(definition, category)
+    if dimension_sort != sort:
+        article = "an" if dimension_sort[0] in "aeiou" else "a"
         raise WorldError(
-            f"a comparison of {dimension} cannot take {category}: a place scalar takes a class "
-            f"of places (EVERYPLACE or a PLACECATEGORY), and an entity dimension a class of "
-            f"entities"
+            f"a comparison of {dimension}, a dimension of {article} {dimension_sort}, cannot "
+            f"take {category}, a class of {sort}s"
         )
 
 
@@ -1711,12 +1713,12 @@ def value_of(
     if isinstance(x, Mean):
         _check_class_of_dimension(definition, dimension, x.category)
         return float(column[members(definition, x.category)].mean())
-    count = (
-        definition.place_count if definition.is_place_scalar(dimension) else definition.entity_count
-    )
+    sort = _dimension_sort(definition, dimension)
+    count = definition.count_of(sort)
     if not 0 <= int(x) < count:
-        what = "a place" if definition.is_place_scalar(dimension) else "an entity"
-        raise WorldError(f"{what} index is outside 0..{count - 1}")
+        raise WorldError(
+            f"{'an' if sort[0] in 'aeiou' else 'a'} {sort} index is outside 0..{count - 1}"
+        )
     return float(column[int(x)])
 
 
@@ -1834,6 +1836,7 @@ __all__ = [
     "overlaps",
     "legal",
     "legal_bindings",
+    "class_sort",
     "is_place_class",
     "pair_literal_holds",
     "members",

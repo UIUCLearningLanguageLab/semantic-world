@@ -133,7 +133,11 @@ def worlds(cases, tmp_path_factory: pytest.TempPathFactory):
 
 def new_statements(facts) -> list[Proposition]:
     """The causal statements of stage c5a: with a pair literal, or about a place event type."""
-    return [p for p in facts.causal_statements() if p.predicate.pair_literal or p.subject.place]
+    return [
+        p
+        for p in facts.causal_statements()
+        if p.predicate.pair_literal or p.subject.place_event(facts.world)
+    ]
 
 
 def glosses(sentence) -> str:
@@ -286,7 +290,7 @@ def test_statements_with_pair_literals_are_the_definitions_entries(worlds, name)
         assert statement.grounding["test"] == "definition"
         form = with_cut(statement.to_json(), facts.truth.cuts)
         assert oracle.truth(json.loads(json.dumps(form))) is True, form
-        if statement.subject.place:
+        if statement.subject.place_event(world):
             assert statement.subject.role == AGENT
             assert world.is_place_event_type(statement.subject.event_type)
         label = statement.predicate.label
@@ -422,7 +426,7 @@ def test_the_hand_worlds_hold_every_kind_of_statement(worlds, name) -> None:
         what = "same" if is_same_label(label) else "some" if is_some_label(label) else "pair"
         if p.predicate.pair_literal:
             kinds[(p.predicate.kind, what, p.predicate.value)] += 1
-        if p.subject.place:
+        if p.subject.place_event(facts.world):
             kinds["place"] += 1
     forms = {p.predicate.form for p in facts.profile_statements()}
     if name == "tiny_pairs":
@@ -543,11 +547,11 @@ def test_statements_in_the_six_clause_orders_with_stranding_and_pied_piping(worl
         }
         config = case.config(**settings)
         streams = Streams(config.seed)
-        realizer = Realizer(config, case.lexicon(**settings), streams)
+        realizer = Realizer(config, case.lexicon(**settings), streams, case.world)
         lexicon = realizer.lexicon
         for proposition, bare in itertools.product(statements, (True, False)):
             plan = plan_for(facts, proposition, bare=bare)
-            check_plan(plan)
+            check_plan(plan, case.world)
             assert plan.proposition() == proposition
             sentence = realizer.realize(plan, np.random.default_rng(0))
             tree = sentence.tree
@@ -559,7 +563,7 @@ def test_statements_in_the_six_clause_orders_with_stranding_and_pied_piping(worl
             assert read.proposition() == proposition
             form = logical_form(plan, proposition, {}, config.scalar_z, facts.truth.cuts)
             text = propositional(json.loads(json.dumps(form)))
-            assert proposition_of(parse_propositional(text)) == proposition, text
+            assert proposition_of(parse_propositional(text), case.world) == proposition, text
             wanted = "profile" if proposition.profile else "causal"
             assert readings(tree, lexicon, config)[0] == wanted
             _check_tree(sentence, plan, word_order)
@@ -649,7 +653,9 @@ def test_the_words_of_the_statements_in_the_english_like_order(worlds) -> None:
 
     def said(case, proposition, **word_order) -> str:
         settings = {"grammar": {"word_order": word_order}} if word_order else {}
-        realizer = Realizer(case.config(**settings), case.lexicon(**settings), Streams(1))
+        realizer = Realizer(
+            case.config(**settings), case.lexicon(**settings), Streams(1), case.world
+        )
         plan = plan_for(case.facts(), proposition, bare=True)
         return glosses(realizer.realize(plan, np.random.default_rng(0)))
 
@@ -736,7 +742,7 @@ def test_the_words_of_the_statements_in_the_english_like_order(worlds) -> None:
     # the bound pronoun of a statement about a place event type refers to a place
     plan = plan_for(facts, become, bare=True)
     assert plan.predication.object == them("SOMEPLACE")
-    assert plan.subject == event_phrase_of(become.subject)
+    assert plan.subject == event_phrase_of(world, become.subject)
     assert plan.subject.clause.predications[0].object == NounPhrase(
         CLASS_NP, "SOMEPLACE", "SOMEPLACE"
     )
@@ -780,9 +786,9 @@ def test_plans_and_forms_the_grammar_and_the_truth_tests_refuse(worlds) -> None:
     (same,) = facts.same_prepositions
     (profile,) = facts.profile_statements(symmetric)
     good = plan_for(facts, profile, bare=True)
-    check_plan(good)
+    check_plan(good, world)
     verb = facts.verbs[-1]
-    subject = event_phrase_of(EventTerm(verb, AGENT))
+    subject = event_phrase_of(world, EventTerm(verb, AGENT))
     refused = {
         "the bound pronoun as a subject": SentencePlan(
             them(), Predication(PROFILE, symmetric, True, them()), NEC_ALL
@@ -830,7 +836,7 @@ def test_plans_and_forms_the_grammar_and_the_truth_tests_refuse(worlds) -> None:
             subject, Predication(EFFECT, symmetric, True, them("SOMEPLACE")), NEC_ALL
         ),
         "the bound pronoun in a one-place event type": SentencePlan(
-            event_phrase_of(EventTerm(facts.features["event_type1"][0], AGENT)),
+            event_phrase_of(world, EventTerm(facts.features["event_type1"][0], AGENT)),
             Predication(PRECONDITION, symmetric, True, them()),
             NEC_ALL,
         ),
@@ -845,7 +851,7 @@ def test_plans_and_forms_the_grammar_and_the_truth_tests_refuse(worlds) -> None:
     }
     for what, plan in refused.items():
         with pytest.raises(GrammarError):
-            check_plan(plan)
+            check_plan(plan, world)
         assert what
     # a prepositional relative clause holds one predicate, as an object relative holds one verb
     assert len(pair_phrase_of(PairTerm(symmetric)).clause.predications) == 1
@@ -891,14 +897,16 @@ def test_plans_and_forms_the_grammar_and_the_truth_tests_refuse(worlds) -> None:
     # the rendering refuses a profile whose scope is not its restrictor's pair the other way
     with pytest.raises(RenderingError):
         proposition_of(
-            parse_propositional(f"NEC(ALL({symmetric}(VAR.2, VAR.1), {symmetric}(VAR.2, VAR.1)))")
+            parse_propositional(f"NEC(ALL({symmetric}(VAR.2, VAR.1), {symmetric}(VAR.2, VAR.1)))"),
+            world,
         )
     with pytest.raises(RenderingError):
         proposition_of(
             parse_propositional(
                 f"NEC(ALL(EVENT(EVENTVAR.1, {verb}(VAR.1, VAR.2)), "
                 f"AFTER(EVENTVAR.1, SOME.{symmetric}(VAR.1))))"
-            )
+            ),
+            world,
         )
     assert issubclass(GrammarError, CorpusError)
 
@@ -938,7 +946,7 @@ def test_documents_state_pair_literals_where_they_call_for_causal_statements(
             assert proposition.predicate.kind != PROFILE and "profile" not in sentence.readings
             if not proposition.causal:
                 continue
-            new = proposition.predicate.pair_literal or proposition.subject.place
+            new = proposition.predicate.pair_literal or proposition.subject.place_event(facts.world)
             if not new:
                 continue
             assert document.type == "encyclopedic_feature" and sentence.section == CAUSAL
@@ -952,7 +960,7 @@ def test_documents_state_pair_literals_where_they_call_for_causal_statements(
                 assert document.topic == proposition.predicate.label
             else:
                 assert document.topic == proposition.subject.event_type
-            about_place += proposition.subject.place
+            about_place += proposition.subject.place_event(facts.world)
             with_pair += proposition.predicate.pair_literal
             form = json.loads(json.dumps(sentence.logical_form))
             assert oracle.truth(form) is True, form
@@ -965,7 +973,8 @@ def test_documents_state_pair_literals_where_they_call_for_causal_statements(
                 proposition.quantifier,
             )
             assert read == sentence.plan and read.proposition() == proposition
-            assert proposition_of(parse_propositional(sentence.propositional)) == proposition
+            parsed = proposition_of(parse_propositional(sentence.propositional), facts.world)
+            assert parsed == proposition
             if proposition.predicate.pair_literal:
                 assert form["causal"]["fluent"] == proposition.predicate.label
     assert with_pair > 0 and about_place > 0
@@ -986,7 +995,7 @@ def test_documents_state_pair_literals_where_they_call_for_causal_statements(
         for item in test_set.items:
             proposition = item.proposition
             with_pair_items += proposition.predicate.pair_literal
-            place_items += proposition.subject.place
+            place_items += proposition.subject.place_event(facts.world)
             items += 1
     assert items > 0 and with_pair_items > 0 and place_items > 0
 

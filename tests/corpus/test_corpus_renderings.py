@@ -6,6 +6,7 @@ propositional rendering of a logical form, in the notation of decision 33 (stage
 from __future__ import annotations
 
 import dataclasses
+import functools
 import json
 
 import pytest
@@ -104,6 +105,17 @@ def test_the_formal_rendering_tells_synonyms_and_homonyms_apart(tiny_world) -> N
 # The propositional rendering
 # ---------------------------------------------------------------------------------------------
 
+
+@functools.cache
+def _world():
+    """The tiny world, for the sorts and signatures that tell an event type's kind (stage d1)."""
+    from corpus_support import REPO
+
+    from semantic_world.corpus import config_from_mapping, load_world
+
+    return load_world(config_from_mapping({"world": {"config": str(REPO / TINY_WORLD)}}))
+
+
 REFERENTS = {"INSTANCE.1.3.2.1": "REF.1", "INSTANCE.1.4.1.1": "REF.2", "INSTANCE.1.2.1.1": "REF.3"}
 INSTANCES = {label: instance for instance, label in REFERENTS.items()}
 DOG, CAT, OWL = "INSTANCE.1.3.2.1", "INSTANCE.1.4.1.1", "INSTANCE.1.2.1.1"
@@ -141,7 +153,7 @@ def render(plan: SentencePlan, grounding=None, mode: str = "local") -> str:
     parsed = parse_propositional(text)
     assert parsed == formula(form, mode) and write(parsed) == text
     names = INSTANCES if mode == "local" else None
-    assert proposition_of(parsed, names) == plan.proposition()
+    assert proposition_of(parsed, _world(), names) == plan.proposition()
     assert Proposition.from_json(form) == plan.proposition()
     return text
 
@@ -174,10 +186,10 @@ SENTENCES = {
                     )
                 ),
             ),
-            happened(CAN, "EVENTTYPE1.7", "SCENE.3.EVENTINSTANCE.4"),
+            happened(CAN, "EVENTTYPE1.4", "SCENE.3.EVENTINSTANCE.4"),
         ),
         "{CATEGORY.1.3.2(REF.1) AND CATEGORY.1.4.1(REF.2) AND EVENT(SCENE.3.EVENTINSTANCE.2, PAST, SIMPLE, EVENTTYPE2.1.2(REF.1, REF.2))} "
-        "EVENT(SCENE.3.EVENTINSTANCE.4, PAST, SIMPLE, EVENTTYPE1.7(REF.1))",
+        "EVENT(SCENE.3.EVENTINSTANCE.4, PAST, SIMPLE, EVENTTYPE1.4(REF.1))",
     ),
     # the cat that the dog was chasing ran: an object relative, and a progressive event
     "was chased": (
@@ -194,10 +206,10 @@ SENTENCES = {
                     the(DOG, "CATEGORY.1.3"),
                 ),
             ),
-            happened(CAN, "EVENTTYPE1.7", "SCENE.3.EVENTINSTANCE.5"),
+            happened(CAN, "EVENTTYPE1.4", "SCENE.3.EVENTINSTANCE.5"),
         ),
         "{CATEGORY.1.4.1(REF.2) AND CATEGORY.1.3(REF.1) AND EVENT(SCENE.3.EVENTINSTANCE.2, PAST, PROGRESSIVE, EVENTTYPE2.1.2(REF.1, REF.2))} "
-        "EVENT(SCENE.3.EVENTINSTANCE.5, PAST, SIMPLE, EVENTTYPE1.7(REF.2))",
+        "EVENT(SCENE.3.EVENTINSTANCE.5, PAST, SIMPLE, EVENTTYPE1.4(REF.2))",
     ),
     # the penguin can swim, and it can not swim
     "able": (
@@ -448,7 +460,7 @@ def test_referents_can_be_named_by_their_instances() -> None:
     assert render(plan, mode="instance") == (
         "{CATEGORY.1.3.2(INSTANCE.1.3.2.1) AND CATEGORY.1.4.1(INSTANCE.1.4.1.1) AND "
         "EVENT(SCENE.3.EVENTINSTANCE.2, PAST, SIMPLE, EVENTTYPE2.1.2(INSTANCE.1.3.2.1, INSTANCE.1.4.1.1))} "
-        "EVENT(SCENE.3.EVENTINSTANCE.4, PAST, SIMPLE, EVENTTYPE1.7(INSTANCE.1.3.2.1))"
+        "EVENT(SCENE.3.EVENTINSTANCE.4, PAST, SIMPLE, EVENTTYPE1.4(INSTANCE.1.3.2.1))"
     )
     # a class-level form has variables, and no referents
     plan, expected = SENTENCES["owls eat mice"]
@@ -574,7 +586,7 @@ def test_the_formula_of_a_logical_form() -> None:
         "simple",
     )
     assert formula(form)[-1] == Report(
-        "SCENE.3.EVENTINSTANCE.5", "past", "simple", Atom("EVENTTYPE1.7", ("REF.2",))
+        "SCENE.3.EVENTINSTANCE.5", "past", "simple", Atom("EVENTTYPE1.4", ("REF.2",))
     )
     # a pronoun gives no noun, and a negative capacity is NOT ABLE
     plan, _ = SENTENCES["not able"]
@@ -621,7 +633,7 @@ def test_renderings_that_cannot_be_read() -> None:
         with pytest.raises(RenderingError):
             parse_propositional(text)
     with pytest.raises(RenderingError, match="unknown kind of concept"):
-        proposition_of(parse_propositional("LEXEME.5(REF.1)"))
+        proposition_of(parse_propositional("LEXEME.5(REF.1)"), _world())
     # a pole without the language's threshold has no rendering
     plan, _ = SENTENCES["owls are big"]
     with pytest.raises(RenderingError, match="no threshold"):
@@ -633,7 +645,7 @@ def test_renderings_that_cannot_be_read() -> None:
         "GREATER(SCALARDIM.1, REF.1)",
     ):
         with pytest.raises(RenderingError):
-            proposition_of(parse_propositional(text))
+            proposition_of(parse_propositional(text), _world())
 
 
 def test_a_test_item_names_only_its_scene() -> None:
@@ -647,7 +659,9 @@ def test_a_test_item_names_only_its_scene() -> None:
     form["event"] = None
     unnamed = propositional(form)
     assert unnamed == rendering.replace(f"EVENT({label}, ", f"EVENT({scene}, ")
-    proposition = proposition_of(parse_propositional(unnamed), {v: k for k, v in REFERENTS.items()})
+    proposition = proposition_of(
+        parse_propositional(unnamed), _world(), {v: k for k, v in REFERENTS.items()}
+    )
     assert proposition.level == "event" and proposition.event is None
     assert proposition.scene == scene
     assert proposition == dataclasses.replace(plan.proposition(), event=None)

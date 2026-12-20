@@ -676,6 +676,7 @@ def test_definition_json_has_the_spec_keys_and_a_recomputable_identity(
     assert list(data) == [
         "version",
         "rule_set_id",
+        "sorts",  # stage d1: the declared sorts, not hashed
         "symbols",
         "literals",
         "rules",
@@ -698,6 +699,8 @@ def test_definition_json_has_the_spec_keys_and_a_recomputable_identity(
         "place_property",
         "place_scalar",
         "place_event_type",
+        # (stage d1's computed kind, SAME on a functional pair fluent, needs a pair fluent:
+        # test_world_pairs.py)
     }
     assert all(lit["index"] == i for i, lit in enumerate(data["literals"]))
     for et in data["event_types"]:

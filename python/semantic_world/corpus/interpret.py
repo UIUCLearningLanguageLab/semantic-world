@@ -76,8 +76,10 @@ from semantic_world.corpus.lexicon import (
     PREPOSITION,
     THAN_WORD,
     THEM_WORD,
+    UNARY_EVENT,
     Lexicon,
 )
+from semantic_world.corpus.lexicon import PLACE_EVENT as PLACE_EVENT_TYPE
 from semantic_world.corpus.propositions import (
     CAN,
     CAUSAL_KINDS,
@@ -106,9 +108,7 @@ from semantic_world.corpus.realize import NP_LABELS, Tree, preorder, token_parts
 from semantic_world.corpus.world import (
     FLUENT_PREFIX,
     NUMERIC_PREFIX,
-    ONE_PLACE_PREFIX,
     PATIENT_CAPACITY_PREFIX,
-    PLACE_EVENT_PREFIX,
     PLACE_PATIENT_CAPACITY_PREFIX,
     PLACE_SCALAR_PREFIX,
     SCALAR_PREFIX,
@@ -420,10 +420,14 @@ class _Reader:
                 auxiliary = previous
         if verb is not None:
             concept = self.concept(verb)
-            if concept.startswith(ONE_PLACE_PREFIX):
+            # the verb's kind from its lexeme's concept type (stage d1), which the lexicon took
+            # from the world's event types: a one-place event type, a place event type (a move
+            # or an act at a place, stage c4b), or a two-place event type or category
+            concept_type = self.lexicon.concept(concept).type
+            if concept_type == UNARY_EVENT:
                 kind = CAN
-            elif concept.startswith(PLACE_EVENT_PREFIX):
-                kind = PLACE_EVENT  # a move or an act at a place (stage c4b)
+            elif concept_type == PLACE_EVENT_TYPE:
+                kind = PLACE_EVENT
             else:
                 kind = VERB
             patient = None if target is None else self.noun_phrase(target)

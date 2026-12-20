@@ -167,7 +167,6 @@ from semantic_world.corpus.world import (
     NUMERIC_PREFIX,
     PAIR_PREFIX,
     PART_PREFIX,
-    PLACE_EVENT_PREFIX,
     PLACE_PART_PREFIX,
     PLACE_PROPERTY_PREFIX,
     PLACE_SCALAR_PREFIX,
@@ -179,6 +178,7 @@ from semantic_world.corpus.world import (
     World,
 )
 from semantic_world.taxonomy.rules import CONE_ENUMERATION_LIMIT
+from semantic_world.world.errors import WorldError
 from semantic_world.world.history import History, replay
 from semantic_world.world.runtime import (
     RANGE,
@@ -192,6 +192,7 @@ from semantic_world.world.runtime import (
     legal,
     legal_bindings,
 )
+from semantic_world.world.sorts import PLACE_SORT
 
 CLASS = "class"
 INSTANCE = "instance"
@@ -637,28 +638,27 @@ class EventTerm:
     def conditional(self) -> bool:
         return bool(self.condition)
 
-    @property
-    def place(self) -> bool:
-        """Whether the event type is a place event type (stage c5a): its other participant is
-        a place, named by the generic noun ``SOMEPLACE`` ("things that go to places")."""
-        return self.event_type.startswith(PLACE_EVENT_PREFIX)
+    def place_event(self, world: World) -> bool:
+        """Whether the event type is a place event type (stage c5a), by its signature (stage
+        d1): its other participant is a place, named by the generic noun ``SOMEPLACE`` ("things
+        that go to places")."""
+        return world.event_kind(self.event_type) == PLACE_EVENT
 
-    @property
-    def other_noun(self) -> str:
-        """The generic noun of the other participant: ``SOMEPLACE`` for a place event type,
-        and ``THING`` otherwise."""
-        return SOMEPLACE if self.place else THING
+    def other_noun(self, world: World) -> str:
+        """The generic noun of the other participant, by the sort of its argument (stage d1):
+        ``SOMEPLACE`` for a place event type, and ``THING`` otherwise."""
+        return world.other_noun(self.event_type, self.role)
 
     @property
     def unconditional(self) -> EventTerm:
         """The same term without its condition."""
         return EventTerm(self.event_type, self.role)
 
-    def concepts(self) -> list[str]:
+    def concepts(self, world: World) -> list[str]:
         """The concepts that the term needs words for: the generic noun, the event type, the
-        generic noun for places when the event type is a place event type, and the features and
-        fluents of its condition."""
-        nouns = [THING, SOMEPLACE] if self.place else [THING]
+        generic noun for places when the event type is a place event type (by its signature,
+        stage d1), and the features and fluents of its condition."""
+        nouns = [THING, SOMEPLACE] if self.place_event(world) else [THING]
         return nouns + [self.event_type] + [c.label for c in self.condition]
 
     def to_json(self) -> dict[str, Any]:
@@ -939,7 +939,7 @@ class Proposition:
     def nec(self) -> bool:
         return self.quantifier in NEC_QUANTIFIERS
 
-    def concepts(self) -> tuple[str, ...]:
+    def concepts(self, world: World | None = None) -> tuple[str, ...]:
         """The concepts that a sentence needs words for, apart from function words: the subject
         category, the restrictions, the predicate, and the patient category. An instance's noun
         is chosen when the instance is mentioned, so an instance adds no concept here, apart
@@ -947,10 +947,16 @@ class Proposition:
         word). A comparative needs the two pole adjectives of its dimension, because the
         language says it with either ("bigger than", or "smaller than" with the arguments the
         other way); a numeric change or effect statement needs the pole adjective whose
-        comparative form says its direction ("became hungrier", "become fuller")."""
+        comparative form says its direction ("became hungrier", "become fuller"). ``world``
+        tells an event term the sort of its other participant (stage d1); a proposition
+        without an event term needs none."""
         labels: list[str] = []
         for term in (self.subject, self.predicate.patient):
-            if isinstance(term, CategoryTerm | EventTerm | PairTerm):
+            if isinstance(term, EventTerm):
+                if world is None:
+                    raise ValueError("the concepts of a causal statement need the world")
+                labels += term.concepts(world)
+            elif isinstance(term, CategoryTerm | PairTerm):
                 labels += term.concepts()
         predicate = self.predicate
         if predicate.kind == COMPARATIVE:
@@ -1221,7 +1227,7 @@ class Truth:
         them is stated with the numeric adjective (WM.35)."""
         self.cone_limit = cone_limit
         self.symmetric_pairs: frozenset[str] = frozenset(
-            label for label, info in world.pair_fluent_info.items() if info.symmetric
+            label for label in world.pair_fluents if world.symmetric(label)
         )
         """The symmetric pair fluents (stage c5a): a pair effect or a pair literal on one
         holds in both directions, so it is the entry of the statement about either role."""
@@ -1282,11 +1288,28 @@ class Truth:
 
     # Sets of instances -----------------------------------------------------------------------
 
+    def symmetric(self, label: str) -> bool:
+        """Whether a pair state's or pair literal's label holds both ways, by the declared
+        profile of its symbol (stage d1, WM.79): a symmetric pair fluent, or ``SAME``."""
+        return self.world.symmetric(label)
+
     def is_place_term(self, term: Any) -> bool:
         """Whether a term is a category of places (stage c5b, ``WORLD_PHASE_C.md``, "Places in
-        documents"): the subject of a class-level fact about places, or the patient of a
-        relation fact about a place event type."""
-        return isinstance(term, CategoryTerm) and term.category in self.world.place_category
+        documents"), by the declared category prefixes of the sorts (stage d1): the subject of
+        a class-level fact about places, or the patient of a relation fact about a place event
+        type."""
+        return (
+            isinstance(term, CategoryTerm)
+            and self.world.sorts.category_sort(term.category) == PLACE_SORT
+        )
+
+    def class_sort(self, term: CategoryTerm) -> str:
+        """The sort a category term ranges over (stage d1): its category's, or its generic
+        noun's."""
+        found = self.world.sort_of_class(term.category)
+        if found is None:
+            raise WorldError(f"{term.category} is not a category or a generic noun of any sort")
+        return found
 
     def members(self, term: CategoryTerm) -> np.ndarray:
         """The subject set of a category term: the indices of the instances below its category
@@ -1816,7 +1839,7 @@ class Truth:
         comparison = predicate.comparison
         assert comparison is not None and predicate.operator is not None
         place = self.is_place_term(subject)
-        top = EVERYPLACE if place else ENTITY
+        top = self.world.sorts[self.class_sort(subject)].comparison_root
         if comparison != top and comparison not in self.ancestors(category):
             return _invalid(
                 f"the comparison class of {category} is one of its ancestors, or {top}, not "
@@ -1976,20 +1999,10 @@ class Truth:
         return Evaluation(True, true, true, grounding)
 
     def _about_a_place(self, predicate: Predicate) -> bool:
-        """Whether an instance-level predicate is about a place (stage c4c): a place property or
-        part, a category of places, a place pole, or a comparative on a place scalar."""
-        world, label = self.world, predicate.label
-        if predicate.kind in (IS, HAS):
-            return label in world.place_feature_kind
-        if predicate.kind == MEMBER:
-            return label in world.place_category
-        if predicate.kind == COMPARISON:
-            return world.is_place_pole(label)
-        if predicate.kind == COMPARATIVE:
-            return label in world.place_scalars
-        if predicate.kind == PROJECTION:
-            return label in world.place_patient_capacities
-        return False
+        """Whether a predicate is said of a place (stage c4c), by the signatures (stage d1): a
+        place property or part, a category of places, a place pole, a comparative on a place
+        scalar, or a place patient capacity."""
+        return self.world.sort_said_of(predicate.label) == PLACE_SORT
 
     def _class_sort_problem(self, subject: CategoryTerm, predicate: Predicate) -> str:
         """Why a class-level predicate cannot be said of its subject's kind of thing (stage
@@ -2001,14 +2014,20 @@ class Truth:
         place = self.is_place_term(subject)
         kind, label = predicate.kind, predicate.label
         if kind in (CAN, VERB, PLACE_EVENT):
-            if place:
-                return f"a category of places is never the agent of {label}: a place does nothing"
-            if kind == CAN:
+            # the roles by the event type's signature (stage d1)
+            signature = self.world.signature(label)
+            if self.class_sort(subject) != signature[0]:
+                if place:
+                    return (
+                        f"a category of places is never the agent of {label}: a place does nothing"
+                    )
+                return f"a category of {self.class_sort(subject)}s is never the agent of {label}"
+            if len(signature) == 1:
                 return ""
             patient_is_place = self.is_place_term(predicate.patient)
-            if kind == PLACE_EVENT and not patient_is_place:
+            if signature[1] == PLACE_SORT and not patient_is_place:
                 return f"the patient of the place event type {label} is a category of places"
-            if kind == VERB and patient_is_place:
+            if signature[1] != PLACE_SORT and patient_is_place:
                 return f"the patient of {label} is a category of entities, not of places"
             return ""
         if place != self._about_a_place(predicate):
@@ -2141,11 +2160,16 @@ class Truth:
             return ""
         if len(roles) < 2:
             return f"{subject.event_type} has one participant, and {label} relates two"
-        place = self.world.is_place_event_type(subject.event_type)
-        location = self.world.is_location_fluent(pair_fluent_of_label(label))
+        # the signatures must agree (stage d1): the pair symbol's (SAME's own, or the pair
+        # fluent's) and the event type's
+        event_sorts = self.world.signature(subject.event_type)
+        pair_label = label if is_same_label(label) else pair_fluent_of_label(label)
+        pair_sorts = self.world.signature(pair_label)
+        place = event_sorts[1] == PLACE_SORT
+        location = pair_sorts[1] == PLACE_SORT
         if is_same_label(label):
             return "SAME relates two entities, never an entity and a place" if place else ""
-        if place != location:
+        if event_sorts != pair_sorts:
             return (
                 f"{label} relates {'two entities' if not location else 'an entity and a place'}, "
                 f"and the participants of {subject.event_type} are "
@@ -2281,7 +2305,7 @@ class Truth:
             return _invalid("a profile statement has no patient: both arguments are in its form")
         if subject.pair_fluent != predicate.label:
             return _invalid("a profile statement is about one pair fluent")
-        symmetry = self.world.pair_fluent_info[predicate.label].symmetry
+        symmetry = self.world.symmetry(predicate.label)
         true = symmetry == predicate.form
         grounding = {
             "pair_fluent": predicate.label,
@@ -2708,7 +2732,7 @@ class Truth:
         step = next((s for s in history.steps if s.step == time), None)
         if step is None:
             return None
-        symmetric = self.world.pair_fluent_info[fluent].symmetric
+        symmetric = self.world.symmetric(fluent)
         for event in step.events:
             for change in event.changes:
                 if not change.pair or change.pair_fluent != fluent:
@@ -2755,9 +2779,7 @@ class Truth:
                 pair_fluent = definition.pair_fluent(change.pair_fluent)
                 i = self.instance_index[change.first]
                 second = (
-                    definition.place_index(change.second)
-                    if pair_fluent.total
-                    else self.instance_index[change.second]
+                    definition.index_of(pair_fluent.targets_sort, change.second)  # by sort (d1)
                 )
                 pairs[k][i, second] = bool(change.to)
                 if pair_fluent.symmetric:

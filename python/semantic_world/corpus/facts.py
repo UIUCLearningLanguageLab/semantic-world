@@ -130,13 +130,13 @@ from semantic_world.corpus.propositions import (
     Truth,
     effect_states,
     is_pair_literal_label,
-    is_same_label,
     is_some_label,
     pair_fluent_of_label,
     pole_dimension,
 )
 from semantic_world.corpus.world import ENTITY, EVERYPLACE, PROPERTY_PREFIX, THING, World
 from semantic_world.world.runtime import RANGE
+from semantic_world.world.sorts import PLACE_SORT
 
 SKIP_THRESHOLD = "threshold"
 """The term reads a scalar threshold, which no pole adjective states."""
@@ -271,9 +271,10 @@ class Facts:
     # Categories of entities and of places (stage c5b) -------------------------------------------
 
     def is_place_category(self, category: str) -> bool:
-        """Whether a label is a category of places: a topic of category documents and the
-        subject of class-level facts since stage c5b."""
-        return category in self.world.place_category
+        """Whether a label is a category of places, by the declared category prefixes of the
+        sorts (stage d1): a topic of category documents and the subject of class-level facts
+        since stage c5b."""
+        return self.world.sorts.category_sort(category) == PLACE_SORT
 
     def categories_like(self, category: str) -> tuple[str, ...]:
         """The named categories of the tree a category belongs to: the categories of places for
@@ -288,7 +289,7 @@ class Facts:
 
     def expressible(self, proposition: Proposition) -> bool:
         """Whether every concept the proposition needs has a word."""
-        return all(label in self.named for label in proposition.concepts())
+        return all(label in self.named for label in proposition.concepts(self.world))
 
     # Class level -----------------------------------------------------------------------------
 
@@ -958,7 +959,7 @@ class Facts:
         truth test, and is not enumerated or stated."""
         if role == AGENT or not is_pair_literal_label(label) or is_some_label(label):
             return False
-        return is_same_label(label) or pair_fluent_of_label(label) in self.truth.symmetric_pairs
+        return self.truth.symmetric(label)  # the declared symmetry, SAME's included (stage d1)
 
     def _stated_role(self, role: str, label: str) -> str:
         """The role that the statement of a pair entry is about: the entry's first argument,

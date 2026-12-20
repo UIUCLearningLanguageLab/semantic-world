@@ -119,7 +119,8 @@ def read_back(corpus, document, sentence) -> None:
     back as the plan."""
     proposition = sentence.proposition
     names = document.referents if corpus.config.propositional_referents == "local" else None
-    assert proposition_of(parse_propositional(sentence.propositional), names) == proposition
+    world = corpus.planner.world
+    assert proposition_of(parse_propositional(sentence.propositional), world, names) == proposition
     assert Proposition.from_json(json.loads(json.dumps(sentence.logical_form))) == proposition
     record, plan = sentence.sentence, sentence.plan
     read = interpret(

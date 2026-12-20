@@ -40,7 +40,7 @@ every input setting.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -50,6 +50,7 @@ import polars as pl
 
 from semantic_world.common.boolean import TruthTable
 from semantic_world.taxonomy.rules import Rule, Threshold, input_key
+from semantic_world.world.computed import COMPUTED_KIND, ComputedFact, same_facts, same_label
 from semantic_world.world.constraints import (
     Constraint,
     RoleFeature,
@@ -114,6 +115,14 @@ from semantic_world.world.places import (
     PLACES_FILE,
     Places,
     places_frame,
+)
+from semantic_world.world.sorts import (
+    ENTITY_SORT,
+    PLACE_SORT,
+    SIGNATURE_KEY,
+    SORTS_KEY,
+    Sorts,
+    world_sorts,
 )
 from semantic_world.world.statics import StaticWorld
 
@@ -279,23 +288,27 @@ def constraint_literals(spec: ConstraintSpec) -> list[LiteralSpec]:
     return _constraint_input_literals(spec.source)
 
 
-PLACE_CONSTRAINT_PREFIX = "CONSTRAINT.PLACEEVENTTYPE."
-
-
-def _is_place_literal(reads: Mapping[str, Any], place_features: Mapping[str, int]) -> bool:
+def _is_place_literal(
+    reads: Mapping[str, Any],
+    signature_of: Mapping[str, Sequence[str]],
+    place_constraints: Container[str],
+) -> bool:
     """Whether a literal belongs to the place or the place-binding scope alone: it reads a
-    place feature, a place scalar, or a place event type's constraint. A literal of the agent
-    (``agent.PROPERTY.3``) is shared with the binding scope and is not a place literal."""
+    symbol whose argument is a place, by the symbol's signature (stage d1), or a constraint
+    that a place-binding rule computes. A literal of the agent (``agent.PROPERTY.3``) is shared
+    with the binding scope and is not a place literal."""
     kind = reads["kind"]
     if kind == "feature":
-        return reads["feature"] in place_features
-    if kind == "threshold":
-        return reads["scalar"].startswith("PLACE")
-    if kind == "comparison":
-        return reads["patient_scalar"].startswith("PLACE")
-    if kind == "constraint":
-        return reads["constraint"].startswith(PLACE_CONSTRAINT_PREFIX)
-    return False
+        symbol = reads["feature"]
+    elif kind == "threshold":
+        symbol = reads["scalar"]
+    elif kind == "comparison":
+        symbol = reads["patient_scalar"]
+    elif kind == "constraint":
+        return reads["constraint"] in place_constraints
+    else:
+        return False
+    return signature_of[symbol][0] == PLACE_SORT
 
 
 _GROUP_ORDER = {
@@ -323,15 +336,18 @@ without them orders its literals as before."""
 
 
 def _literal_sort_key(
-    spec: LiteralSpec, position_of: dict[str, int], place_position_of: dict[str, int] | None = None
+    spec: LiteralSpec,
+    position_of: dict[str, int],
+    place_position_of: dict[str, int],
+    signature_of: Mapping[str, Sequence[str]],
+    place_constraints: Container[str],
 ) -> tuple:
     """The order of the literal table: the entity groups of ``_GROUP_ORDER``, then the same
     groups for the place literals (stage c1), so that a world without places orders its
-    literals as before."""
+    literals as before. A literal is a place literal by the signatures (stage d1)."""
     reads = spec.reads
-    place_position_of = place_position_of or {}
     group = _GROUP_ORDER[(reads["role"], reads["kind"])]
-    if _is_place_literal(reads, place_position_of):
+    if _is_place_literal(reads, signature_of, place_constraints):
         group += len(_GROUP_ORDER)
         if reads["kind"] == "feature":
             return (group, place_position_of[reads["feature"]], 0.0)
@@ -389,6 +405,8 @@ class Definition:
     world has none."""
     spatial: dict[str, dict[str, Any]] | None = None
     """The ``spatial`` block (F6), from an event file; None when there is none."""
+    sorts: Sorts = None  # type: ignore[assignment]
+    """The sorts of the world (stage d1): the entity sort, and the place sort with places."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "_index", {lit.key: i for i, lit in enumerate(self.literals)})
@@ -396,10 +414,31 @@ class Definition:
             object.__setattr__(self, "numeric", empty_numeric(len(self.statics.instances)))
         if self.pair_fluents is None:
             object.__setattr__(self, "pair_fluents", empty_pair_fluents())
+        if self.sorts is None:
+            object.__setattr__(self, "sorts", world_sorts(self.places is not None))
         if self.places is not None and (
             self.place_matrices is None or self.place_binding_matrices is None
         ):
             raise WorldError("a definition with places needs the place matrices")
+        object.__setattr__(
+            self,
+            "_signature_of",
+            {str(sym["label"]): tuple(sym[SIGNATURE_KEY]) for sym in self.symbols},
+        )
+        object.__setattr__(
+            self, "_place_constraints", frozenset(r.output for r in self.place_binding_rules)
+        )
+
+    def signature(self, label: str) -> tuple[str, ...]:
+        """The sorts of a symbol's arguments (stage d1)."""
+        return self._signature_of[label]  # type: ignore[attr-defined]
+
+    def _is_place_literal(self, reads: Mapping[str, Any]) -> bool:
+        return _is_place_literal(
+            reads,
+            self._signature_of,  # type: ignore[attr-defined]
+            self._place_constraints,  # type: ignore[attr-defined]
+        )
 
     @property
     def literal_count(self) -> int:
@@ -460,11 +499,14 @@ class Definition:
         return None if self.spatial is None else spatial_identity(self.spatial)
 
     def record(self) -> dict[str, Any]:
-        """The contents of ``definition.json``. The ``spatial`` block and its ``spatial_id``
-        (F6) are written only when the definition has the block; neither is hashed."""
+        """The contents of ``definition.json``. The ``sorts`` block (stage d1) follows the
+        identity and is not hashed: the signatures on the symbols are. The ``spatial`` block
+        and its ``spatial_id`` (F6) are written only when the definition has the block; neither
+        is hashed."""
         record = {
             "version": DEFINITION_VERSION,
             "rule_set_id": self.rule_set_id,
+            SORTS_KEY: self.sorts.record(),
             "symbols": list(self.symbols),
             "literals": self.literals_record(),
             "rules": self.rules_record(),
@@ -531,7 +573,7 @@ class Definition:
             pairs = self.pair_fluents.initial_pairs
         for i, spec in enumerate(self.literals):
             reads = spec.reads
-            if reads["role"] is not None or _is_place_literal(reads, self._place_positions()):
+            if reads["role"] is not None or self._is_place_literal(reads):
                 continue
             if reads["kind"] == "feature":
                 feature = self.statics.features[reads["feature"]]
@@ -562,13 +604,12 @@ class Definition:
         patients = np.asarray(patients, dtype=np.intp)
         matrix = self.binding_matrices.literal_matrix(agents.shape[0])
         rows = {"agent": agents, "patient": patients}
-        place_positions = self._place_positions()
         for i, spec in enumerate(self.literals):
             reads = spec.reads
             role = reads["role"]
             if role is None or reads["kind"] == "constraint":
                 continue
-            if _is_place_literal(reads, place_positions):
+            if self._is_place_literal(reads):
                 continue
             if reads["kind"] == "feature":
                 matrix[:, i] = values[rows[role], self._position(reads["feature"])]
@@ -604,12 +645,13 @@ class Definition:
             reads = spec.reads
             if reads["role"] is not None or reads["kind"] not in ("feature", "threshold"):
                 continue
+            if not self._is_place_literal(reads):
+                continue
             if reads["kind"] == "feature":
-                if reads["feature"] in features:
-                    feature = features[reads["feature"]]
-                    if feature.free:
-                        matrix[:, i] = values[:, feature.position]
-            elif reads["scalar"].startswith("PLACE"):
+                feature = features[reads["feature"]]
+                if feature.free:
+                    matrix[:, i] = values[:, feature.position]
+            else:
                 scalar = int(reads["scalar"].split(".")[1])
                 matrix[:, i] = (scalars[:, scalar - 1] > reads["threshold"]).astype(np.uint8)
         return matrix
@@ -636,7 +678,7 @@ class Definition:
             role = reads["role"]
             if role is None or reads["kind"] == "constraint":
                 continue
-            place = _is_place_literal(reads, place_positions)
+            place = self._is_place_literal(reads)
             if reads["kind"] == "feature":
                 if role == "agent":
                     matrix[:, i] = values[agents, self._position(reads["feature"])]
@@ -679,6 +721,7 @@ def _place_symbols(places: Places) -> list[dict[str, Any]]:
                 "derived": not feature.free,
                 "fluent": False,
                 "arity": 1,
+                SIGNATURE_KEY: [PLACE_SORT],
             }
         )
     for label in places.taxonomy.features.scalar_labels:
@@ -689,6 +732,7 @@ def _place_symbols(places: Places) -> list[dict[str, Any]]:
                 "derived": False,
                 "fluent": False,
                 "arity": 1,
+                SIGNATURE_KEY: [PLACE_SORT],
             }
         )
     for et in places.event_types:
@@ -699,6 +743,7 @@ def _place_symbols(places: Places) -> list[dict[str, Any]]:
                 "derived": False,
                 "fluent": False,
                 "arity": 2,
+                SIGNATURE_KEY: list(et.signature),
             }
         )
     return symbols
@@ -711,6 +756,9 @@ def _symbols(
     numeric: NumericFluents,
     pair_fluents: PairFluents | None = None,
 ) -> list[dict[str, Any]]:
+    """The entity symbols, each with its signature (stage d1): the static features, the
+    scalars, the Boolean fluents, the numeric fluents, the pair fluents, the computed facts
+    (``SAME`` on every functional pair fluent, WM.79), and the event types."""
     taxonomy = statics.taxonomy
     symbols: list[dict[str, Any]] = []
     for feature in taxonomy.features.features:
@@ -721,6 +769,7 @@ def _symbols(
                 "derived": not feature.free,
                 "fluent": False,
                 "arity": 1,
+                SIGNATURE_KEY: [ENTITY_SORT],
             }
         )
     for label in taxonomy.features.scalar_labels:
@@ -731,6 +780,7 @@ def _symbols(
                 "derived": False,
                 "fluent": False,
                 "arity": 1,
+                SIGNATURE_KEY: [ENTITY_SORT],
             }
         )
     for fluent in fluents.fluents:
@@ -741,6 +791,7 @@ def _symbols(
                 "derived": fluent.derived,
                 "fluent": True,
                 "arity": 1,
+                SIGNATURE_KEY: [ENTITY_SORT],
                 "initial_rate": None if fluent.derived else float(fluent.initial_rate),
             }
         )
@@ -748,6 +799,8 @@ def _symbols(
         symbols.append(numeric_fluent.symbol_record())
     for pair_fluent in pair_fluents or ():
         symbols.append(pair_fluent.symbol_record())
+    for fact in same_facts(pair_fluents or ()):
+        symbols.append(fact.symbol_record())
     for et in event_types.event_types:
         symbols.append(
             {
@@ -756,6 +809,7 @@ def _symbols(
                 "derived": False,
                 "fluent": False,
                 "arity": et.arity,
+                SIGNATURE_KEY: list(et.signature),
             }
         )
     return symbols
@@ -811,11 +865,22 @@ def build_definition(
                         f"the rule for {rule.output} reads {key}, but {pair_input[1]} is not a "
                         f"pair fluent of the world"
                     )
-                if pair_fluents[pair_input[1]].total:
+                read_fluent = pair_fluents[pair_input[1]]
+                assert read_fluent.signature is not None
+                # the rule's own entity fills the first argument (SOME) or the second (SOMEOF):
+                # that argument's sort is the entity sort (stage d1)
+                position = 0 if pair_input[0] == PAIR_SOME else 1
+                if read_fluent.signature[position] != ENTITY_SORT:
+                    raise WorldError(
+                        f"the rule for {rule.output} reads {key}, but the "
+                        f"{'first' if position == 0 else 'second'} argument of {pair_input[1]} "
+                        f"is a {read_fluent.signature[position]}, not an entity (its signature "
+                        f"is {list(read_fluent.signature)})"
+                    )
+                if read_fluent.total:
                     raise WorldError(
                         f"the rule for {rule.output} reads {key}, but {pair_input[1]} is a "
-                        f"location fluent: SOME of an entity on it is always true, and SOMEOF "
-                        f"of an entity names no place"
+                        f"location fluent: SOME of an entity on it is always true"
                     )
                 add(pair_literal_spec(*pair_input))
             elif key.startswith("NUMFL."):
@@ -879,10 +944,19 @@ def build_definition(
                 RuleSpec(pet.requirement_label, labels, table, " AND ".join(labels) or "TRUE")
             )
             families[pet.requirement_label] = "requirement"
+    sorts = world_sorts(places is not None)
+    symbols = tuple(
+        _symbols(statics, fluents, event_types, numeric, pair_fluents)
+        + (_place_symbols(places) if places is not None else [])
+    )
+    signature_of = {str(sym["label"]): tuple(sym[SIGNATURE_KEY]) for sym in symbols}
+    place_constraints = frozenset(r.output for r in place_binding_rules)
     literals = tuple(
         sorted(
             literal_specs.values(),
-            key=lambda s: _literal_sort_key(s, position_of, place_position_of),
+            key=lambda s: _literal_sort_key(
+                s, position_of, place_position_of, signature_of, place_constraints
+            ),
         )
     )
     entity_matrices = build_matrices(literals, entity_rules)
@@ -890,10 +964,6 @@ def build_definition(
     place_matrices = build_matrices(literals, place_rules) if places is not None else None
     place_binding_matrices = (
         build_matrices(literals, place_binding_rules) if places is not None else None
-    )
-    symbols = tuple(
-        _symbols(statics, fluents, event_types, numeric, pair_fluents)
-        + (_place_symbols(places) if places is not None else [])
     )
 
     def assemble(identity: str) -> Definition:
@@ -917,6 +987,7 @@ def build_definition(
             place_binding_matrices,
             pair_fluents,
             None if spatial is None else dict(spatial),
+            sorts,
         )
 
     draft = assemble("")
@@ -1128,8 +1199,36 @@ SYMBOL_KINDS = STATIC_KINDS + (
     PLACE_SCALAR_KIND,
     PLACE_EVENT_TYPE_KIND,
     PAIR_FLUENT_KIND,
+    COMPUTED_KIND,
 )
 EVENT_TYPE_KINDS = ("event_type", "event_type_category", PLACE_EVENT_TYPE_KIND)
+WHAT_OF_KIND = {
+    "property": "property",
+    "part": "part",
+    "scalar": "scalar",
+    "place_property": "property",
+    "place_part": "part",
+    PLACE_SCALAR_KIND: "scalar",
+}
+"""What a one-argument static symbol is, by its kind (stage d1): the kind names the sort too,
+and the loader checks that it agrees with the signature."""
+KIND_OF_SORT = {
+    ("property", ENTITY_SORT): "property",
+    ("part", ENTITY_SORT): "part",
+    ("scalar", ENTITY_SORT): "scalar",
+    ("property", PLACE_SORT): "place_property",
+    ("part", PLACE_SORT): "place_part",
+    ("scalar", PLACE_SORT): PLACE_SCALAR_KIND,
+}
+SCOPE_SORTS = {
+    "entity": (ENTITY_SORT,),
+    "binding": (ENTITY_SORT, ENTITY_SORT),
+    "place": (PLACE_SORT,),
+    "place_binding": (ENTITY_SORT, PLACE_SORT),
+}
+"""The sorts of the individuals a rule scope ranges over, by role (stage d1): a one-argument
+scope has the role null, a two-argument scope the agent and the patient. An event type's
+requirement lives in the scope of the event type's signature."""
 LITERAL_KINDS = (
     "feature",
     "threshold",
@@ -1159,10 +1258,20 @@ class EventTypeRecord:
     place_kind: str | None = None
     """``move`` or ``act`` for a place event type with dynamics (stage c3b, WM.65), as its
     record writes it; None otherwise. The loader checks that it agrees with the record."""
+    signature: tuple[str, ...] = ()
+    """The sorts of the roles (stage d1), from the event type's symbol."""
 
     @property
     def roles(self) -> tuple[str, ...]:
         return ROLES[: self.arity]
+
+    @property
+    def role_sorts(self) -> dict[str, str]:
+        """Each role's sort, from the signature."""
+        return dict(zip(self.roles, self.signature, strict=True))
+
+    def sort_of(self, role: str) -> str:
+        return self.role_sorts[role]
 
     @property
     def reads_pairs(self) -> bool:
@@ -1177,8 +1286,9 @@ class EventTypeRecord:
 
     @property
     def place(self) -> bool:
-        """Whether the patient is a place (a place event type, stage c1)."""
-        return self.kind == PLACE_EVENT_TYPE_KIND
+        """Whether the patient is a place (a place event type, stage c1), by the signature
+        (stage d1)."""
+        return len(self.signature) == 2 and self.signature[1] == PLACE_SORT
 
     @property
     def performable(self) -> bool:
@@ -1286,8 +1396,20 @@ class RuntimeDefinition:
     spatial: dict[str, dict[str, Any]] | None = None
     """The ``spatial`` block (F6), or None."""
     spatial_id: str | None = None
+    sorts: Sorts = None  # type: ignore[assignment]
+    """The sorts (stage d1), as the ``sorts`` block declares them."""
+    signatures: dict[str, tuple[str, ...]] = None  # type: ignore[assignment]
+    """Every symbol's signature, by label."""
+    computed: tuple[ComputedFact, ...] = ()
+    """The computed facts (stage d1: ``SAME`` on every functional pair fluent), in symbol
+    order."""
 
     def __post_init__(self) -> None:
+        if self.sorts is None:
+            object.__setattr__(self, "sorts", world_sorts(bool(self.place_labels)))
+        if self.signatures is None:
+            object.__setattr__(self, "signatures", {})
+        object.__setattr__(self, "_computed_index", {c.label: c for c in self.computed})
         object.__setattr__(self, "_entity_index", {v: i for i, v in enumerate(self.entity_labels)})
         object.__setattr__(
             self, "_pair_index", {f.label: i for i, f in enumerate(self.pair_fluents)}
@@ -1319,23 +1441,96 @@ class RuntimeDefinition:
             if arr is not None:
                 arr.setflags(write=False)
 
+    # Sorts and signatures (stage d1) ---------------------------------------------------------
+
+    def signature(self, label: str) -> tuple[str, ...]:
+        """The sorts of a symbol's arguments."""
+        try:
+            return self.signatures[label]
+        except KeyError:
+            raise WorldError(f"{label} is not a symbol of the definition") from None
+
+    def sort_of_label(self, label: str) -> str | None:
+        """The sort a label belongs to by the declared prefixes (a category, an individual, a
+        feature, a scalar, or a pole of that sort), or whose comparison root it is; None for
+        any other label (an event type, a fluent, a pair fluent)."""
+        return self.sorts.sort_of_label(label)
+
+    def labels_of(self, sort: str) -> tuple[str, ...]:
+        """The individuals of a sort, in table order."""
+        if sort == ENTITY_SORT:
+            return self.entity_labels
+        if sort == PLACE_SORT:
+            return self.place_labels
+        raise WorldError(f"{sort!r} is not a sort of the definition")
+
+    def count_of(self, sort: str) -> int:
+        return len(self.labels_of(sort))
+
+    def leaves_of(self, sort: str) -> tuple[str, ...]:
+        """The leaf category of every individual of a sort, in table order."""
+        if sort == ENTITY_SORT:
+            return self.leaves
+        if sort == PLACE_SORT:
+            return self.place_leaves
+        raise WorldError(f"{sort!r} is not a sort of the definition")
+
+    def scalars_of(self, sort: str) -> tuple[tuple[str, ...], np.ndarray]:
+        """The static scalars of a sort and their values, ``(individuals, scalars)``."""
+        if sort == ENTITY_SORT:
+            return self.scalars, self.scalar_values
+        if sort == PLACE_SORT:
+            assert self.place_scalar_values is not None
+            return self.place_scalars, self.place_scalar_values
+        raise WorldError(f"{sort!r} is not a sort of the definition")
+
+    def index_of(self, sort: str, label: str) -> int:
+        """The index of an individual in the table of its sort."""
+        if sort == ENTITY_SORT:
+            return self.entity_index(label)
+        if sort == PLACE_SORT:
+            return self.place_index(label)
+        raise WorldError(f"{sort!r} is not a sort of the definition")
+
+    def is_computed(self, label: str) -> bool:
+        return label in self._computed_index  # type: ignore[attr-defined]
+
+    def computed_fact(self, label: str) -> ComputedFact:
+        try:
+            return self._computed_index[label]  # type: ignore[attr-defined]
+        except KeyError:
+            raise WorldError(f"{label} is not a computed fact of the definition") from None
+
+    def declared_symmetry(self, label: str) -> str:
+        """The declared symmetry of a pair symbol, base or computed (WM.79): the one place the
+        corpus reads whether a pair fact holds both ways."""
+        if self.is_pair_fluent(label):
+            return self.pair_fluent(label).symmetry
+        return self.computed_fact(label).symmetry
+
+    def symmetric(self, label: str) -> bool:
+        return self.declared_symmetry(label) == "symmetric"
+
+    # Pair fluents -------------------------------------------------------------------------------
+
     @property
     def has_pair_fluents(self) -> bool:
         return bool(self.pair_fluents)
 
     @property
     def location_fluents(self) -> tuple[PairFluent, ...]:
-        """The location fluents (stage c3a): the total pair fluents, toward places."""
-        return tuple(f for f in self.pair_fluents if f.total)
+        """The location fluents (stage c3a): the pair fluents from entities to places, by
+        their signatures."""
+        return tuple(f for f in self.pair_fluents if f.location)
 
     @property
     def has_location_fluents(self) -> bool:
-        return any(f.total for f in self.pair_fluents)
+        return any(f.location for f in self.pair_fluents)
 
     def pair_targets(self, label: str) -> int:
-        """The number of columns of a pair fluent's matrix: the places for a location fluent,
-        the entities otherwise."""
-        return self.place_count if self.pair_fluent(label).total else self.entity_count
+        """The number of columns of a pair fluent's matrix: the individuals of its second
+        argument's sort (the places for a location fluent, the entities otherwise)."""
+        return self.count_of(self.pair_fluent(label).targets_sort)
 
     @property
     def pair_labels(self) -> tuple[str, ...]:
@@ -1366,7 +1561,8 @@ class RuntimeDefinition:
 
     @property
     def has_places(self) -> bool:
-        return self.place_matrices is not None
+        """Whether the world declares the place sort (stage d1)."""
+        return PLACE_SORT in self.sorts
 
     @property
     def place_count(self) -> int:
@@ -1547,8 +1743,24 @@ def _runtime_definition(
         f"{identity}",
     )
 
+    # The sorts (stage d1): declared once, read everywhere below.
+    _expect(
+        SORTS_KEY in record,
+        "the definition has no sorts block: it was written before stage d1 (sorts and "
+        "signatures), and this runtime reads nothing older",
+    )
+    sorts = Sorts.from_record(record[SORTS_KEY])
+    has_places = PLACE_SORT in sorts
+    agent_sorts = sorts.with_roles("agent")
+    fluent_sorts = tuple(s.name for s in sorts if s.fluents)
+
+    def an(sort: str) -> str:
+        return f"{'an' if sort[0] in 'aeiou' else 'a'} {sort}"
+
     # Symbols.
     symbols = {}
+    signatures: dict[str, tuple[str, ...]] = {}
+    computed: list[ComputedFact] = []
     free_features: list[str] = []
     derived_features: list[str] = []
     scalars: list[str] = []
@@ -1564,21 +1776,43 @@ def _runtime_definition(
     place_scalars: list[str] = []
     place_event_types: list[str] = []
     pair_fluents: list[PairFluent] = []
+    free_by_sort = {ENTITY_SORT: free_features, PLACE_SORT: place_free}
+    derived_by_sort = {ENTITY_SORT: derived_features, PLACE_SORT: place_derived}
+    scalars_by_sort = {ENTITY_SORT: scalars, PLACE_SORT: place_scalars}
     for symbol in record["symbols"]:
         label, kind = str(symbol["label"]), str(symbol["kind"])
         _expect(kind in SYMBOL_KINDS, f"the symbol {label} has the unknown kind {kind!r}")
         _expect(label not in symbols, f"the symbol {label} is listed twice")
         symbols[label] = symbol
-        if kind in STATIC_KINDS:
-            (derived_features if symbol["derived"] else free_features).append(label)
-        elif kind == "scalar":
-            scalars.append(label)
-        elif kind in PLACE_STATIC_KINDS:
-            (place_derived if symbol["derived"] else place_free).append(label)
-        elif kind == PLACE_SCALAR_KIND:
-            place_scalars.append(label)
-        elif kind == PLACE_EVENT_TYPE_KIND:
-            place_event_types.append(label)
+        signature = sorts.check_signature(label, symbol.get(SIGNATURE_KEY), int(symbol["arity"]))
+        signatures[label] = signature
+        if kind in WHAT_OF_KIND:
+            what, sort = WHAT_OF_KIND[kind], signature[0]
+            expected_kind = KIND_OF_SORT.get((what, sort))
+            _expect(
+                kind == expected_kind,
+                f"the symbol {label} has the kind {kind!r} and the signature {list(signature)}; "
+                f"a {what} of {an(sort)} has the kind {expected_kind!r}",
+            )
+            if what == "scalar":
+                scalars_by_sort[sort].append(label)
+            else:
+                (derived_by_sort if symbol["derived"] else free_by_sort)[sort].append(label)
+        elif kind in EVENT_TYPE_KINDS:
+            for role, sort in zip(ROLES[: len(signature)], signature, strict=True):
+                _expect(
+                    role in sorts[sort].roles,
+                    f"the event type {label} has {an(sort)} as its {role}, and {an(sort)} fills "
+                    f"{' or '.join(sorts[sort].roles) or 'no role'}",
+                )
+            is_place_type = PLACE_SORT in signature
+            _expect(
+                (kind == PLACE_EVENT_TYPE_KIND) == is_place_type,
+                f"the event type {label} has the kind {kind!r} and the signature "
+                f"{list(signature)}; a place event type is one with a place in its signature",
+            )
+            if is_place_type:
+                place_event_types.append(label)
         elif kind == PAIR_FLUENT_KIND:
             _expect(
                 symbol.get("fluent") is True
@@ -1591,10 +1825,28 @@ def _runtime_definition(
             except (KeyError, TypeError, ValueError, WorldError) as error:
                 raise DefinitionError(f"the pair fluent {label} is malformed: {error}") from None
             _expect(
+                sorts[signature[0]].located or not pair_fluents[-1].location,
+                f"the location fluent {label} locates {an(signature[0])}, which is not located",
+            )
+            _expect(
                 not pair_fluents[-1].total or not pair_fluents[-1].initial_rate,
                 f"the pair fluent {label} is a location fluent with an initial rate",
             )
+        elif kind == COMPUTED_KIND:
+            try:
+                fact = ComputedFact.from_record(symbol)
+            except (KeyError, TypeError, ValueError, WorldError) as error:
+                raise DefinitionError(f"the computed fact {label} is malformed: {error}") from None
+            _expect(
+                symbol.get("fluent") is True and symbol.get("derived") is True,
+                f"the computed fact {label} is a derived fluent symbol",
+            )
+            computed.append(fact)
         elif kind == "fluent":
+            _expect(
+                sorts[signature[0]].fluents,
+                f"the fluent {label} is a fluent of {an(signature[0])}, which has no fluents",
+            )
             rate = symbol.get("initial_rate")
             if symbol["derived"]:
                 _expect(rate is None, f"the derived fluent {label} carries an initial rate")
@@ -1609,6 +1861,11 @@ def _runtime_definition(
                 base_fluents.append(label)
                 initial_rates[label] = float(rate)
         elif kind == NUMERIC_KIND:
+            _expect(
+                sorts[signature[0]].fluents,
+                f"the numeric fluent {label} is a fluent of {an(signature[0])}, which has no "
+                f"fluents",
+            )
             bounds = symbol.get("range")
             _expect(
                 isinstance(bounds, list)
@@ -1633,7 +1890,6 @@ def _runtime_definition(
             numeric_initial[label] = initial
             numeric_drift[label] = float(drift)
 
-    has_places = bool(place_free or place_derived or place_scalars or place_event_types)
     _expect(
         not has_places or place_rows is not None,
         "the definition has places, but no places table was given",
@@ -1643,16 +1899,61 @@ def _runtime_definition(
         pair_labels == [f"PAIRFL.{i}" for i in range(1, len(pair_labels) + 1)],
         "the pair fluents are not PAIRFL.1 to PAIRFL.<k> in order",
     )
-    location_labels = [f.label for f in pair_fluents if f.total]
+    location_labels = [f.label for f in pair_fluents if f.location]
     _expect(
         location_labels == pair_labels[len(pair_labels) - len(location_labels) :],
         "the location fluents (total) do not come after the pair fluents between entities",
     )
-    _expect(
-        not location_labels or has_places,
-        "the definition has location fluents, but no places",
-    )
     by_pair_label = {f.label: f for f in pair_fluents}
+    # The computed facts (stage d1): SAME on every functional pair fluent, and nothing else.
+    for fact in computed:
+        _expect(
+            fact.pair_fluent in by_pair_label,
+            f"the computed fact {fact.label} reads {fact.pair_fluent}, which is not a pair fluent",
+        )
+        read = by_pair_label[fact.pair_fluent]
+        assert read.signature is not None
+        _expect(
+            fact.same and fact.label == same_label(fact.pair_fluent),
+            f"the computed fact {fact.label} is not SAME on {fact.pair_fluent}; stage d1 declares "
+            f"SAME alone",
+        )
+        _expect(
+            read.functional,
+            f"the computed fact {fact.label} reads {fact.pair_fluent}, which is not functional",
+        )
+        _expect(
+            fact.signature == (read.signature[0], read.signature[0]),
+            f"the computed fact {fact.label} has the signature {list(fact.signature)}; SAME on "
+            f"{fact.pair_fluent} relates two individuals of its first argument's sort, "
+            f"{read.signature[0]}",
+        )
+        _expect(
+            fact.symmetric and not fact.functional and not fact.total,
+            f"the computed fact {fact.label} is declared {fact.symmetry}"
+            + (", functional" if fact.functional else "")
+            + (", total" if fact.total else "")
+            + "; a common partner is symmetric, and neither functional nor total",
+        )
+    computed_labels = [c.label for c in computed]
+    _expect(
+        len(set(computed_labels)) == len(computed_labels),
+        "a computed fact is declared twice",
+    )
+    for fluent_spec in pair_fluents:
+        _expect(
+            not fluent_spec.functional or same_label(fluent_spec.label) in computed_labels,
+            f"the functional pair fluent {fluent_spec.label} has no computed fact "
+            f"{same_label(fluent_spec.label)}",
+        )
+    for sort_name, labels_of_sort in (
+        (PLACE_SORT, [*place_free, *place_derived, *place_scalars, *place_event_types]),
+    ):
+        _expect(
+            not labels_of_sort or sort_name in sorts,
+            f"the symbol {labels_of_sort[0] if labels_of_sort else ''} has {an(sort_name)} in its "
+            f"signature, but the sorts block does not declare the sort",
+        )
 
     # Literals.
     literals: list[LiteralSpec] = []
@@ -1670,8 +1971,9 @@ def _runtime_definition(
                 f"the literal {key} reads {feature}, which is not a static feature",
             )
             _expect(
-                role != "agent" or feature_kind in STATIC_KINDS,
-                f"the literal {key} reads a place feature of the agent, which is an entity",
+                role != "agent" or signatures[feature][0] in agent_sorts,
+                f"the literal {key} reads {feature}, a feature of {an(signatures[feature][0])}, "
+                f"of the agent, which is {' or '.join(an(s) for s in agent_sorts)}",
             )
         elif kind == "threshold":
             _expect(role in (None, *ROLES), f"the literal {key} has the role {role!r}")
@@ -1681,8 +1983,10 @@ def _runtime_definition(
                 f"the literal {key} reads {entry['scalar']}, which is not a scalar",
             )
             _expect(
-                role != "agent" or scalar_kind == "scalar",
-                f"the literal {key} reads a place scalar of the agent, which is an entity",
+                role != "agent" or signatures[entry["scalar"]][0] in agent_sorts,
+                f"the literal {key} reads {entry['scalar']}, a scalar of "
+                f"{an(signatures[entry['scalar']][0])}, of the agent, which is "
+                f"{' or '.join(an(s) for s in agent_sorts)}",
             )
             _expect(
                 entry["operator"] == ">",
@@ -1717,8 +2021,14 @@ def _runtime_definition(
         elif kind == "comparison":
             _expect(role == "binding", f"the literal {key} is a comparison with the role {role!r}")
             _expect(
-                symbols.get(entry["agent_scalar"], {}).get("kind") == "scalar",
+                symbols.get(entry["agent_scalar"], {}).get("kind") in ("scalar", PLACE_SCALAR_KIND),
                 f"the literal {key} compares {entry['agent_scalar']}, which is not a scalar",
+            )
+            _expect(
+                signatures[entry["agent_scalar"]][0] in agent_sorts,
+                f"the literal {key} compares {entry['agent_scalar']}, a scalar of "
+                f"{an(signatures[entry['agent_scalar']][0])}, as the agent's, and the agent is "
+                f"{' or '.join(an(s) for s in agent_sorts)}",
             )
             _expect(
                 symbols.get(entry["patient_scalar"], {}).get("kind")
@@ -1751,11 +2061,23 @@ def _runtime_definition(
                     f"the literal {key} has the role {role!r}; a {kind} literal belongs to the "
                     f"entity scope (role null) or names one role",
                 )
-            _expect(
-                role is not None or not by_pair_label[entry["pair_fluent"]].total,
-                f"the literal {key} reads a location fluent of an entity: SOME of an entity on "
-                f"it is always true, and SOMEOF of an entity names no place",
-            )
+            if role is None and kind not in TWO_ARGUMENT_KINDS:
+                # an entity-scope pair literal (stage c2a): the entity itself fills the first
+                # argument (SOME) or the second (SOMEOF), so that argument's sort has fluents
+                read_fluent = by_pair_label[entry["pair_fluent"]]
+                assert read_fluent.signature is not None
+                position = 0 if kind == PAIR_SOME else 1
+                _expect(
+                    read_fluent.signature[position] in fluent_sorts,
+                    f"the literal {key} reads the {'first' if position == 0 else 'second'} "
+                    f"argument of {entry['pair_fluent']}, {an(read_fluent.signature[position])}, "
+                    f"as the entity whose fluents it feeds",
+                )
+                _expect(
+                    kind != PAIR_SOME or not read_fluent.total,
+                    f"the literal {key} reads a location fluent of an entity: SOME of an entity "
+                    f"on it is always true",
+                )
         else:
             _expect(
                 role == "binding", f"the literal {key} reads a constraint with the role {role!r}"
@@ -1769,6 +2091,12 @@ def _runtime_definition(
     # Rules.
     rules_by_scope: dict[str, list[RuleSpec]] = {scope: [] for scope in SCOPES}
     outputs: set[str] = set()
+    literal_by_key = {spec.key: spec for spec in literals}
+    constraint_scope: dict[str, str] = {}
+    for entry in record["rules"]:
+        if entry.get("scope") in ("binding", "place_binding"):
+            if str(entry["output"]) not in symbols:
+                constraint_scope[str(entry["output"])] = str(entry["scope"])
     for entry in record["rules"]:
         scope = entry["scope"]
         _expect(scope in SCOPES, f"the rule for {entry['output']} has the scope {scope!r}")
@@ -1791,6 +2119,52 @@ def _runtime_definition(
                 f"the {scope} rule for {rule.output} computes a symbol; constraints and "
                 f"requirements are not symbols",
             )
+        # every input's argument is of the scope's sort for its role (stage d1)
+        scope_sorts: dict[str | None, str] = (
+            {None: SCOPE_SORTS[scope][0]}
+            if len(SCOPE_SORTS[scope]) == 1
+            else dict(zip(ROLES, SCOPE_SORTS[scope], strict=True))
+        )
+        for input_key_ in rule.inputs:
+            reads = literal_by_key[input_key_].reads
+            read_role = reads["role"]
+            read_kind = reads["kind"]
+            if read_kind == "constraint":
+                _expect(
+                    reads["constraint"] in constraint_scope
+                    and constraint_scope[reads["constraint"]] == scope,
+                    f"the {scope} rule for {rule.output} reads {reads['constraint']}, a "
+                    f"constraint of the {constraint_scope.get(reads['constraint'], 'unknown')} "
+                    f"scope",
+                )
+                continue
+            if read_kind == "comparison":
+                checks = [
+                    ("agent", reads["agent_scalar"], 0),
+                    ("patient", reads["patient_scalar"], 0),
+                ]
+            elif read_kind in PAIR_KINDS:
+                checks = [(read_role, reads["pair_fluent"], 0 if read_kind == PAIR_SOME else 1)]
+            elif read_kind == "feature":
+                checks = [(read_role, reads["feature"], 0)]
+            elif read_kind == "threshold":
+                checks = [(read_role, reads["scalar"], 0)]
+            else:
+                checks = [(read_role, reads["fluent"], 0)]
+            for read_role, read_symbol, position in checks:
+                _expect(
+                    read_role in scope_sorts,
+                    f"the {scope} rule for {rule.output} reads {input_key_}, which has the role "
+                    f"{read_role!r}",
+                )
+                _expect(
+                    signatures[read_symbol][position] == scope_sorts[read_role],
+                    f"the {scope} rule for {rule.output} reads {input_key_}: the "
+                    f"{'argument' if position == 0 else 'second argument'} of {read_symbol} is "
+                    f"{an(signatures[read_symbol][position])}, and the "
+                    f"{'individual' if read_role is None else read_role} of the scope is "
+                    f"{an(scope_sorts[read_role])}",
+                )
         rules_by_scope[scope].append(rule)
     entity_rules = rules_by_scope["entity"]
     binding_rules = rules_by_scope["binding"]
@@ -1847,23 +2221,38 @@ def _runtime_definition(
             f"the event type {label} has arity {arity} and roles {entry['roles']}",
         )
         requirement = str(entry["requirement"]["output"])
-        is_place = entry["kind"] == PLACE_EVENT_TYPE_KIND
-        if is_place:
-            _expect(
-                arity == 2 and requirement in place_constraint_outputs,
-                f"the requirement {requirement} of the place event type {label} has no "
-                f"place-binding rule",
-            )
-        else:
-            _expect(
-                requirement in constraint_outputs,
-                f"the requirement {requirement} of {label} has no binding rule",
-            )
+        signature = signatures[label]
+        _expect(
+            len(signature) == arity,
+            f"the event type {label} has arity {arity} and the signature {list(signature)}",
+        )
+        _expect(
+            str(entry["kind"]) == str(symbols[label]["kind"]),
+            f"the event type {label} is written with the kind {entry['kind']!r}, and its symbol "
+            f"with {symbols[label]['kind']!r}",
+        )
+        role_sorts = dict(zip(ROLES[:arity], signature, strict=True))
+        # the requirement lives in the two-argument scope of the signature (stage d1): a
+        # one-place event type's requirement is a binding rule over its agent's sort
+        wanted_sorts = tuple(signature) if arity == 2 else (signature[0], signature[0])
+        requirement_scope = next(
+            (sc for sc, sc_sorts in SCOPE_SORTS.items() if sc_sorts == wanted_sorts), None
+        )
+        _expect(
+            requirement_scope is not None,
+            f"the event type {label} has the signature {list(signature)}, which no rule scope "
+            f"ranges over",
+        )
+        _expect(
+            requirement in {r.output for r in rules_by_scope[requirement_scope]},
+            f"the requirement {requirement} of {label} has no "
+            f"{requirement_scope.replace('_', '-')} rule (its signature is {list(signature)})",
+        )
         precondition: list[Literal | PairLiteral] = []
         for lit in entry["precondition"]["literals"]:
             if lit.get("kind") in PAIR_KINDS:
                 precondition.append(
-                    _pair_literal(label, lit, arity, pair_fluents, "precondition", is_place)
+                    _pair_literal(label, lit, arity, pair_fluents, "precondition", role_sorts)
                 )
                 continue
             _expect(
@@ -1871,9 +2260,10 @@ def _runtime_definition(
                 f"the precondition of {label} reads the role {lit['role']!r}",
             )
             _expect(
-                not is_place or lit["role"] == "agent",
-                f"the precondition of the place event type {label} reads a fluent of the "
-                f"patient, which is a place",
+                sorts[role_sorts[lit["role"]]].fluents,
+                f"the precondition of {label} reads a fluent ({lit.get('fluent')}) of the "
+                f"{lit['role']}, which is {an(role_sorts[lit['role']])}; "
+                f"{an(role_sorts[lit['role']])} has no fluents",
             )
             if "threshold" in lit:
                 _expect(
@@ -1919,31 +2309,30 @@ def _runtime_definition(
                 role_of_effect, fluent_of_effect = str(effect["first"]), str(effect["pair_fluent"])
                 second = str(effect["second"])
                 value: bool | float = bool(effect["value"])
-                total = by_pair_label[fluent_of_effect].total
+                written = by_pair_label[fluent_of_effect]
+                assert written.signature is not None
                 _expect(
-                    not total or value,
+                    not written.total or value,
                     f"an effect of {label} deletes a pair of the location fluent "
                     f"{fluent_of_effect}; every entity is somewhere",
                 )
-                _expect(
-                    total == is_place,
-                    f"an effect of {label} writes {fluent_of_effect}, "
-                    + (
-                        "a location fluent, in an event type between entities"
-                        if total
-                        else "a pair fluent between entities, in a place event type"
-                    ),
-                )
-                _expect(
-                    not total or (role_of_effect == "agent" and second == "patient"),
-                    f"the move effect of {label} puts the place at the agent's place",
-                )
+                for position, (effect_role, wanted) in enumerate(
+                    zip((role_of_effect, second), written.signature, strict=True)
+                ):
+                    _expect(
+                        role_sorts[effect_role] == wanted,
+                        f"the pair effect of {label} writes {fluent_of_effect}({role_of_effect}, "
+                        f"{second}), whose {'first' if position == 0 else 'second'} argument is "
+                        f"the {effect_role}, {an(role_sorts[effect_role])}; {fluent_of_effect} "
+                        f"takes {an(wanted)} there (its signature is {list(written.signature)})",
+                    )
             else:
                 role_of_effect, fluent_of_effect = str(effect["role"]), str(effect["fluent"])
                 _expect(
-                    not is_place or role_of_effect == "agent",
-                    f"an effect of the place event type {label} writes a fluent of the patient, "
-                    f"which is a place",
+                    role_of_effect not in role_sorts or sorts[role_sorts[role_of_effect]].fluents,
+                    f"an effect of {label} writes a fluent ({fluent_of_effect}) of the "
+                    f"{role_of_effect}, which is {an(role_sorts.get(role_of_effect, 'unknown'))}; "
+                    f"{an(role_sorts.get(role_of_effect, 'unknown'))} has no fluents",
                 )
             _expect(
                 role_of_effect in ROLES[:arity],
@@ -1977,7 +2366,7 @@ def _runtime_definition(
             for lit in (effect.get("condition") or {}).get("literals", ()):
                 if lit.get("kind") in PAIR_KINDS:
                     condition.append(
-                        _pair_literal(label, lit, arity, pair_fluents, "condition", is_place)
+                        _pair_literal(label, lit, arity, pair_fluents, "condition", role_sorts)
                     )
                     continue
                 key = f"{lit.get('role')}.{lit.get('symbol')}"
@@ -1985,12 +2374,13 @@ def _runtime_definition(
                     lit["role"] in ROLES[:arity],
                     f"the condition of an effect of {label} reads the role {lit['role']!r}",
                 )
-                _expect(
-                    not is_place or lit["role"] == "agent",
-                    f"the condition of an effect of the place event type {label} reads the "
-                    f"patient, which is a place",
-                )
                 kind = symbols.get(lit["symbol"], {}).get("kind")
+                _expect(
+                    kind is None or signatures[lit["symbol"]][0] == role_sorts[lit["role"]],
+                    f"the condition of an effect of {label} reads {lit['symbol']} of the "
+                    f"{lit['role']}, which is {an(role_sorts[lit['role']])}; the argument of "
+                    f"{lit['symbol']} is {an(signatures.get(lit['symbol'], ('?',))[0])}",
+                )
                 _expect(
                     (lit["kind"] == "fluent" and kind == "fluent")
                     or (lit["kind"] == "feature" and kind in STATIC_KINDS)
@@ -2032,11 +2422,12 @@ def _runtime_definition(
             tuple(precondition),
             tuple(effects),
             None if entry.get("place_kind") is None else str(entry["place_kind"]),
+            tuple(signature),
         )
         # the place_kind key (stage c3b, WM.65): present exactly for a place event type with
         # dynamics, and agreeing with its record (a move has its add on a location fluent, an
         # act its location literal)
-        if is_place and record_item.performable:
+        if record_item.place and record_item.performable:
             _expect(
                 record_item.place_kind in PLACE_KINDS,
                 f"the place event type {label} has dynamics but no place_kind of "
@@ -2059,7 +2450,7 @@ def _runtime_definition(
                 f"{label} carries a place_kind, but "
                 + (
                     "it is a place event type without dynamics"
-                    if is_place
+                    if record_item.place
                     else "it is not a place event type"
                 ),
             )
@@ -2185,7 +2576,7 @@ def _runtime_definition(
     # columns of the entities table; None when the pairs of the definition's pair fluents are
     # not all given (a fixture gives them apart).
     initial_pairs = None
-    between_entities = [f for f in pair_fluents if not f.total]
+    between_entities = [f for f in pair_fluents if not f.location]
     if pair_rows is not None:
         _expect(
             between_entities or not pair_rows,
@@ -2200,7 +2591,9 @@ def _runtime_definition(
     ):
         try:
             entity_matrices = matrices_from_rows(
-                pair_rows or [], between_entities, entity_index, place_index=place_index
+                pair_rows or [],
+                between_entities,
+                {ENTITY_SORT: entity_index, PLACE_SORT: place_index},
             )
             location_matrices = location_matrices_from_columns(rows, pair_fluents, place_index)
         except WorldError as error:
@@ -2255,6 +2648,9 @@ def _runtime_definition(
         initial_pairs=initial_pairs,
         spatial=spatial,
         spatial_id=spatial_id,
+        sorts=sorts,
+        signatures=signatures,
+        computed=tuple(computed),
     )
     return definition
 
@@ -2265,14 +2661,16 @@ def _pair_literal(
     arity: int,
     pair_fluents: Sequence[PairFluent],
     where: str,
-    place: bool = False,
+    role_sorts: Mapping[str, str],
 ) -> PairLiteral:
     """A pair literal of an event-type record, checked: a pair fluent of the definition, roles
-    of the event type, ``SAME`` on a functional pair fluent, and (stage c3a) the forms a
-    location fluent allows: ``PAIRFL.k(agent, patient)`` and ``SOMEOF.PAIRFL.k(patient)`` in a
-    place event type (``place``: the patient is a place), ``SAME.PAIRFL.k(agent, patient)`` in
-    an event type between entities, and never ``SOME`` of an entity; in a place event type a
-    pair fluent between entities is read as ``SOME`` or ``SOMEOF`` of the agent alone."""
+    of the event type, ``SAME`` on a functional pair fluent, and (stage d1) every role of the
+    sort the pair fluent's signature gives its argument, which is what phase (c) checked by
+    hand (``PAIRFL.k(agent, patient)`` and ``SOMEOF.PAIRFL.k(patient)`` on a location fluent
+    belong to a place event type, ``SAME.PAIRFL.k(agent, patient)`` to an event type between
+    entities, a pair fluent between entities is read as ``SOME`` or ``SOMEOF`` of the agent
+    alone in a place event type); and never ``SOME`` of an entity on a location fluent, which
+    is always true."""
     try:
         literal = PairLiteral.from_record(lit)
     except (KeyError, TypeError, ValueError) as error:
@@ -2290,40 +2688,70 @@ def _pair_literal(
         literal.kind != PAIR_SAME or by_label[literal.pair_fluent].functional,
         f"the {where} of {label} reads {literal.key}, but {literal.pair_fluent} is not functional",
     )
-    problem = location_literal_problem(literal, by_label[literal.pair_fluent].total, place)
+    problem = pair_literal_sort_problem(literal, by_label[literal.pair_fluent], role_sorts)
     _expect(problem is None, f"the {where} of {label} reads {literal.key}, which {problem}")
     return literal
 
 
-def location_literal_allowed(literal: PairLiteral, total: bool, place: bool) -> bool:
-    """Whether a pair literal fits its event type (stage c3a): on a location fluent (``total``),
-    ``PAIRFL.k(agent, patient)`` and ``SOMEOF.PAIRFL.k(patient)`` belong to a place event type
-    (``place``), ``SAME.PAIRFL.k(agent, patient)`` to an event type between entities, and
-    ``SOME`` of an entity to nothing; on a pair fluent between entities, a place event type
-    reads ``SOME`` and ``SOMEOF`` of its agent alone."""
-    return location_literal_problem(literal, total, place) is None
+def pair_literal_positions(literal: PairLiteral) -> tuple[tuple[str, int], ...]:
+    """Which argument of the pair fluent each role of a pair literal fills: both for
+    ``PAIRFL.k(first, second)``, the first for ``SOME`` and both roles of ``SAME`` (two
+    individuals with a common partner), the second for ``SOMEOF``."""
+    if literal.kind == PAIR_KIND:
+        assert literal.second is not None
+        return ((literal.first, 0), (literal.second, 1))
+    if literal.kind == PAIR_SAME:
+        assert literal.second is not None
+        return ((literal.first, 0), (literal.second, 0))
+    if literal.kind == PAIR_SOMEOF:
+        return ((literal.first, 1),)
+    return ((literal.first, 0),)
 
 
-def location_literal_problem(literal: PairLiteral, total: bool, place: bool) -> str | None:
-    """Why a pair literal does not fit its event type (``location_literal_allowed``), or None."""
-    if total:
-        if literal.kind == PAIR_SOME:
-            return "reads SOME of an entity on a location fluent: always true, never allowed"
-        if literal.kind == PAIR_SAME:
-            if place:
-                return "reads SAME on a location fluent between an entity and a place"
-            return None
-        if not place:
-            return "reads a location fluent as a pair between two entities"
-        if literal.kind == PAIR_KIND and (literal.first, literal.second) != ("agent", "patient"):
-            return "names the place first; a location pair is PAIRFL.k(agent, patient)"
-        if literal.kind == PAIR_SOMEOF and literal.first != "patient":
-            return "reads SOMEOF of the agent on a location fluent; SOMEOF reads the place"
-        return None
-    if place and (literal.kind in (PAIR_KIND, PAIR_SAME) or literal.first != "agent"):
-        return (
-            "reads a pair fluent between entities of the place; only SOME and SOMEOF of the agent"
-        )
+def pair_effect_sort_problem(
+    effect: Effect, fluent: PairFluent, role_sorts: Mapping[str, str]
+) -> str | None:
+    """Why a pair effect does not fit its event type (stage d1), or None: a role whose sort is
+    not the sort of the argument it fills, by the pair fluent's signature (an event type between
+    entities writing a location fluent, a place event type writing a pair between entities, a
+    move that puts the place at the agent's place)."""
+    assert fluent.signature is not None and effect.second is not None
+    for position, (role, wanted) in enumerate(
+        zip((effect.role, effect.second), fluent.signature, strict=True)
+    ):
+        found = role_sorts.get(role)
+        if found != wanted:
+            article = "an" if wanted[0] in "aeiou" else "a"
+            found_article = "an" if found and found[0] in "aeiou" else "a"
+            return (
+                f"writes {fluent.label}({effect.role}, {effect.second}), whose "
+                f"{'first' if position == 0 else 'second'} argument is the {role}, "
+                f"{found_article} {found}; {fluent.label} takes {article} {wanted} there (its "
+                f"signature is {list(fluent.signature)})"
+            )
+    return None
+
+
+def pair_literal_sort_problem(
+    literal: PairLiteral, fluent: PairFluent, role_sorts: Mapping[str, str]
+) -> str | None:
+    """Why a pair literal does not fit its event type (stage d1), or None: a role whose sort is
+    not the sort of the argument it fills, by the pair fluent's signature, or ``SOME`` on a
+    location fluent (always true, by the total profile)."""
+    assert fluent.signature is not None
+    for role, position in pair_literal_positions(literal):
+        wanted = fluent.signature[position]
+        found = role_sorts.get(role)
+        if found != wanted:
+            article = "an" if wanted[0] in "aeiou" else "a"
+            found_article = "an" if found and found[0] in "aeiou" else "a"
+            return (
+                f"fills the {'first' if position == 0 else 'second'} argument of "
+                f"{fluent.label} with the {role}, {found_article} {found}; {fluent.label} takes "
+                f"{article} {wanted} there (its signature is {list(fluent.signature)})"
+            )
+    if literal.kind == PAIR_SOME and fluent.total:
+        return f"reads SOME on the location fluent {fluent.label}: always true, never allowed"
     return None
 
 
@@ -2353,12 +2781,8 @@ def load_definition(folder: str | Path) -> RuntimeDefinition:
         folder / ENTITIES_FILE, schema_overrides={"label": pl.Utf8, "leaf": pl.Utf8}
     )
     places = None
-    if any(
-        s.get("kind") == PLACE_EVENT_TYPE_KIND
-        or s.get("kind") in PLACE_STATIC_KINDS
-        or s.get("kind") == PLACE_SCALAR_KIND
-        for s in record.get("symbols", ())
-    ):
+    declared = record.get(SORTS_KEY) or ()
+    if any(isinstance(s, Mapping) and s.get("name") == PLACE_SORT for s in declared):
         places_path = folder / PLACES_FILE
         if not places_path.is_file():
             raise DefinitionError(f"{places_path} is missing: the definition has places")
@@ -2385,6 +2809,9 @@ __all__ = [
     "check_definition",
     "check_spatial_block",
     "constraint_literals",
+    "pair_effect_sort_problem",
+    "pair_literal_positions",
+    "pair_literal_sort_problem",
     "spatial_identity",
     "entities_frame",
     "load_definition",

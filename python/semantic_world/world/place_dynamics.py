@@ -90,15 +90,18 @@ from semantic_world.world.event_types import (
 from semantic_world.world.fluents import Fluents
 from semantic_world.world.numeric import NumericFluents, drawn, empty_numeric
 from semantic_world.world.pair_fluents import PairFluents, empty_pair_fluents
-from semantic_world.world.places import PlaceEventType, Places
+from semantic_world.world.places import PLACE_EVENT_ROLE_SORTS, PlaceEventType, Places
 
 ROLES = ("agent", "patient")
 
 
-def _location_problem(literal: PairLiteral, total: bool) -> str | None:
-    from semantic_world.world.definition import location_literal_problem
+def _sort_problem(literal: PairLiteral, fluent) -> str | None:
+    """Why a pair literal does not fit a place event type (stage d1): a role of the wrong sort
+    for the argument it fills, by the pair fluent's signature and the place event types' role
+    sorts (an entity as the agent, a place as the patient)."""
+    from semantic_world.world.definition import pair_literal_sort_problem
 
-    return location_literal_problem(literal, total, True)
+    return pair_literal_sort_problem(literal, fluent, PLACE_EVENT_ROLE_SORTS)
 
 
 class _Checker:
@@ -159,10 +162,10 @@ class _Checker:
                 f"fluents are {', '.join(self.pair_fluents.labels) or 'none'}"
             )
         fluent = self.pair_fluents[lit.pair_fluent]
-        problem = _location_problem(lit, fluent.total)
+        problem = _sort_problem(lit, fluent)
         if problem is not None:
             fail(f"{lit.key} {problem}")
-        if fluent.total and lit.kind == PAIR_KIND:
+        if fluent.location and lit.kind == PAIR_KIND:
             if location is not None and lit.pair_fluent != location:
                 fail(
                     f"{lit.key} reads the location fluent {lit.pair_fluent}, but the entry uses "
@@ -195,11 +198,11 @@ class _Checker:
             if effect.fluent not in self.pair_fluents:
                 fail(f"{effect.text} writes unknown pair fluent {effect.fluent}")
             fluent = self.pair_fluents[effect.fluent]
-            if not fluent.total:
-                fail(
-                    f"{effect.text} writes a pair between entities, but the patient of a place "
-                    f"event type is a place"
-                )
+            from semantic_world.world.definition import pair_effect_sort_problem
+
+            problem = pair_effect_sort_problem(effect, fluent, PLACE_EVENT_ROLE_SORTS)
+            if problem is not None:
+                fail(f"{effect.text} {problem}")
             if not effect.value:
                 fail(f"{effect.text} deletes a pair of the location fluent; nothing does")
             if kind == "act":
@@ -586,7 +589,7 @@ def random_place_pair_literal(
     is never read between an entity and a place, so ``some`` is the one kind it can take."""
     pool = list(pair_fluents.between_entities) + [pair_fluents[location]]
     fluent = pool[int(rng.integers(len(pool)))]
-    if fluent.total:
+    if fluent.location:
         return PairLiteral(PAIR_SOMEOF, fluent.label, "patient", None, bool(rng.integers(2)))
     form = PAIR_SOME if rng.integers(2) == 0 else PAIR_SOMEOF
     return PairLiteral(form, fluent.label, "agent", None, bool(rng.integers(2)))

@@ -166,18 +166,15 @@ from semantic_world.corpus.world import (
     CATEGORY_PREFIX,
     FLUENT_PREFIX,
     NUMERIC_PREFIX,
-    ONE_PLACE_PREFIX,
     PAIR_PREFIX,
     PART_PREFIX,
     PATIENT_CAPACITY_PREFIX,
     PLACE_CATEGORY_PREFIX,
-    PLACE_EVENT_PREFIX,
     PLACE_PART_PREFIX,
-    PLACE_PATIENT_CAPACITY_PREFIX,
     PLACE_PROPERTY_PREFIX,
     PROPERTY_PREFIX,
     SAME_PREFIX,
-    TWO_PLACE_PREFIX,
+    World,
 )
 from semantic_world.world.runtime import RANGE
 
@@ -929,39 +926,36 @@ def parse_propositional(text: str) -> Formula:
     return described + parsed
 
 
-def _kind(label: str) -> str:
-    """The predicate kind that a concept label belongs to."""
+def _kind(world: World, label: str) -> str:
+    """The predicate kind that a concept label belongs to. An event type's kind comes from its
+    signature (stage d1: a one-place event type, a place event type, or a two-place event type
+    or category); the other kinds are kinds of symbol, the same for every sort, told by the
+    label's prefix."""
+    if world.is_event_type(label):
+        return world.event_kind(label)
     for prefix, kind in (
         (PROPERTY_PREFIX, IS),
         (PART_PREFIX, HAS),
         (FLUENT_PREFIX, STATE_KIND),
         (NUMERIC_PREFIX, STATE_KIND),
-        # the place patient capacities (stage c4b) before the entity ones, whose prefix is a
-        # prefix of theirs
-        (PLACE_PATIENT_CAPACITY_PREFIX, PROJECTION),
-        (PATIENT_CAPACITY_PREFIX, PROJECTION),
-        (ONE_PLACE_PREFIX, CAN),
-        (TWO_PLACE_PREFIX, VERB),
+        (PATIENT_CAPACITY_PREFIX, PROJECTION),  # the place patient capacities share the prefix
         (CATEGORY_PREFIX, MEMBER),
-        # phase (c) (stage c4b): a pair fluent's atom is a pair state, a place event type's an
-        # event, and the places' categories and features are named as the entities' are
+        # phase (c) (stage c4b): a pair fluent's atom is a pair state, and the places'
+        # categories and features are named as the entities' are
         (PAIR_PREFIX, PAIR_STATE),
         (SAME_PREFIX, PAIR_STATE),  # SAME on a functional pair fluent (stage c4c, WM.73)
-        (PLACE_EVENT_PREFIX, PLACE_EVENT),
         (PLACE_CATEGORY_PREFIX, MEMBER),
         (PLACE_PROPERTY_PREFIX, IS),
         (PLACE_PART_PREFIX, HAS),
     ):
         if label.startswith(prefix):
             return kind
-    if label == THING:
-        return MEMBER
     if is_scalar_pole(label):
         raise RenderingError(f"a scalar pole is written as a comparison, not as the atom {label}")
     raise RenderingError(f"unknown kind of concept {label!r}")
 
 
-def _read_term(variable: str, parts: tuple[Any, ...]) -> CategoryTerm:
+def _read_term(world: World, variable: str, parts: tuple[Any, ...]) -> CategoryTerm:
     """The category term that the restrictor's parts about one variable describe."""
     category = THING
     literals: list[Literal] = []
@@ -972,7 +966,7 @@ def _read_term(variable: str, parts: tuple[Any, ...]) -> CategoryTerm:
             if not isinstance(link, Able):
                 raise RenderingError("a relative clause ends with the relation to its head")
             agent, patient = link.body.arguments
-            other = _read_term(part.variable, part.body[:-1])
+            other = _read_term(world, part.variable, part.body[:-1])
             if agent == variable:
                 clauses.append(Clause(VERB, link.body.label, patient=other))
             else:
@@ -986,7 +980,7 @@ def _read_term(variable: str, parts: tuple[Any, ...]) -> CategoryTerm:
         else:
             positive = not isinstance(part, Not)
             atom = part if positive else part.body
-            if _kind(atom.label) == MEMBER:
+            if _kind(world, atom.label) == MEMBER:
                 category = atom.label
             else:
                 literals.append(Literal(atom.label, positive))
@@ -1137,11 +1131,14 @@ def _profile_proposition(main: Quantified) -> Proposition:
     )
 
 
-def proposition_of(formula: Formula, referents: Mapping[str, str] | None = None) -> Proposition:
+def proposition_of(
+    formula: Formula, world: World, referents: Mapping[str, str] | None = None
+) -> Proposition:
     """The proposition of a formula: the whole logical form of a class-level sentence, and the
     proposition of the main clause of a sentence about instances, which is the last part of the
-    conjunction (the descriptions in braces take no part). ``referents`` gives the instance of
-    every referent label, for the ``local`` labels."""
+    conjunction (the descriptions in braces take no part). ``world`` tells the kind of every
+    event type by its signature (stage d1); ``referents`` gives the instance of every referent
+    label, for the ``local`` labels."""
     names = referents or {}
     main = formula[-1]
     if isinstance(main, Quantified) and isinstance(main.scope, Temporal):
@@ -1154,17 +1151,19 @@ def proposition_of(formula: Formula, referents: Mapping[str, str] | None = None)
         scope = scope if polarity else scope.body
         atom = scope.body if isinstance(scope, Able) else scope
         subject_variable = atom.arguments[0]
-        kind = _kind(atom.label)
+        kind = _kind(world, atom.label)
         patient = None
         if kind in (VERB, PLACE_EVENT):
             # a relation fact: a two-place event type, or (stage c5b) a place event type with
             # a category of places as its patient
             variable = atom.arguments[1]
             patient = _read_term(
-                variable, tuple(p for p in main.restrictor if _mentions(p, variable))
+                world, variable, tuple(p for p in main.restrictor if _mentions(p, variable))
             )
         subject = _read_term(
-            subject_variable, tuple(p for p in main.restrictor if _mentions(p, subject_variable))
+            world,
+            subject_variable,
+            tuple(p for p in main.restrictor if _mentions(p, subject_variable)),
         )
         return Proposition(
             CLASS, subject, Predicate(kind, atom.label, patient), polarity, main.quantifier
@@ -1188,7 +1187,7 @@ def proposition_of(formula: Formula, referents: Mapping[str, str] | None = None)
             else:
                 predicate = Predicate(COMPARISON, inner.pole, comparison=inner.standard)
             return Proposition(level, first, predicate, polarity, **when)
-        kind = _kind(inner.label)
+        kind = _kind(world, inner.label)
         subject = names.get(inner.arguments[0], inner.arguments[0])
         patient = None
         if kind in TWO_PLACE_KINDS:
@@ -1202,7 +1201,7 @@ def proposition_of(formula: Formula, referents: Mapping[str, str] | None = None)
             **when,
         )
     atom = body.body if isinstance(body, Able | Report) else body
-    kind = _kind(atom.label)
+    kind = _kind(world, atom.label)
     subject = names.get(atom.arguments[0], atom.arguments[0])
     patient = None
     if kind in TWO_PLACE_KINDS:

@@ -193,11 +193,17 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
         else []
     )
     # the place event types' rows (stage c1) are densities over entity and place bindings,
-    # reported under ``places``; the two-place figure stays over ordered pairs of entities
+    # reported under ``places``; the two-place figure stays over ordered pairs of entities. A
+    # place event type is told by its signature (stage d1): its patient is a place
+    place_event_types = {
+        s["label"]
+        for s in definition["symbols"]
+        if len(s["signature"]) == 2 and s["signature"][1] == "place"
+    }
     two_place_rates = [
         float(row["proportion_true"])
         for row in relation_rows
-        if not row["event_type"].startswith("PLACEEVENTTYPE.")
+        if row["event_type"] not in place_event_types
     ]
     episodes = stats["episodes"]
     relations = stats.get("relations") or {}

@@ -26,7 +26,7 @@ import numpy as np
 
 from semantic_world.corpus.config import Config, ConfigError
 from semantic_world.corpus.streams import Streams
-from semantic_world.corpus.world import PLACE_EVENT_PREFIX, World
+from semantic_world.corpus.world import World
 from semantic_world.world.episodes import EpisodeGenerator, EpisodeSettings
 from semantic_world.world.history import History, HistoryEvent
 
@@ -104,17 +104,15 @@ class SceneEvent:
     since stage c3b, a place event type, whose patient is a place."""
     agent: str
     patient: str | None = None
+    place: bool = False
+    """Whether the event is of a place event type (a move or an act at a place, stage c3b),
+    whose patient is a place: narrated as a transitive verb with the place as its object since
+    stage c4b. Read from the history (stage d1): its patient is one of the episode's places,
+    which the world lists apart from its participants by sort."""
 
     @property
     def transitive(self) -> bool:
         return self.patient is not None
-
-    @property
-    def place(self) -> bool:
-        """Whether the event is of a place event type (a move or an act at a place, stage c3b),
-        whose patient is a place: narrated as a transitive verb with the place as its object
-        since stage c4b."""
-        return self.type.startswith(PLACE_EVENT_PREFIX)
 
     @property
     def key(self) -> tuple[str, str, str | None]:
@@ -128,22 +126,20 @@ class SceneEvent:
 def scene_events(history: History) -> tuple[SceneEvent, ...]:
     """Every event of a history, in time order, and within a step in the order it was drawn."""
     return tuple(
-        _scene_event(history.label, step.step, event)
-        for step in history.steps
-        for event in step.events
+        _scene_event(history, step.step, event) for step in history.steps for event in step.events
     )
 
 
-def _scene_event(scene: str, step: int, event: HistoryEvent) -> SceneEvent:
-    return SceneEvent(event.label, scene, step, event.type, event.agent, event.patient)
+def _scene_event(history: History, step: int, event: HistoryEvent) -> SceneEvent:
+    place = event.patient is not None and event.patient in (history.places or ())
+    return SceneEvent(
+        event.label, history.label, step, event.type, event.agent, event.patient, place
+    )
 
 
 def events_at(history: History, step: int) -> tuple[SceneEvent, ...]:
     return tuple(
-        _scene_event(history.label, s.step, e)
-        for s in history.steps
-        if s.step == step
-        for e in s.events
+        _scene_event(history, s.step, e) for s in history.steps if s.step == step for e in s.events
     )
 
 
