@@ -48,15 +48,15 @@ every step are none.
 
 Since stage c3a the hand world has two places, ``PLACE.1.1`` (of ``PLACECATEGORY.1``, with the
 free place property ``PLACEPROPERTY.1``) and ``PLACE.2.1`` (of ``PLACECATEGORY.2``, without it);
-a location fluent ``PAIRFL.4`` (general, functional, and total, from entities to places, with no
+a location fluent ``PAIRFL.5`` (general, functional, and total, from entities to places, with no
 initial rate: every case gives its initial places); three place event types, every one able
 for every entity: ``PLACEEVENTTYPE.1`` (say, go: a move, able at every place, with the compiled
-literal ``NOT PAIRFL.4(agent, patient)`` of origin ``move`` and the effect ``PAIRFL.4(agent,
+literal ``NOT PAIRFL.5(agent, patient)`` of origin ``move`` and the effect ``PAIRFL.5(agent,
 patient) := 1``), ``PLACEEVENTTYPE.2`` (say, rest: an act, able at the places with
-``PLACEPROPERTY.1`` only, with the literal ``PAIRFL.4(agent, patient)`` of origin ``act``, which
+``PLACEPROPERTY.1`` only, with the literal ``PAIRFL.5(agent, patient)`` of origin ``act``, which
 clears ``agent.BOOLFL.1``), and ``PLACEEVENTTYPE.3`` (say, join: a move to a place where someone
-is, ``SOMEOF.PAIRFL.4(patient)`` beside the compiled literal); and one more two-place event type,
-``EVENTTYPE2.7`` (say, meet: needs ``SAME.PAIRFL.4(agent, patient)``, the two at the same place,
+is, ``SOMEOF.PAIRFL.5(patient)`` beside the compiled literal); and one more two-place event type,
+``EVENTTYPE2.7`` (say, meet: needs ``SAME.PAIRFL.5(agent, patient)``, the two at the same place,
 and sets ``patient.BOOLFL.2``). ``hand_38`` to ``hand_44`` are the location fixtures of
 ``docs/specs/WORLD_PHASE_C.md`` ("Conformance fixtures", items 5 to 9, 11, and 15). In every
 earlier case every entity starts at ``PLACE.1.1`` and nothing moves, so the location pairs after
@@ -64,6 +64,28 @@ every step are the three initial ones, go is legal for every entity toward ``PLA
 every entity at ``PLACE.1.1``, join for nobody (``PLACE.2.1`` is empty), and meet for every ordered
 pair; no state, event, or earlier legality verdict of those cases changed when the places were
 added (the proposal file of stage c3a records the check).
+
+Since stage d2 of phase (d) the hand world has a third place, ``PLACE.2.2`` (of
+``PLACECATEGORY.2``, without the property), a place scalar ``PLACESCALARDIM.1`` (say, height: 0.5
+at ``PLACE.1.1``, 1.0 at ``PLACE.2.1``, 0.25 at ``PLACE.2.2``), and a fourth pair fluent between
+entities, ``PAIRFL.4`` (general, backward functional: say, holds), so the location fluent is
+``PAIRFL.5``; three computed facts (WM.79): ``SOME.PAIRFL.1.WITH.PROPERTY.1`` (form 2, near
+something with ``PROPERTY.1``), ``PARTNERS.PAIRFL.5.LOWER.PLACESCALARDIM.1`` (form 1, at a lower
+place than), and ``VIA.PAIRFL.5.LOWER.PLACESCALARDIM.1`` (form 3, at a place lower than the
+place); a derived fluent ``BOOLFL.5`` that reads the form-2 fact of its own entity; and four more
+event types, every one able for every binding: ``EVENTTYPE1.9`` (needs
+``SOME.PAIRFL.1.WITH.PROPERTY.1(agent)``, sets ``agent.BOOLFL.2``), ``EVENTTYPE2.8`` (adds
+``PAIRFL.4(agent, patient)``, with the compiled literal ``NOT SOMEOF.PAIRFL.4(patient)`` of origin
+``profile``, WM.80), ``EVENTTYPE2.9`` (say, look up to: needs
+``PARTNERS.PAIRFL.5.LOWER.PLACESCALARDIM.1(agent, patient)``, sets ``patient.BOOLFL.2``), and
+``PLACEEVENTTYPE.4`` (say, climb: a move that needs ``VIA.PAIRFL.5.LOWER.PLACESCALARDIM.1(agent,
+patient)`` beside the compiled literal of a move). ``hand_45`` to ``hand_48`` are the stage d2
+fixtures of ``docs/specs/WORLD_PHASE_D.md`` ("Conformance fixtures", items 1, 13, and 3, and one of
+``PARTNERS`` with a ``LOWER`` relation; item 2 needs adjacency and waits for stage d4). The third
+place added bindings to go, join, and climb in the location cases, which the helpers compute from
+the places; in the pair cases where ``INSTANCE.1.1.1`` is near ``INSTANCE.1.1.2``, ``BOOLFL.5`` is
+true of ``INSTANCE.1.1.2`` alone (its partner has the property) and ``EVENTTYPE1.9`` is legal for it
+alone; no other expected value of an earlier case changed.
 
 Every expected value in ``CASES`` (the legal bindings before each step, and the state, the
 derived fluents, and the numeric values after it) is typed in by hand, never computed by the
@@ -125,10 +147,12 @@ def numsym(label, drift):
     }
 
 
-def pairsym(label, symmetry, functional, total=False):
+def pairsym(label, symmetry, functional, total=False, backward_functional=False):
     """A pair fluent's symbol (stage c2a): its profile and the initial rate 0; a location
-    fluent (stage c3a) is total, general, and functional, with no initial rate."""
-    return {
+    fluent (stage c3a) is total, general, and functional, with no initial rate; a backward
+    functional pair fluent (stage d2, WM.80) carries ``backward_functional`` true after
+    ``functional``, and a pair fluent without the profile has no such key."""
+    record = {
         "label": label,
         "kind": "pair_fluent",
         "derived": False,
@@ -137,9 +161,12 @@ def pairsym(label, symmetry, functional, total=False):
         "signature": ["entity", "place" if total else "entity"],
         "symmetry": symmetry,
         "functional": functional,
-        "total": total,
-        "initial_rate": None if total else 0.0,
     }
+    if backward_functional:
+        record["backward_functional"] = True
+    record["total"] = total
+    record["initial_rate"] = None if total else 0.0
+    return record
 
 
 def samesym(pair_fluent):
@@ -159,12 +186,45 @@ def samesym(pair_fluent):
     }
 
 
-def pairlit(kind, fluent, first, second, value, origin=None):
+def computedsym(label, signature, symmetry, rule):
+    """A computed fact of forms 1 to 3 (stage d2, WM.79): a derived fluent symbol of the
+    label's arity, with its declared profile (never functional or total) and its ``rule``,
+    whose keys are the form's: ``relation`` for forms 1 and 3, ``direction`` for forms 2 and
+    3, ``feature`` for form 2."""
+    return {
+        "label": label,
+        "kind": "computed",
+        "derived": True,
+        "fluent": True,
+        "arity": len(signature),
+        "signature": list(signature),
+        "symmetry": symmetry,
+        "functional": False,
+        "total": False,
+        "rule": rule,
+    }
+
+
+WITH_FACT = "SOME.PAIRFL.1.WITH.PROPERTY.1"
+"""Form 2: near something with PROPERTY.1 (the row of PAIRFL.1 holds a partner with it)."""
+LOWER = "LOWER.PLACESCALARDIM.1"
+"""The static relation between places that the hand world's forms 1 and 3 read."""
+PARTNERS_FACT = f"PARTNERS.PAIRFL.5.{LOWER}"
+"""Form 1: the first entity's place is lower than the second's (say, below)."""
+VIA_FACT = f"VIA.PAIRFL.5.{LOWER}"
+"""Form 3: the entity's place is lower than the place (say, beneath)."""
+
+
+def pairlit(kind, fluent, first, second, value, origin=None, fact=None):
     """A pair literal's record (stage c2a), in a precondition or a condition: ``kind`` is
-    ``pair``, ``pair_some``, ``pair_someof``, or ``pair_same``; a one-argument kind names its
-    ``role`` (``first``) and a two-argument kind ``first`` and ``second``; a compiled literal
-    carries its ``origin``."""
-    record = {"kind": kind, "pair_fluent": fluent}
+    ``pair``, ``pair_some``, ``pair_someof``, or ``pair_same``, or (stage d2) ``with``,
+    ``partners``, or ``via``, which name their computed ``fact`` after the kind; a one-argument
+    kind names its ``role`` (``first``) and a two-argument kind ``first`` and ``second``; a
+    compiled literal carries its ``origin``."""
+    record = {"kind": kind}
+    if fact is not None:
+        record["fact"] = fact
+    record["pair_fluent"] = fluent
     if second is None:
         record["role"] = first
     else:
@@ -176,11 +236,19 @@ def pairlit(kind, fluent, first, second, value, origin=None):
     return record
 
 
-def pairtext(kind, fluent, first, second, value):
+def pairtext(kind, fluent, first, second, value, fact=None):
     prefix = {"pair": "", "pair_some": "SOME.", "pair_someof": "SOMEOF.", "pair_same": "SAME."}
     inside = first if second is None else f"{first}, {second}"
-    text = f"{prefix[kind]}{fluent}({inside})"
+    text = f"{prefix[kind]}{fluent}({inside})" if fact is None else f"{fact}({inside})"
     return text if value else f"NOT {text}"
+
+
+def complit(kind, fact, fluent, first, second, value):
+    """A computed literal (stage d2) and its text: ``SOME.PAIRFL.1.WITH.PROPERTY.1(agent)``,
+    ``PARTNERS.PAIRFL.5.LOWER.PLACESCALARDIM.1(agent, patient)``."""
+    return pairlit(kind, fluent, first, second, value, None, fact), pairtext(
+        kind, fluent, first, second, value, fact
+    )
 
 
 def paireff(fluent, first, second, value, condition=None):
@@ -339,19 +407,56 @@ DEFINITION = {
         pairsym("PAIRFL.2", "asymmetric", False),
         pairsym("PAIRFL.3", "symmetric", True),
         samesym("PAIRFL.3"),
+        pairsym("PAIRFL.4", "general", False, backward_functional=True),
         sym("BOOLFL.4", "fluent", derived=True, fluent=True),
+        computedsym(
+            WITH_FACT,
+            ["entity"],
+            None,
+            {
+                "form": "partner_with",
+                "pair_fluent": "PAIRFL.1",
+                "direction": "forward",
+                "feature": "PROPERTY.1",
+            },
+        ),
+        sym("BOOLFL.5", "fluent", derived=True, fluent=True),
         sym("EVENTTYPE2.2", "event_type", arity=2),
         sym("EVENTTYPE2.3", "event_type", arity=2),
         sym("EVENTTYPE2.4", "event_type", arity=2),
         sym("EVENTTYPE2.5", "event_type", arity=2),
         sym("EVENTTYPE2.6", "event_type", arity=2),
-        pairsym("PAIRFL.4", "general", True, total=True),
-        samesym("PAIRFL.4"),
+        pairsym("PAIRFL.5", "general", True, total=True),
+        samesym("PAIRFL.5"),
         sym("EVENTTYPE2.7", "event_type", arity=2),
         sym("PLACEPROPERTY.1", "place_property"),
         sym("PLACEEVENTTYPE.1", "place_event_type", arity=2),
         sym("PLACEEVENTTYPE.2", "place_event_type", arity=2),
         sym("PLACEEVENTTYPE.3", "place_event_type", arity=2),
+        # stage d2: a place scalar, the computed facts over the location fluent that read the
+        # comparison LOWER on it, and four more event types
+        sym("PLACESCALARDIM.1", "place_scalar"),
+        computedsym(
+            PARTNERS_FACT,
+            ["entity", "entity"],
+            "asymmetric",
+            {"form": "partners_related", "pair_fluent": "PAIRFL.5", "relation": LOWER},
+        ),
+        computedsym(
+            VIA_FACT,
+            ["entity", "place"],
+            "general",
+            {
+                "form": "partner_related_to",
+                "pair_fluent": "PAIRFL.5",
+                "relation": LOWER,
+                "direction": "forward",
+            },
+        ),
+        sym("EVENTTYPE1.9", "event_type"),
+        sym("EVENTTYPE2.8", "event_type", arity=2),
+        sym("EVENTTYPE2.9", "event_type", arity=2),
+        sym("PLACEEVENTTYPE.4", "place_event_type", arity=2),
     ],
     "literals": [
         feat(0, "PROPERTY.1", None, "PROPERTY.1"),
@@ -383,6 +488,14 @@ DEFINITION = {
         },
         feat(11, "patient.PLACEPROPERTY.1", "patient", "PLACEPROPERTY.1"),
         con(12, "CONSTRAINT.PLACEEVENTTYPE.2.1"),
+        {
+            "index": 13,
+            "key": WITH_FACT,
+            "kind": "with",
+            "role": None,
+            "fact": WITH_FACT,
+            "pair_fluent": "PAIRFL.1",
+        },
     ],
     "rules": [
         rule("PROPERTY.2", "entity", "hand", [0], "10", "NOT PROPERTY.1"),
@@ -453,13 +566,28 @@ DEFINITION = {
             "CONSTRAINT.PLACEEVENTTYPE.2.1",
         ),
         rule("REQUIREMENT.PLACEEVENTTYPE.3", "place_binding", "requirement", [], "1", "TRUE"),
+        rule("BOOLFL.5", "entity", "hand", [13], "01", WITH_FACT),
+        rule("REQUIREMENT.EVENTTYPE1.9", "binding", "requirement", [], "1", "TRUE"),
+        rule("REQUIREMENT.EVENTTYPE2.8", "binding", "requirement", [], "1", "TRUE"),
+        rule("REQUIREMENT.EVENTTYPE2.9", "binding", "requirement", [], "1", "TRUE"),
+        rule("REQUIREMENT.PLACEEVENTTYPE.4", "place_binding", "requirement", [], "1", "TRUE"),
     ],
     "layers": [
         {
             "scope": "entity",
             "layer": 1,
-            "terms": [term([0], [True]), term([1, 2], [False, False]), term([10], [False])],
-            "outputs": [out("PROPERTY.2", [0]), out("BOOLFL.3", [1]), out("BOOLFL.4", [2])],
+            "terms": [
+                term([0], [True]),
+                term([1, 2], [False, False]),
+                term([10], [False]),
+                term([13], [False]),
+            ],
+            "outputs": [
+                out("PROPERTY.2", [0]),
+                out("BOOLFL.3", [1]),
+                out("BOOLFL.4", [2]),
+                out("BOOLFL.5", [3]),
+            ],
         },
         {
             "scope": "binding",
@@ -468,6 +596,9 @@ DEFINITION = {
                 term([3], [False]),
                 term([4], [False]),
                 term([3, 5, 6], [False, True, False]),
+                term([], []),
+                term([], []),
+                term([], []),
                 term([], []),
                 term([], []),
                 term([], []),
@@ -497,6 +628,9 @@ DEFINITION = {
                 out("REQUIREMENT.EVENTTYPE2.5", [12]),
                 out("REQUIREMENT.EVENTTYPE2.6", [13]),
                 out("REQUIREMENT.EVENTTYPE2.7", [14]),
+                out("REQUIREMENT.EVENTTYPE1.9", [15]),
+                out("REQUIREMENT.EVENTTYPE2.8", [16]),
+                out("REQUIREMENT.EVENTTYPE2.9", [17]),
             ],
         },
         {
@@ -512,11 +646,12 @@ DEFINITION = {
         {
             "scope": "place_binding",
             "layer": 1,
-            "terms": [term([11], [False]), term([], []), term([], [])],
+            "terms": [term([11], [False]), term([], []), term([], []), term([], [])],
             "outputs": [
                 out("CONSTRAINT.PLACEEVENTTYPE.2.1", [0]),
                 out("REQUIREMENT.PLACEEVENTTYPE.1", [1]),
                 out("REQUIREMENT.PLACEEVENTTYPE.3", [2]),
+                out("REQUIREMENT.PLACEEVENTTYPE.4", [3]),
             ],
         },
         {
@@ -632,17 +767,17 @@ DEFINITION = {
             "EVENTTYPE2.7",
             2,
             [],
-            [pairlit("pair_same", "PAIRFL.4", "agent", "patient", True)],
-            "SAME.PAIRFL.4(agent, patient)",
+            [pairlit("pair_same", "PAIRFL.5", "agent", "patient", True)],
+            "SAME.PAIRFL.5(agent, patient)",
             [eff("patient", "BOOLFL.2", True)],
         ),
         et(
             "PLACEEVENTTYPE.1",
             2,
             [],
-            [pairlit("pair", "PAIRFL.4", "agent", "patient", False, "move")],
-            "NOT PAIRFL.4(agent, patient)",
-            [paireff("PAIRFL.4", "agent", "patient", True)],
+            [pairlit("pair", "PAIRFL.5", "agent", "patient", False, "move")],
+            "NOT PAIRFL.5(agent, patient)",
+            [paireff("PAIRFL.5", "agent", "patient", True)],
             kind="place_event_type",
             place_kind="move",
         ),
@@ -650,8 +785,8 @@ DEFINITION = {
             "PLACEEVENTTYPE.2",
             2,
             ["CONSTRAINT.PLACEEVENTTYPE.2.1"],
-            [pairlit("pair", "PAIRFL.4", "agent", "patient", True, "act")],
-            "PAIRFL.4(agent, patient)",
+            [pairlit("pair", "PAIRFL.5", "agent", "patient", True, "act")],
+            "PAIRFL.5(agent, patient)",
             [eff("agent", "BOOLFL.1", False)],
             kind="place_event_type",
             place_kind="act",
@@ -661,11 +796,50 @@ DEFINITION = {
             2,
             [],
             [
-                pairlit("pair_someof", "PAIRFL.4", "patient", None, True),
-                pairlit("pair", "PAIRFL.4", "agent", "patient", False, "move"),
+                pairlit("pair_someof", "PAIRFL.5", "patient", None, True),
+                pairlit("pair", "PAIRFL.5", "agent", "patient", False, "move"),
             ],
-            "SOMEOF.PAIRFL.4(patient) AND NOT PAIRFL.4(agent, patient)",
+            "SOMEOF.PAIRFL.5(patient) AND NOT PAIRFL.5(agent, patient)",
+            [paireff("PAIRFL.5", "agent", "patient", True)],
+            kind="place_event_type",
+            place_kind="move",
+        ),
+        # stage d2
+        et(
+            "EVENTTYPE1.9",
+            1,
+            [],
+            [complit("with", WITH_FACT, "PAIRFL.1", "agent", None, True)[0]],
+            complit("with", WITH_FACT, "PAIRFL.1", "agent", None, True)[1],
+            [eff("agent", "BOOLFL.2", True)],
+        ),
+        et(
+            "EVENTTYPE2.8",
+            2,
+            [],
+            [pairlit("pair_someof", "PAIRFL.4", "patient", None, False, "profile")],
+            "NOT SOMEOF.PAIRFL.4(patient)",
             [paireff("PAIRFL.4", "agent", "patient", True)],
+        ),
+        et(
+            "EVENTTYPE2.9",
+            2,
+            [],
+            [complit("partners", PARTNERS_FACT, "PAIRFL.5", "agent", "patient", True)[0]],
+            complit("partners", PARTNERS_FACT, "PAIRFL.5", "agent", "patient", True)[1],
+            [eff("patient", "BOOLFL.2", True)],
+        ),
+        et(
+            "PLACEEVENTTYPE.4",
+            2,
+            [],
+            [
+                complit("via", VIA_FACT, "PAIRFL.5", "agent", "patient", True)[0],
+                pairlit("pair", "PAIRFL.5", "agent", "patient", False, "move"),
+            ],
+            complit("via", VIA_FACT, "PAIRFL.5", "agent", "patient", True)[1]
+            + " AND NOT PAIRFL.5(agent, patient)",
+            [paireff("PAIRFL.5", "agent", "patient", True)],
             kind="place_event_type",
             place_kind="move",
         ),
@@ -678,15 +852,18 @@ ENTITIES = [
     {"label": C, "leaf": "CATEGORY.1.2", "PROPERTY.1": 1, "SCALARDIM.1": 0.25},
 ]
 
-P, Q = "PLACE.1.1", "PLACE.2.1"
+P, Q, R = "PLACE.1.1", "PLACE.2.1", "PLACE.2.2"
 PLACES = [
-    {"label": P, "leaf": "PLACECATEGORY.1", "PLACEPROPERTY.1": 1},
-    {"label": Q, "leaf": "PLACECATEGORY.2", "PLACEPROPERTY.1": 0},
+    {"label": P, "leaf": "PLACECATEGORY.1", "PLACEPROPERTY.1": 1, "PLACESCALARDIM.1": 0.5},
+    {"label": Q, "leaf": "PLACECATEGORY.2", "PLACEPROPERTY.1": 0, "PLACESCALARDIM.1": 1.0},
+    {"label": R, "leaf": "PLACECATEGORY.2", "PLACEPROPERTY.1": 0, "PLACESCALARDIM.1": 0.25},
 ]
+HEIGHT = {P: 0.5, Q: 1.0, R: 0.25}
+"""Each place's PLACESCALARDIM.1 (say, height): PLACE.2.1 is the highest, PLACE.2.2 the lowest."""
 
-B1, B2, B3, B4 = "BOOLFL.1", "BOOLFL.2", "BOOLFL.3", "BOOLFL.4"
+B1, B2, B3, B4, B5 = "BOOLFL.1", "BOOLFL.2", "BOOLFL.3", "BOOLFL.4", "BOOLFL.5"
 N1, N2 = "NUMFL.1", "NUMFL.2"
-P1, P2, P3, P4 = "PAIRFL.1", "PAIRFL.2", "PAIRFL.3", "PAIRFL.4"
+P1, P2, P3, P4, P5 = "PAIRFL.1", "PAIRFL.2", "PAIRFL.3", "PAIRFL.4", "PAIRFL.5"
 ALL = [{"agent": A}, {"agent": B}, {"agent": C}]
 AB = [{"agent": A, "patient": B}]
 PAIRS = [(A, B), (A, C), (B, A), (B, C), (C, A), (C, B)]
@@ -696,22 +873,26 @@ ALL6 = [{"agent": x, "patient": y} for x, y in PAIRS]
 
 def at(a, b, c):
     """The initial places of the three entities on the location fluent (stage c3a)."""
-    return {A: {P4: a}, B: {P4: b}, C: {P4: c}}
+    return {A: {P5: a}, B: {P5: b}, C: {P5: c}}
 
 
 def located(a, b, c):
     """The location pairs of the three entities, as a fixture lists them after a step: after
     the pairs of the pair fluents between entities, in entity order."""
-    return [[P4, A, a], [P4, B, b], [P4, C, c]]
+    return [[P5, A, a], [P5, B, b], [P5, C, c]]
 
 
 ALL_AT_P = at(P, P, P)
 AT_P = located(P, P, P)
-GO_FROM_P = [{"agent": x, "patient": Q} for x in (A, B, C)]
-"""Go (PLACEEVENTTYPE.1) with everyone at PLACE.1.1: each entity can go to the other place."""
+GO_FROM_P = [{"agent": x, "patient": q} for x in (A, B, C) for q in (Q, R)]
+"""Go (PLACEEVENTTYPE.1) with everyone at PLACE.1.1: each entity can go to either other place
+(stage d2 added PLACE.2.2)."""
 REST_AT_P = [{"agent": x, "patient": P} for x in (A, B, C)]
 """Rest (PLACEEVENTTYPE.2) with everyone at PLACE.1.1: legal at the place, which has the
-property; never at PLACE.2.1, which lacks it."""
+property; never at PLACE.2.1 or PLACE.2.2, which lack it."""
+CLIMB_FROM_P = [{"agent": x, "patient": Q} for x in (A, B, C)]
+"""Climb (PLACEEVENTTYPE.4, stage d2) with everyone at PLACE.1.1: each entity can climb to
+PLACE.2.1, the one higher place, and not to PLACE.2.2, which is lower."""
 
 
 def bindings(pairs):
@@ -735,6 +916,10 @@ def legal(
     rest=REST_AT_P,
     join=(),
     meet=ALL6,
+    e19=(),
+    e28=PAIRS,
+    e29=(),
+    climb=CLIMB_FROM_P,
 ):
     """The legal bindings before a step. EVENTTYPE1.3, EVENTTYPE1.4, EVENTTYPE1.5, EVENTTYPE1.6,
     and EVENTTYPE1.8 are always able and have no precondition, so every entity is a legal agent
@@ -746,8 +931,12 @@ def legal(
     partner (``e25``). With no pair at all, every ordered pair is legal for the last two. The
     location event types (stage c3a) default to everyone at PLACE.1.1: go (``go``) to the other
     place for everyone, rest (``rest``) at PLACE.1.1 for everyone, join (``join``) for nobody,
-    because PLACE.2.1 is empty, and meet (``meet``) for every ordered pair, because all share a
-    place."""
+    because PLACE.2.1 and PLACE.2.2 are empty, and meet (``meet``) for every ordered pair,
+    because all share a place. The event types of stage d2: EVENTTYPE1.9 is legal for the
+    entities near one with PROPERTY.1 (``e19``: nobody without a pair of PAIRFL.1), EVENTTYPE2.8
+    where the patient's column of PAIRFL.4 is empty (``e28``: every ordered pair without a pair
+    of PAIRFL.4), EVENTTYPE2.9 where the agent's place is lower than the patient's (``e29``:
+    nobody when all share a place), and climb (``climb``) toward a higher place."""
     return {
         "EVENTTYPE1.1": [{"agent": x} for x in e11],
         "EVENTTYPE1.2": [{"agent": x} for x in e12],
@@ -767,6 +956,10 @@ def legal(
         "PLACEEVENTTYPE.1": list(go),
         "PLACEEVENTTYPE.2": list(rest),
         "PLACEEVENTTYPE.3": list(join),
+        "EVENTTYPE1.9": [{"agent": x} for x in e19],
+        "EVENTTYPE2.8": bindings(e28),
+        "EVENTTYPE2.9": bindings(e29),
+        "PLACEEVENTTYPE.4": list(climb),
     }
 
 
@@ -1387,19 +1580,21 @@ PAIR_CASES = [
         "symmetric, so after the step both (INSTANCE.1.1.1, INSTANCE.1.1.2) and (INSTANCE.1.1.2, "
         "INSTANCE.1.1.1) hold. The derived BOOLFL.4 (SOME.PAIRFL.1) becomes true of both, because "
         "each has a pair in its row. EVENTTYPE2.3, which needs the pair, is then legal for both "
-        "orderings.",
+        "orderings. Since stage d2 the derived BOOLFL.5 (SOME.PAIRFL.1.WITH.PROPERTY.1, near "
+        "something with PROPERTY.1) becomes true of INSTANCE.1.1.2 alone, whose partner has the "
+        "property, and EVENTTYPE1.9, which needs that fact, is legal for it alone.",
         [],
         [
             pair_step(
                 [ev("EVENTTYPE2.2", A, B)],
                 legal([A, C], [], False),
-                state([B4], [B4], []),
+                state([B4], [B4, B5], []),
                 NEAR_AB,
             ),
             pair_step(
                 [],
-                legal([A, C], [], False, e23=[(A, B), (B, A)]),
-                state([B4], [B4], []),
+                legal([A, C], [], False, e23=[(A, B), (B, A)], e19=[B]),
+                state([B4], [B4, B5], []),
                 NEAR_AB,
             ),
         ],
@@ -1410,12 +1605,14 @@ PAIR_CASES = [
         "A symmetric delete clears both directions (stage c2a, fixture 2): INSTANCE.1.1.1 and "
         "INSTANCE.1.1.2 start near each other, both directions held. EVENTTYPE2.3 "
         "(INSTANCE.1.1.2, INSTANCE.1.1.1) deletes PAIRFL.1(agent, patient), named in the "
-        "direction from INSTANCE.1.1.2, and both directions go; BOOLFL.4 goes false of both.",
+        "direction from INSTANCE.1.1.2, and both directions go; BOOLFL.4 goes false of both. "
+        "Before the step EVENTTYPE1.9 (stage d2) is legal for INSTANCE.1.1.2, whose partner has "
+        "PROPERTY.1, and for nobody else.",
         NEAR_AB,
         [
             pair_step(
                 [ev("EVENTTYPE2.3", B, A)],
-                legal([A, C], [], False, e23=[(A, B), (B, A)]),
+                legal([A, C], [], False, e23=[(A, B), (B, A)], e19=[B]),
                 state([], [], []),
                 [],
             )
@@ -1455,18 +1652,20 @@ PAIR_CASES = [
         "A derived fluent over SOME changes when a pair is added (stage c2a, fixture 10): "
         "BOOLFL.4 is SOME.PAIRFL.1. Step 1 adds PAIRFL.1 between INSTANCE.1.1.1 and "
         "INSTANCE.1.1.2, so BOOLFL.4 becomes true of both and of nobody else; step 2 deletes the "
-        "pair from the other direction, and BOOLFL.4 goes false again.",
+        "pair from the other direction, and BOOLFL.4 goes false again. BOOLFL.5 (stage d2) "
+        "follows the same pair for INSTANCE.1.1.2 alone, because its partner has PROPERTY.1 and "
+        "INSTANCE.1.1.1's partner lacks it.",
         [],
         [
             pair_step(
                 [ev("EVENTTYPE2.2", A, B)],
                 legal([A, C], [], False),
-                state([B4], [B4], []),
+                state([B4], [B4, B5], []),
                 NEAR_AB,
             ),
             pair_step(
                 [ev("EVENTTYPE2.3", B, A)],
-                legal([A, C], [], False, e23=[(A, B), (B, A)]),
+                legal([A, C], [], False, e23=[(A, B), (B, A)], e19=[B]),
                 state([], [], []),
                 [],
             ),
@@ -1529,18 +1728,66 @@ PAIR_CASES = [
         "INSTANCE.1.1.1 is near INSTANCE.1.1.2, so EVENTTYPE2.6 (INSTANCE.1.1.1, INSTANCE.1.1.2) "
         "sets BOOLFL.2 of INSTANCE.1.1.2; EVENTTYPE2.6 (INSTANCE.1.1.1, INSTANCE.1.2.1) is legal "
         "too, but its condition fails and it changes nothing. The two write different entities "
-        "and read different pairs, so they do not interfere. No pair changes.",
+        "and read different pairs, so they do not interfere. No pair changes. EVENTTYPE1.9 "
+        "(stage d2) is legal for INSTANCE.1.1.2 throughout, whose partner has PROPERTY.1.",
         NEAR_AB,
         [
             pair_step(
                 [ev("EVENTTYPE2.6", A, B), ev("EVENTTYPE2.6", A, C)],
-                legal([A, C], [], False, e23=[(A, B), (B, A)]),
-                state([B4], [B4], []),
+                legal([A, C], [], False, e23=[(A, B), (B, A)], e19=[B]),
+                state([B4], [B4, B5], []),
                 NEAR_AB,
                 state([], [B2], []),
             )
         ],
         None,
+    ),
+    (
+        "hand_45_with_literal_holds_and_fails_after_partner_changes",
+        "A form-2 literal holds when the partner has the feature, and fails after the partner "
+        "changes (stage d2, fixture 1): EVENTTYPE1.9 needs SOME.PAIRFL.1.WITH.PROPERTY.1(agent), "
+        "some partner of the agent on PAIRFL.1 with PROPERTY.1, which INSTANCE.1.1.1 and "
+        "INSTANCE.1.2.1 have and INSTANCE.1.1.2 lacks; the derived BOOLFL.5 reads the same "
+        "fact of its own entity. INSTANCE.1.1.1 starts near INSTANCE.1.2.1, so the literal holds "
+        "for both, and BOOLFL.5 is true of both. Step 1 deletes that pair (EVENTTYPE2.3) and "
+        "adds one between INSTANCE.1.1.1 and INSTANCE.1.1.2 (EVENTTYPE2.2), which write "
+        "different pairs and do not interfere. After it INSTANCE.1.1.1's partner is "
+        "INSTANCE.1.1.2, without the property: the literal fails for INSTANCE.1.1.1 and BOOLFL.5 "
+        "is false of it, while both hold for INSTANCE.1.1.2, whose partner has the property.",
+        pairs((P1, A, C), (P1, C, A)),
+        [
+            pair_step(
+                [ev("EVENTTYPE2.3", A, C), ev("EVENTTYPE2.2", A, B)],
+                legal([A, C], [], False, e23=[(A, C), (C, A)], e19=[A, C]),
+                state([B4], [B4, B5], []),
+                NEAR_AB,
+            ),
+            pair_step(
+                [],
+                legal([A, C], [], False, e23=[(A, B), (B, A)], e19=[B]),
+                state([B4], [B4, B5], []),
+                NEAR_AB,
+            ),
+        ],
+        None,
+    ),
+    (
+        "hand_46_backward_functional_add_blocked_by_full_column",
+        "Backward functional: a second pair into one column is blocked (stage d2, fixture 13): "
+        "PAIRFL.4 is general and backward functional (each entity is the second argument of at "
+        "most one pair), and INSTANCE.1.1.1 holds a pair to INSTANCE.1.2.1. EVENTTYPE2.8 adds "
+        "PAIRFL.4(agent, patient) with the compiled literal NOT SOMEOF.PAIRFL.4(patient) of "
+        "origin profile, so no ordered pair whose patient is INSTANCE.1.2.1 is legal, while every "
+        "other ordered pair is (a row may hold several pairs). Applying EVENTTYPE2.8 "
+        "(INSTANCE.1.1.2, INSTANCE.1.2.1) is an illegal-event error.",
+        pairs((P4, A, C)),
+        [
+            {
+                "events": [ev("EVENTTYPE2.8", B, C)],
+                "legal": legal([A, C], [], False, e28=[(A, B), (B, A), (C, A), (C, B)]),
+            }
+        ],
+        {"step": 1, "kind": "illegal"},
     ),
 ]
 
@@ -1551,9 +1798,12 @@ def move(label, agent, place):
 
 
 def go_legal(a, b, c):
-    """Go: each entity to the place it is not at."""
+    """Go: each entity to each place it is not at, in place order."""
     return [
-        {"agent": x, "patient": Q if where == P else P} for x, where in ((A, a), (B, b), (C, c))
+        {"agent": x, "patient": q}
+        for x, where in ((A, a), (B, b), (C, c))
+        for q in (P, Q, R)
+        if q != where
     ]
 
 
@@ -1563,14 +1813,32 @@ def rest_legal(a, b, c):
 
 
 def join_legal(a, b, c):
-    """Join: each entity to the other place when someone is there."""
+    """Join: each entity to each other place where someone is."""
     where = {A: a, B: b, C: c}
     return [
         {"agent": x, "patient": other}
         for x in (A, B, C)
-        for other in (Q if where[x] == P else P,)
-        if any(where[y] == other for y in (A, B, C) if y != x)
+        for other in (P, Q, R)
+        if other != where[x] and any(where[y] == other for y in (A, B, C) if y != x)
     ]
+
+
+def climb_legal(a, b, c):
+    """Climb (stage d2): each entity to each place higher than its own, in place order."""
+    where = {A: a, B: b, C: c}
+    return [
+        {"agent": x, "patient": q}
+        for x in (A, B, C)
+        for q in (P, Q, R)
+        if HEIGHT[q] > HEIGHT[where[x]]
+    ]
+
+
+def below_legal(a, b, c):
+    """EVENTTYPE2.9 (stage d2, say, look up to): the ordered pairs whose agent's place is
+    lower than the patient's."""
+    where = {A: a, B: b, C: c}
+    return [(x, y) for x, y in PAIRS if HEIGHT[where[x]] < HEIGHT[where[y]]]
 
 
 def meet_legal(a, b, c):
@@ -1591,6 +1859,8 @@ def loc_legal(a, b, c, **more):
         rest=rest_legal(a, b, c),
         join=join_legal(a, b, c),
         meet=meet_legal(a, b, c),
+        e29=below_legal(a, b, c),
+        climb=climb_legal(a, b, c),
         **more,
     )
 
@@ -1611,7 +1881,7 @@ LOCATION_CASES = [
     (
         "hand_38_move_replaces_old_place",
         "A move replaces the old place (stage c3a, fixture 5): everyone starts at PLACE.1.1. "
-        "PLACEEVENTTYPE.1 (INSTANCE.1.1.1, PLACE.2.1) adds PAIRFL.4(agent, patient), and PAIRFL.4 "
+        "PLACEEVENTTYPE.1 (INSTANCE.1.1.1, PLACE.2.1) adds PAIRFL.5(agent, patient), and PAIRFL.5 "
         "is "
         "total and functional, so the add deletes the old pair (INSTANCE.1.1.1, PLACE.1.1) in the "
         "same step: after it INSTANCE.1.1.1 is at PLACE.2.1 and at no other place, and the others "
@@ -1632,7 +1902,7 @@ LOCATION_CASES = [
         "A move to the agent's own place blocked by its compiled literal (stage c3a, fixture 6): "
         "INSTANCE.1.1.1 is at PLACE.1.1, and PLACEEVENTTYPE.1 (INSTANCE.1.1.1, PLACE.1.1) fails "
         "NOT "
-        "PAIRFL.4(agent, patient), the compiled literal of origin move; the binding is not legal, "
+        "PAIRFL.5(agent, patient), the compiled literal of origin move; the binding is not legal, "
         "and applying the event is an illegal-event error.",
         ALL_AT_P,
         state([], [], []),
@@ -1643,7 +1913,7 @@ LOCATION_CASES = [
         "hand_40_act_at_the_place_and_not_elsewhere",
         "An act at a place legal at the place and not elsewhere (stage c3a, fixture 7): "
         "PLACEEVENTTYPE.2 is able at PLACE.1.1, which has PLACEPROPERTY.1, and needs the agent "
-        "there (PAIRFL.4(agent, patient), origin act). INSTANCE.1.1.1 is at PLACE.2.1 and the "
+        "there (PAIRFL.5(agent, patient), origin act). INSTANCE.1.1.1 is at PLACE.2.1 and the "
         "others "
         "at PLACE.1.1: rest is legal for INSTANCE.1.1.2 and INSTANCE.1.2.1 at PLACE.1.1, not for "
         "INSTANCE.1.1.1 there (it is elsewhere) nor for anyone at PLACE.2.1 (not able). Step 1: "
@@ -1667,7 +1937,7 @@ LOCATION_CASES = [
         "hand_41_same_holds_event_legal",
         "SAME holds, and the event is legal (stage c3a, fixture 8): INSTANCE.1.1.1 and "
         "INSTANCE.1.1.2 are at PLACE.1.1, INSTANCE.1.2.1 at PLACE.2.1. EVENTTYPE2.7 needs "
-        "SAME.PAIRFL.4(agent, patient), so it is legal for the two at PLACE.1.1 in both orders and "
+        "SAME.PAIRFL.5(agent, patient), so it is legal for the two at PLACE.1.1 in both orders and "
         "for no pair with INSTANCE.1.2.1; EVENTTYPE2.7 (INSTANCE.1.1.1, INSTANCE.1.1.2) sets "
         "BOOLFL.2 "
         "of INSTANCE.1.1.2, and no place changes.",
@@ -1690,7 +1960,7 @@ LOCATION_CASES = [
         "SAME fails after a move, and the event is not legal (stage c3a, fixture 9): "
         "INSTANCE.1.1.1 and INSTANCE.1.1.2 start at PLACE.1.1, where EVENTTYPE2.7 is legal between "
         "them. Step 1 moves INSTANCE.1.1.1 to PLACE.2.1; in step 2 EVENTTYPE2.7 (INSTANCE.1.1.1, "
-        "INSTANCE.1.1.2) fails SAME.PAIRFL.4(agent, patient), and applying it is an illegal-event "
+        "INSTANCE.1.1.2) fails SAME.PAIRFL.5(agent, patient), and applying it is an illegal-event "
         "error.",
         ALL_AT_P,
         state([], [], []),
@@ -1703,7 +1973,7 @@ LOCATION_CASES = [
     (
         "hand_43_someof_of_a_place_in_a_precondition",
         "SOMEOF of a place in a precondition (stage c3a, fixture 11): PLACEEVENTTYPE.3 (join) "
-        "needs SOMEOF.PAIRFL.4(patient), someone at the place, beside its compiled literal. With "
+        "needs SOMEOF.PAIRFL.5(patient), someone at the place, beside its compiled literal. With "
         "everyone at PLACE.1.1 nobody can join PLACE.2.1, which is empty. Step 1 moves "
         "INSTANCE.1.1.1 to PLACE.2.1 by PLACEEVENTTYPE.1; then INSTANCE.1.1.2 and INSTANCE.1.2.1 "
         "can "
@@ -1722,9 +1992,9 @@ LOCATION_CASES = [
         "hand_44_interference_move_and_same",
         "Interference: a move and an event whose precondition reads the mover's place through "
         "SAME (stage c3a, fixture 15): PLACEEVENTTYPE.1 (INSTANCE.1.1.1, PLACE.2.1) writes the "
-        "whole row of INSTANCE.1.1.1 on PAIRFL.4 (the old place goes with the new one), and "
+        "whole row of INSTANCE.1.1.1 on PAIRFL.5 (the old place goes with the new one), and "
         "EVENTTYPE2.7 (INSTANCE.1.1.2, INSTANCE.1.1.1) reads the rows of both through "
-        "SAME.PAIRFL.4(agent, patient). Both are legal with everyone at PLACE.1.1; applying them "
+        "SAME.PAIRFL.5(agent, patient). Both are legal with everyone at PLACE.1.1; applying them "
         "together is an interference error.",
         ALL_AT_P,
         state([], [], []),
@@ -1735,6 +2005,54 @@ LOCATION_CASES = [
             }
         ],
         {"step": 1, "kind": "interference"},
+    ),
+    (
+        "hand_47_up_move_toward_higher_place_only",
+        "An up move is legal toward a higher place and not toward a lower one (stage d2, "
+        "fixture 3): PLACEEVENTTYPE.4 (say, climb) is a move that needs "
+        "VIA.PAIRFL.5.LOWER.PLACESCALARDIM.1(agent, patient), the agent's place lower than the "
+        "place, beside the compiled literal of every move. PLACESCALARDIM.1 is 0.5 at PLACE.1.1, "
+        "1.0 at PLACE.2.1, and 0.25 at PLACE.2.2. INSTANCE.1.1.1 starts at PLACE.1.1, "
+        "INSTANCE.1.1.2 at PLACE.2.1, and INSTANCE.1.2.1 at PLACE.2.2: INSTANCE.1.1.1 can climb to "
+        "PLACE.2.1 alone, INSTANCE.1.1.2 nowhere, and INSTANCE.1.2.1 to either other place. Step 1 "
+        "moves INSTANCE.1.1.1 up to PLACE.2.1; step 2 tries to climb from there to PLACE.2.2, "
+        "which is lower, an illegal-event error.",
+        at(P, Q, R),
+        state([], [], []),
+        [
+            loc_step([move("PLACEEVENTTYPE.4", A, Q)], loc_legal(P, Q, R), Q, Q, R),
+            {"events": [move("PLACEEVENTTYPE.4", A, R)], "legal": loc_legal(Q, Q, R)},
+        ],
+        {"step": 2, "kind": "illegal"},
+    ),
+    (
+        "hand_48_partners_lower_holds_and_fails_after_move",
+        "PARTNERS with a LOWER relation holds, and fails after a move (stage d2): EVENTTYPE2.9 "
+        "(say, look up to) needs PARTNERS.PAIRFL.5.LOWER.PLACESCALARDIM.1(agent, patient), the "
+        "agent's place lower than the patient's on PLACESCALARDIM.1 (0.5 at PLACE.1.1, 1.0 at "
+        "PLACE.2.1, 0.25 at PLACE.2.2). With INSTANCE.1.1.1 at PLACE.1.1, INSTANCE.1.1.2 at "
+        "PLACE.2.1, and INSTANCE.1.2.1 at PLACE.2.2 it is legal for (INSTANCE.1.1.1, "
+        "INSTANCE.1.1.2), (INSTANCE.1.2.1, INSTANCE.1.1.1), and (INSTANCE.1.2.1, INSTANCE.1.1.2). "
+        "Step 1: INSTANCE.1.1.1 looks up to INSTANCE.1.1.2, which gains BOOLFL.2. Step 2: "
+        "INSTANCE.1.1.2 goes to PLACE.2.2, the lowest place, which it now shares with "
+        "INSTANCE.1.2.1; the fact holds for (INSTANCE.1.1.2, INSTANCE.1.1.1) and (INSTANCE.1.2.1, "
+        "INSTANCE.1.1.1) alone, two at one place being neither lower nor higher. Step 3: "
+        "EVENTTYPE2.9 (INSTANCE.1.1.1, INSTANCE.1.1.2) fails the fact, an illegal-event error.",
+        at(P, Q, R),
+        state([], [], []),
+        [
+            loc_step([ev("EVENTTYPE2.9", A, B)], loc_legal(P, Q, R), P, Q, R, state([], [B2], [])),
+            loc_step(
+                [move("PLACEEVENTTYPE.1", B, R)],
+                loc_legal(P, Q, R),
+                P,
+                R,
+                R,
+                state([], [B2], []),
+            ),
+            {"events": [ev("EVENTTYPE2.9", A, B)], "legal": loc_legal(P, R, R)},
+        ],
+        {"step": 3, "kind": "illegal"},
     ),
 ]
 

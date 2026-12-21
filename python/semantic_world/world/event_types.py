@@ -56,6 +56,13 @@ from semantic_world.common.boolean import TruthTable, dnf_literal_count
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.taxonomy.expressions import Cmp, Const, Expr, Gt, Not, Op, Var
 from semantic_world.taxonomy.rules import MAX_TRIES, Rule, _draw, input_key
+from semantic_world.world.computed import ComputedFact
+from semantic_world.world.computed_literals import (
+    ComputedPool,
+    computed_pool,
+    random_computed_literal,
+    resolve_fact,
+)
 from semantic_world.world.config import (
     Config,
     EffectsConfig,
@@ -64,6 +71,8 @@ from semantic_world.world.config import (
 )
 from semantic_world.world.constraints import Constraint
 from semantic_world.world.dynamics import (
+    COMPUTED_PARTNERS,
+    COMPUTED_VIA,
     MOVE_ORIGIN,
     PAIR_KIND,
     PAIR_SAME,
@@ -83,6 +92,8 @@ from semantic_world.world.event_file import EventFile, ExplicitEventType
 from semantic_world.world.fluents import Fluents
 from semantic_world.world.numeric import NumericFluents, drawn, empty_numeric
 from semantic_world.world.pair_fluents import PairFluent, PairFluents, empty_pair_fluents
+from semantic_world.world.places import Places
+from semantic_world.world.planning_graph import dead_values_of_effects
 from semantic_world.world.sorts import ENTITY_SORT
 from semantic_world.world.statics import StaticWorld
 from semantic_world.world.streams import WorldStreams
@@ -259,6 +270,9 @@ class EventTypes:
     """The ``SAME`` literals on a location fluent the quota ``pair_fluents.same_rules`` gave,
     by event type (stage c3b, WM.52): kept through the redraws of never-legal event types, as
     the compiled literals are."""
+    computed_stats: dict[str, int] = field(default_factory=dict)
+    """Counts of the computed literal draws of stage d2 (``computed.fix_ups`` of
+    ``world_stats.yaml``); empty when ``computed_share`` is 0."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "_constraints", {c.label: c for c in self.constraints})
@@ -364,7 +378,9 @@ def pair_literal_key(literal: PairLiteral, fluent: PairFluent) -> tuple:
     """What a pair literal is about, so that two literals about the same thing compare equal:
     a pair (both directions of a symmetric one), the row of a role (``SOME``; ``SOMEOF`` of a
     symmetric pair fluent names the same set), the column of a role (``SOMEOF``), or the rows of
-    two roles (``SAME``, in either order)."""
+    two roles (``SAME``, in either order). A computed literal (stage d2) is about its fact
+    over its roles in order: the relations of stage d2 are asymmetric, so ``PARTNERS`` and
+    ``VIA`` over the roles the other way round are about something else."""
     if literal.kind == PAIR_KIND:
         assert literal.second is not None
         return ("pair", fluent.label, _ordered(fluent, literal.first, literal.second))
@@ -372,15 +388,31 @@ def pair_literal_key(literal: PairLiteral, fluent: PairFluent) -> tuple:
         return ("row", fluent.label, literal.first)
     if literal.kind == PAIR_SOMEOF:
         return ("row" if fluent.symmetric else "column", fluent.label, literal.first)
+    if literal.computed:
+        return ("fact", literal.fact, literal.roles)
     assert literal.second is not None
     return ("same", fluent.label, frozenset((literal.first, literal.second)))
 
 
 def pair_literal_names(literal: PairLiteral, fluent: PairFluent) -> set[tuple]:
     """The pairs, rows, and columns a pair literal names (the rule of F5 that a condition names
-    no pair or row the precondition names): ``SAME`` names the rows of both roles."""
+    no pair or row the precondition names): ``SAME`` names the rows of both roles. A computed
+    literal (stage d2) names itself and what it reads: the row (forward) or the column
+    (backward) of its first role for ``WITH`` and ``VIA``, the rows of both roles for
+    ``PARTNERS``."""
     if literal.kind == PAIR_SAME:
         return {("row", fluent.label, literal.first), ("row", fluent.label, literal.second)}
+    if literal.kind == COMPUTED_PARTNERS:
+        return {
+            pair_literal_key(literal, fluent),
+            ("row", fluent.label, literal.first),
+            ("row", fluent.label, literal.second),
+        }
+    if literal.computed:
+        read = PairLiteral(
+            PAIR_SOMEOF if literal.backward else PAIR_SOME, fluent.label, literal.first, None, True
+        )
+        return {pair_literal_key(literal, fluent), pair_literal_key(read, fluent)}
     return {pair_literal_key(literal, fluent)}
 
 
@@ -393,7 +425,8 @@ def pair_effect_key(effect: Effect, fluent: PairFluent) -> tuple:
 def compiled_literals(effect: Effect, fluent: PairFluent) -> list[PairLiteral]:
     """The compiled precondition literals (F4) of an add effect: ``NOT PAIRFL.k(second,
     first)`` for an asymmetric pair fluent, ``NOT SOME.PAIRFL.k(first)`` for a functional one,
-    and ``NOT SOME.PAIRFL.k(second)`` too for a symmetric functional one; none for a delete or
+    and ``NOT SOME.PAIRFL.k(second)`` too for a symmetric functional one, and (stage d2, WM.80)
+    ``NOT SOMEOF.PAIRFL.k(second)`` for a backward functional one; none for a delete or
     for a general pair fluent that is not functional. Each carries the origin ``profile``. An
     add on a location fluent (a move, stage c3a) gets ``NOT PAIRFL.k(first, second)`` with the
     origin ``move`` instead (WM.53): an entity never moves to where it is, and the total
@@ -416,6 +449,10 @@ def compiled_literals(effect: Effect, fluent: PairFluent) -> list[PairLiteral]:
             found.append(
                 PairLiteral(PAIR_SOME, fluent.label, effect.second, None, False, PROFILE_ORIGIN)
             )
+    if fluent.backward_functional:
+        found.append(
+            PairLiteral(PAIR_SOMEOF, fluent.label, effect.second, None, False, PROFILE_ORIGIN)
+        )
     return found
 
 
@@ -432,7 +469,30 @@ def pair_literal_achievable(
     somewhere and can be at any place (the habitat weights are positive everywhere), so two
     entities can share a place or not, a place can hold someone or no one, and the agent of a
     move or an act can be at the bound place or elsewhere; ``SOME`` of an entity is always
-    true, so its negation is never achievable (and the positive literal is never allowed)."""
+    true, so its negation is never achievable (and the positive literal is never allowed).
+
+    A computed literal (stage d2) is achievable on its pair side here: a positive one when the
+    row (forward) or the column (backward) it reads can hold a pair, as ``SOME`` or ``SOMEOF``
+    of its first role can (``PARTNERS``: of both roles); a negative one always, since the read
+    row or column can be empty, or hold partners without the feature or the relation. Its
+    static side (a feature some individual has and some lacks, a relation between some two
+    individuals) is the pool's check (``computed_literals.ComputedPool``) when it is drawn or
+    read from an event file."""
+    if literal.computed:
+        if not literal.value:
+            return True
+        if literal.kind == COMPUTED_PARTNERS:
+            assert literal.second is not None
+            return all(
+                pair_literal_achievable(
+                    PairLiteral(PAIR_SOME, fluent.label, role, None, True), fluent, adds, deletes
+                )
+                for role in (literal.first, literal.second)
+            )
+        read = PAIR_SOMEOF if literal.backward else PAIR_SOME
+        return pair_literal_achievable(
+            PairLiteral(read, fluent.label, literal.first, None, True), fluent, adds, deletes
+        )
     if fluent.total:
         return literal.kind != PAIR_SOME or literal.value
     if literal.kind == PAIR_SAME and fluent.symmetric and fluent.functional:
@@ -448,17 +508,11 @@ def dead_boolean_values(fluents: Fluents, effects: Iterable[Effect]) -> set[tupl
     for true, of 0 for false, in every episode, redrawn or not), and no effect among ``effects``
     (every effect of the world, the place event types' included, WM.66) sets it to ``not v``.
     The Boolean counterpart of ``dead_pair_fluents``: a delete on a pair fluent that can never
-    hold."""
-    produced = {(e.fluent, bool(e.value)) for e in effects if not e.numeric and not e.pair}
-    dead: set[tuple[str, bool]] = set()
-    for fluent in fluents.base:
-        rate = fluent.initial_rate
-        if rate is None:
-            continue
-        if rate >= 1.0 and (fluent.label, False) not in produced:
-            dead.add((fluent.label, True))
-        if rate <= 0.0 and (fluent.label, True) not in produced:
-            dead.add((fluent.label, False))
+    hold. Since stage d2 a read of the reachability analysis (WM.92) over the effects alone:
+    the value ``not v`` can never hold when it is impossible at the start and no effect
+    produces it."""
+    rates = {f.label: f.initial_rate for f in fluents.base if f.initial_rate is not None}
+    dead, _ = dead_values_of_effects(rates, {}, effects)
     return dead
 
 
@@ -513,7 +567,12 @@ def fixed_pair_literals(
       and ``k`` is functional).
 
     A negative pair literal, a positive ``SOME`` or ``SOMEOF``, and a negative ``SAME`` fix
-    nothing beyond themselves. The literal's own key is included with its value."""
+    nothing beyond themselves. The literal's own key is included with its value. A positive
+    computed literal (stage d2) fixes what it reads true: ``SOME.PAIRFL.k(x)`` (forward) or
+    ``SOMEOF.PAIRFL.k(x)`` (backward) for ``WITH`` and ``VIA``, and ``SOME`` of both roles for
+    ``PARTNERS``; a negative one fixes nothing beyond itself. What the other literals fix about
+    a computed literal (``NOT SOME.PAIRFL.k(x)`` makes every computed literal reading the row of
+    ``x`` false) is ``fixed_value_of``'s."""
     fixed: dict[tuple, bool] = {}
     for lit in precondition:
         if not isinstance(lit, PairLiteral) or lit.pair_fluent not in pair_fluents:
@@ -547,11 +606,59 @@ def fixed_pair_literals(
                 (PAIR_KIND, x, y, False),
                 (PAIR_KIND, y, x, False),
             ]
+        elif lit.computed and lit.value:
+            if lit.kind == COMPUTED_PARTNERS:
+                assert y is not None
+                implied += [(PAIR_SOME, x, None, True), (PAIR_SOME, y, None, True)]
+            else:
+                implied.append((PAIR_SOMEOF if lit.backward else PAIR_SOME, x, None, True))
         fixed[pair_literal_key(lit, fluent)] = lit.value
         for kind, first, second, value in implied:
             literal = PairLiteral(kind, fluent.label, first, second, value)
             fixed[pair_literal_key(literal, fluent)] = value
     return fixed
+
+
+def fixed_value_of(
+    literal: PairLiteral, fluent: PairFluent, fixed: Mapping[tuple, bool]
+) -> bool | None:
+    """The value the fixed keys of ``fixed_pair_literals`` give the positive form of a pair
+    literal, or None when they leave it open: its own key's value; for a computed literal
+    (stage d2) also false when what it reads is fixed empty (``NOT SOME.PAIRFL.k(x)`` for a
+    forward read of ``x``, ``NOT SOMEOF.PAIRFL.k(x)`` for a backward one, either for
+    ``PARTNERS``), when ``VIA.PAIRFL.k.R(x, y)`` reads a functional row fixed to ``y`` itself
+    (``PAIRFL.k(x, y)`` true: the one partner is ``y``, and the relations are irreflexive), or
+    when ``PARTNERS.PAIRFL.k.R(x, y)`` reads two rows fixed to one partner (``SAME.PAIRFL.k(x,
+    y)`` true)."""
+    key = pair_literal_key(literal, fluent)
+    if key in fixed:
+        return fixed[key]
+    if not literal.computed:
+        return None
+    x, y = literal.first, literal.second
+    if literal.kind == COMPUTED_PARTNERS:
+        assert y is not None
+        reads = [("row", fluent.label, x), ("row", fluent.label, y)]
+        if fixed.get(("same", fluent.label, frozenset((x, y)))) is True:
+            return False
+    else:
+        read = PairLiteral(
+            PAIR_SOMEOF if literal.backward else PAIR_SOME, fluent.label, x, None, True
+        )
+        reads = [pair_literal_key(read, fluent)]
+        if literal.kind == COMPUTED_VIA:
+            assert y is not None
+            one_partner = fluent.backward_functional if literal.backward else fluent.functional
+            pair = (
+                "pair",
+                fluent.label,
+                _ordered(fluent, x, y) if not literal.backward else _ordered(fluent, y, x),
+            )
+            if one_partner and fixed.get(pair) is True:
+                return False
+    if any(fixed.get(read) is False for read in reads):
+        return False
+    return None
 
 
 def condition_pair_names(effects: Sequence[Effect], pair_fluents: PairFluents) -> set[tuple]:
@@ -585,7 +692,12 @@ def precondition_literal_fits_conditions(
     if pair_literal_names(literal, fluent) & condition_pair_names(effects, pair_fluents):
         return False
     fixed = fixed_pair_literals([literal], pair_fluents, roles)
-    return not (set(fixed) & condition_pair_keys(effects, pair_fluents))
+    return not any(
+        fixed_value_of(lit, pair_fluents[lit.pair_fluent], fixed) is not None
+        for effect in effects
+        for lit in effect.condition
+        if isinstance(lit, PairLiteral) and lit.pair_fluent in pair_fluents
+    )
 
 
 def fixed_condition_problem(
@@ -609,9 +721,8 @@ def fixed_condition_problem(
     for lit in effect.condition:
         if not isinstance(lit, PairLiteral) or lit.pair_fluent not in pair_fluents:
             continue
-        key = pair_literal_key(lit, pair_fluents[lit.pair_fluent])
-        if key in fixed:
-            value = fixed[key]
+        value = fixed_value_of(lit, pair_fluents[lit.pair_fluent], fixed)
+        if value is not None:
             return (
                 f"the condition of {effect.text} reads {lit.key}, whose value the precondition "
                 f"fixes ({'true' if value else 'false'}, by "
@@ -635,10 +746,15 @@ def implied_conflict(
     if not others:
         return False
     fluent = pair_fluents[candidate.pair_fluent]
-    if pair_literal_key(candidate, fluent) in fixed_pair_literals(others, pair_fluents, roles):
+    if (
+        fixed_value_of(candidate, fluent, fixed_pair_literals(others, pair_fluents, roles))
+        is not None
+    ):
         return True
     own = fixed_pair_literals([candidate], pair_fluents, roles)
-    return any(pair_literal_key(lit, pair_fluents[lit.pair_fluent]) in own for lit in others)
+    return any(
+        fixed_value_of(lit, pair_fluents[lit.pair_fluent], own) is not None for lit in others
+    )
 
 
 def random_pair_literal(
@@ -745,12 +861,13 @@ def _effect_slot(effect: Effect, pair_fluents: PairFluents | None = None) -> tup
 
 
 def keeps_no_condition(effect: Effect, pair_fluents: PairFluents) -> bool:
-    """An add on an asymmetric or functional pair fluent keeps no condition (F4): its compiled
-    literals would not be a plain precondition, so the generator never draws one for it."""
+    """An add on an asymmetric, functional, or backward functional pair fluent keeps no
+    condition (F4): its compiled literals would not be a plain precondition, so the generator
+    never draws one for it."""
     if not effect.pair or not effect.value or effect.fluent not in pair_fluents:
         return False
     fluent = pair_fluents[effect.fluent]
-    return fluent.asymmetric or fluent.functional
+    return fluent.asymmetric or fluent.functional or fluent.backward_functional
 
 
 # ---------------------------------------------------------------------------------------------
@@ -796,9 +913,13 @@ class _Dynamics:
         numeric: NumericFluents | None = None,
         pair_fluents: PairFluents | None = None,
         extra_effects: Sequence[Effect] = (),
+        places: Places | None = None,
     ) -> None:
         self.static = event_types
         self.statics = statics
+        self.pool: ComputedPool | None = computed_pool(statics, places, pair_fluents)
+        """What a computed literal can be drawn from (stage d2); None without pair fluents."""
+        self.rng_computed = streams.computed
         self.extra_effects: tuple[Effect, ...] = tuple(extra_effects)
         """Effects of the world that are not the entity event types' (stage c3b, WM.66: the
         effects of the event file's place entries, fixed before any draw), which the pools of
@@ -888,6 +1009,22 @@ class _Dynamics:
             if len(self.pair_fluents)
             else {}
         )
+        self.computed_stats: dict[str, int] = (
+            {
+                "precondition_replacement_draws": 0,
+                "precondition_replacements": 0,
+                "precondition_replacements_failed": 0,
+                "computed_literals_redrawn": 0,
+                "replacements_partners": 0,
+                "replacements_with": 0,
+                "replacements_via": 0,
+            }
+            if self.pool is not None and self.preconditions_config.computed_share > 0
+            else {}
+        )
+        """The computed literal draws of stage d2: the draws against ``computed_share``, the
+        literals replaced by a computed literal (and by form), the replacements that found
+        none and kept the drawn literal, and the candidates rejected."""
         """The pair draws and redraws of stage c2b (``pair_fluents.fix_ups`` of
         ``world_stats.yaml``): the draws against the share for precondition literals and the
         literals replaced by a pair literal (and the replacements that found no achievable pair
@@ -1142,8 +1279,14 @@ class _Dynamics:
                 )
                 if numeric is None:
                     return None
-                return self._maybe_pair_literal(
-                    numeric, roles, set(forbidden), pair_rng, effects, kept
+                return self._maybe_computed_literal(
+                    self._maybe_pair_literal(
+                        numeric, roles, set(forbidden), pair_rng, effects, kept
+                    ),
+                    roles,
+                    set(forbidden),
+                    effects,
+                    kept,
                 )
             if produced and rng.random() < self.preconditions_config.enabled_share:
                 fluent, value = produced[int(rng.integers(len(produced)))]
@@ -1154,10 +1297,76 @@ class _Dynamics:
                 literal = self._maybe_numeric_literal(
                     Literal(role, fluent, value), set(forbidden), numeric_rng
                 )
-                return self._maybe_pair_literal(
-                    literal, roles, set(forbidden), pair_rng, effects, kept
+                return self._maybe_computed_literal(
+                    self._maybe_pair_literal(
+                        literal, roles, set(forbidden), pair_rng, effects, kept
+                    ),
+                    roles,
+                    set(forbidden),
+                    effects,
+                    kept,
                 )
         return None
+
+    def _computed_literal(
+        self,
+        roles: tuple[str, ...],
+        rng: np.random.Generator,
+        forbidden: set[tuple],
+        effects: Sequence[Effect],
+        kept: Sequence[AnyLiteral] = (),
+    ) -> PairLiteral | None:
+        """A computed literal of a precondition (stage d2), drawn from ``rng`` by
+        ``random_computed_literal`` among the facts the roles can fill, and drawn again while
+        it fills a slot the precondition already fills, is not achievable, clashes with a pair
+        condition of the effects, or is implied by, contradicts, or implies a literal of
+        ``kept``, up to ``MAX_TRIES``; None when none was found."""
+        if self.pool is None:
+            return None
+        adds, deletes = self.pair_adds_and_deletes()
+        role_sorts = dict.fromkeys(roles, ENTITY_SORT)
+        for _ in range(MAX_TRIES):
+            drawn_literal = random_computed_literal(rng, self.pool, roles, role_sorts)
+            if drawn_literal is None:
+                return None
+            literal, _fact = drawn_literal
+            fluent = self.pair_fluents[literal.pair_fluent]
+            if (
+                pair_literal_key(literal, fluent) in forbidden
+                or not pair_literal_achievable(literal, fluent, adds, deletes)
+                or not precondition_literal_fits_conditions(
+                    literal, effects, self.pair_fluents, roles
+                )
+                or implied_conflict(literal, kept, self.pair_fluents, roles)
+            ):
+                self.computed_stats["computed_literals_redrawn"] += 1
+                continue
+            return literal
+        return None
+
+    def _maybe_computed_literal(
+        self,
+        literal: AnyLiteral,
+        roles: tuple[str, ...],
+        forbidden: set[tuple],
+        effects: Sequence[Effect],
+        kept: Sequence[AnyLiteral] = (),
+    ) -> AnyLiteral:
+        """The literal, or a computed literal over the roles at ``computed_share`` from
+        ``world:computed`` (the literal again when none was found), after every other
+        replacement (stage d2); nothing is drawn with the share at 0 or without a pool."""
+        share = self.preconditions_config.computed_share
+        if self.pool is None or share <= 0:
+            return literal
+        self.computed_stats["precondition_replacement_draws"] += 1
+        if self.rng_computed.random() < share:
+            candidate = self._computed_literal(roles, self.rng_computed, forbidden, effects, kept)
+            if candidate is not None:
+                self.computed_stats["precondition_replacements"] += 1
+                self.computed_stats[f"replacements_{candidate.kind}"] += 1
+                return candidate
+            self.computed_stats["precondition_replacements_failed"] += 1
+        return literal
 
     def pair_adds_and_deletes(self) -> tuple[set[str], set[str]]:
         """The pair fluents some effect adds a pair of, and those some effect deletes one of."""
@@ -1545,9 +1754,11 @@ class _Dynamics:
     def dead_pair_fluents(self) -> set[str]:
         """The pair fluents that can never hold: an initial rate of 0 and no add anywhere in
         the world (after the draws); a delete on one can never change anything (Jon's ruling 1
-        on stage c2b)."""
-        adds, _ = self.pair_adds_and_deletes()
-        return {f.label for f in self.pair_fluents if f.initial_rate == 0.0 and f.label not in adds}
+        on stage c2b). Since stage d2 a read of the reachability analysis (WM.92) over the
+        effects alone, as ``dead_boolean_values`` is."""
+        rates = {f.label: f.initial_rate for f in self.pair_fluents if not f.total}
+        _, dead = dead_values_of_effects({}, rates, self.all_effects())
+        return dead
 
     def fix_dead_deletes(self, draft: _Draft) -> bool:
         """A delete on a pair fluent that can never hold is redrawn as an empty effect is: an
@@ -1811,9 +2022,16 @@ class _Dynamics:
                 where,
                 f"{lit.key}: SAME needs a functional pair fluent, and {fluent.label} is not",
             )
+        fact: ComputedFact | None = None
+        if lit.computed:
+            # a computed literal (stage d2): its fact must be one the world can compute
+            try:
+                fact = resolve_fact(self.pool, lit)
+            except WorldError as error:
+                raise ConfigError(source, where, f"{lit.key}: {error}") from None
         from semantic_world.world.definition import pair_literal_sort_problem
 
-        problem = pair_literal_sort_problem(lit, fluent, et.role_sorts)
+        problem = pair_literal_sort_problem(lit, fluent, et.role_sorts, fact)
         if problem is not None:
             raise ConfigError(source, where, f"{lit.key} {problem}")
 
@@ -1855,7 +2073,7 @@ class _Dynamics:
                     else ""
                 ),
             )
-        if effect.condition and effect.value and (fluent.asymmetric or fluent.functional):
+        if effect.condition and effect.value and keeps_no_condition(effect, self.pair_fluents):
             raise ConfigError(
                 source,
                 where,
@@ -2448,6 +2666,7 @@ class _Dynamics:
             dict(self.condition_draws),
             dict(self.pair_stats),
             dict(self.same_quota),
+            dict(self.computed_stats),
         )
 
 
@@ -2461,10 +2680,12 @@ def generate_event_types(
     numeric: NumericFluents | None = None,
     pair_fluents: PairFluents | None = None,
     extra_effects: Sequence[Effect] = (),
+    places: Places | None = None,
 ) -> EventTypes:
     """Event types with their requirements, preconditions, and effects. ``extra_effects`` are
     effects of the world that are not the entity event types' (stage c3b, WM.66: the event
-    file's place entries'), which the pools of achievable values count."""
+    file's place entries'), which the pools of achievable values count. ``places`` (stage d2)
+    gives the place features and scalars a computed literal can read."""
     static = build_event_types(statics)
     return _Dynamics(
         static,
@@ -2477,6 +2698,7 @@ def generate_event_types(
         numeric,
         pair_fluents,
         extra_effects,
+        places,
     ).run()
 
 
@@ -2526,6 +2748,8 @@ def redraw_preconditions(
     pair_fluents: PairFluents | None = None,
     pair_parts: Mapping[str, np.random.Generator] | None = None,
     extra_effects: Sequence[Effect] = (),
+    computed_parts: Mapping[str, np.random.Generator] | None = None,
+    pool: ComputedPool | None = None,
 ) -> EventTypes:
     """The event types with the own precondition literals of the named event types drawn
     again, each from its own generator (the part ``world:preconditions:<label>``,
@@ -2540,7 +2764,9 @@ def redraw_preconditions(
     pair condition's value, is drawn again. No other event type changes. ``extra_effects`` (stage
     c3b, WM.66: the place event types' effects) widen the pool of achievable values; the
     ``SAME`` literal the quota ``same_rules`` gave stays, as the compiled literals do, and the
-    part draws ``SAME`` on a location fluent at the share as the first draw did."""
+    part draws ``SAME`` on a location fluent at the share as the first draw did. A computed
+    literal (stage d2) replaces the drawn literal at ``computed_share`` from the part
+    ``world:computed:<label>`` (``computed_parts``), after the other replacements."""
     cfg = config.event_types.preconditions
     numeric = numeric if numeric is not None else empty_numeric(fluents.initial_values.shape[0])
     pair_fluents = pair_fluents if pair_fluents is not None else empty_pair_fluents()
@@ -2572,6 +2798,7 @@ def redraw_preconditions(
         rng = parts[label]
         numeric_rng = (numeric_parts or {}).get(label)
         pair_rng = (pair_parts or {}).get(label)
+        computed_rng = (computed_parts or {}).get(label)
         inherited: dict[tuple, AnyLiteral] = {}
         for feature in event_types.features:
             literal = feature_literals.get(feature)
@@ -2598,6 +2825,7 @@ def redraw_preconditions(
 
         pair_draw = (pair_fluents, config, et.roles, pair_rng)
         pair_sets = (adds, deletes, empty_pairs)
+        computed_draw = (pool, config, et.roles, computed_rng)
         n = _draw(rng, cfg.literals)
         for _ in range(n):
             for _ in range(MAX_TRIES):
@@ -2605,11 +2833,14 @@ def redraw_preconditions(
                 if not fluents.labels:
                     literal = _redraw_numeric(numeric, cfg, role, numeric_rng, kept, read, signs)
                     if literal is not None:
+                        chosen: AnyLiteral = literal
                         replacement = _redraw_pair(*pair_draw, kept, et.effects, *pair_sets)
                         if replacement is not None:
-                            kept[_literal_slot(replacement, pair_fluents)] = replacement
-                        else:
-                            kept[(role, literal.fluent)] = literal
+                            chosen = replacement
+                        computed = _redraw_computed(*computed_draw, kept, et.effects, adds, deletes)
+                        if computed is not None:
+                            chosen = computed
+                        kept[_literal_slot(chosen, pair_fluents)] = chosen
                         break
                     continue
                 if produced and rng.random() < cfg.enabled_share:
@@ -2635,11 +2866,14 @@ def redraw_preconditions(
                         )
                         if replacement is not None:
                             literal = replacement
+                    chosen = literal
                     pair_literal = _redraw_pair(*pair_draw, kept, et.effects, *pair_sets)
                     if pair_literal is not None:
-                        kept[_literal_slot(pair_literal, pair_fluents)] = pair_literal
-                    else:
-                        kept[(role, literal.fluent)] = literal
+                        chosen = pair_literal
+                    computed = _redraw_computed(*computed_draw, kept, et.effects, adds, deletes)
+                    if computed is not None:
+                        chosen = computed
+                    kept[_literal_slot(chosen, pair_fluents)] = chosen
                     break
         redrawn[label] = dataclasses.replace(et, precondition=tuple(kept.values()))
     return dataclasses.replace(
@@ -2686,6 +2920,42 @@ def _redraw_pair(
     return None
 
 
+def _redraw_computed(
+    pool: ComputedPool | None,
+    config: Config,
+    roles: tuple[str, ...],
+    rng: np.random.Generator | None,
+    kept: Mapping[tuple, AnyLiteral],
+    effects: tuple[Effect, ...],
+    adds: set[str],
+    deletes: set[str],
+) -> PairLiteral | None:
+    """A computed literal for a redraw at ``computed_share`` from the event type's part of
+    ``world:computed`` (stage d2), or None: achievable, in a free slot, leaving the conditions
+    as conditions, and implying nothing the precondition holds."""
+    cfg = config.event_types.preconditions
+    if rng is None or pool is None or cfg.computed_share <= 0:
+        return None
+    if rng.random() >= cfg.computed_share:
+        return None
+    pair_fluents = pool.pair_fluents
+    role_sorts = dict.fromkeys(roles, ENTITY_SORT)
+    for _ in range(MAX_TRIES):
+        drawn_literal = random_computed_literal(rng, pool, roles, role_sorts)
+        if drawn_literal is None:
+            return None
+        candidate, _fact = drawn_literal
+        fluent = pair_fluents[candidate.pair_fluent]
+        if (
+            pair_literal_key(candidate, fluent) not in kept
+            and pair_literal_achievable(candidate, fluent, adds, deletes)
+            and precondition_literal_fits_conditions(candidate, effects, pair_fluents, roles)
+            and not implied_conflict(candidate, list(kept.values()), pair_fluents, roles)
+        ):
+            return candidate
+    return None
+
+
 def _redraw_numeric(
     numeric: NumericFluents,
     cfg: PreconditionsConfig,
@@ -2721,6 +2991,7 @@ def check_dynamics(
     numeric: NumericFluents | None = None,
     pair_fluents: PairFluents | None = None,
     extra_effects: Sequence[Effect] = (),
+    pool: ComputedPool | None = None,
 ) -> None:
     """The invariants of "Preconditions", "Effects", and "Conditional effects": no effect on a
     derived fluent, no contradiction (whatever the conditions), no empty effect, every literal
@@ -2735,7 +3006,9 @@ def check_dynamics(
     generator both call it. Whether some able binding satisfies the
     static literals needs the static side; the generator checks it when it draws. A literal's
     achievability counts every effect of the world (stage c3b, WM.66): ``extra_effects`` are
-    the effects of event types outside ``event_types``, the place event types'."""
+    the effects of event types outside ``event_types``, the place event types'. A computed
+    literal (stage d2) names a fact the world can compute, checked through ``pool`` when one
+    is given, and fills the fact's arguments with roles of the right sorts."""
     all_effects = [e for et in event_types.event_types for e in et.effects] + list(extra_effects)
     produced = {(e.fluent, e.value) for e in all_effects if not e.numeric and not e.pair}
     achievable = produced | initial_present
@@ -2758,6 +3031,21 @@ def check_dynamics(
             lit, pair_fluents[lit.pair_fluent], adds, deletes
         )
 
+    def computed_ok(et: EventType, lit: PairLiteral, where: str) -> None:
+        if not lit.computed:
+            return
+        fact: ComputedFact | None = None
+        if pool is not None:
+            try:
+                fact = resolve_fact(pool, lit)
+            except WorldError as error:
+                raise ValueError(f"{et.label}: the {where} {lit.text}: {error}") from None
+        from semantic_world.world.definition import pair_literal_sort_problem
+
+        problem = pair_literal_sort_problem(lit, pair_fluents[lit.pair_fluent], et.role_sorts, fact)
+        if problem is not None:
+            raise ValueError(f"{et.label}: the {where} {lit.text} {problem}")
+
     for et in event_types.event_types:
         effect_keys: dict[tuple, bool | float] = {}
         precondition_keys = {(lit.role, lit.fluent) for lit in et.precondition if not lit.pair}
@@ -2777,6 +3065,7 @@ def check_dynamics(
                     f"{et.label}: the literal {lit.text} reads SAME on a pair fluent that is not "
                     f"functional"
                 )
+            computed_ok(et, lit, "literal")
             key = pair_literal_key(lit, fluent)
             if key in pair_precondition:
                 raise ValueError(
@@ -2819,6 +3108,7 @@ def check_dynamics(
             seen: set[tuple] = set()
             for lit in effect.condition:
                 if isinstance(lit, PairLiteral):
+                    computed_ok(et, lit, "condition literal")
                     _check_pair_condition_literal(
                         et, effect, lit, pair_fluents, pair_names, seen, pair_ok
                     )
@@ -2933,10 +3223,10 @@ def _check_pair_effect(
     required = pair_precondition.get(key)
     if required is not None and required.value == effect.value:
         raise ValueError(f"{et.label}: the effect {effect.text} changes nothing")
-    if effect.condition and effect.value and (fluent.asymmetric or fluent.functional):
+    if effect.condition and effect.value and keeps_no_condition(effect, pair_fluents):
         raise ValueError(
-            f"{et.label}: the effect {effect.text} is a conditional add on an asymmetric or "
-            f"functional pair fluent"
+            f"{et.label}: the effect {effect.text} is a conditional add on an asymmetric, "
+            f"functional, or backward functional pair fluent"
         )
     if not effect.condition:
         for literal in compiled_literals(effect, fluent):

@@ -223,9 +223,10 @@ def test_location_fluents_need_places_and_default_to_one_with_them() -> None:
 
 
 def test_the_habitat_stream_comes_after_every_earlier_stream(chain: WorldResult) -> None:
-    # stage c3b's world:place_dynamics follows it (test_world_location_generation.py)
-    assert STREAM_NAMES[-2] == "habitats" and STREAM_NAMES[-3] == "pair_conditions"
-    assert list(WorldStreams(1).seeds())[-2] == "world:habitats"
+    # stage c3b's world:place_dynamics follows it (test_world_location_generation.py), then
+    # stage d2's two streams (test_world_computed.py)
+    assert STREAM_NAMES[-4] == "habitats" and STREAM_NAMES[-5] == "pair_conditions"
+    assert list(WorldStreams(1).seeds())[-4] == "world:habitats"
     assert "world:habitats" in chain.stream_seeds
 
 

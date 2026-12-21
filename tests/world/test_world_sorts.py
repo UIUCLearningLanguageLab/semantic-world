@@ -309,7 +309,7 @@ def test_the_loader_checks_the_declared_computed_facts(pairs_folder: Path, recor
     for change, message in (
         ({"symmetry": "general"}, "symmetric"),
         ({"functional": True}, "functional"),
-        ({SIGNATURE_KEY: [ENTITY_SORT, PLACE_SORT]}, "first argument"),
+        ({SIGNATURE_KEY: [ENTITY_SORT, PLACE_SORT]}, "signature"),
         (
             {"rule": {"form": "partners_related", "pair_fluent": "PAIRFL.99", "relation": None}},
             "PAIRFL.99",

@@ -10,6 +10,7 @@ import numpy as np
 import polars as pl
 import yaml
 
+from semantic_world.taxonomy.config import ConfigError
 from semantic_world.taxonomy.generate import TaxonomyResult
 from semantic_world.taxonomy.generate import generate as generate_taxonomy
 from semantic_world.taxonomy.io import STATIC_FEATURES_FILE, provenance, static_features_frame
@@ -21,10 +22,13 @@ from semantic_world.world.capacities import (
     capacity_roles_frame,
 )
 from semantic_world.world.comparisons import COMPARISON_CLASSES_FILE, comparison_classes_frame
+from semantic_world.world.computed import ComputedFact
+from semantic_world.world.computed_literals import ComputedPool, computed_pool
 from semantic_world.world.config import Config
 from semantic_world.world.definition import (
     Definition,
     DefinitionReport,
+    RuntimeDefinition,
     build_definition,
     check_definition,
     write_definition,
@@ -59,10 +63,18 @@ from semantic_world.world.places import (
     place_proportion_rows,
     place_stat_rows,
 )
+from semantic_world.world.planning_graph import (
+    DEPENDENCIES_FILE,
+    REACHABILITY_FILE,
+    REACHABILITY_INDIVIDUAL_FILE,
+    Reachability,
+)
+from semantic_world.world.reachability import analyze
 from semantic_world.world.relation_stats import (
     event_type_stat_schema,
     proportion_schema,
 )
+from semantic_world.world.roles import ROLES_FILE, role_rows, roles_frame
 from semantic_world.world.statics import StaticWorld, build_statics
 from semantic_world.world.stats import episode_stats, world_stats
 from semantic_world.world.streams import WorldStreams
@@ -94,6 +106,15 @@ class WorldResult:
     places: Places | None = None
     """The places (stage c1): the place taxonomy run, written to ``places/``, the place event
     types, and their capacities; None with ``places: null``."""
+    reachability: Reachability | None = None
+    """The reachability analysis of the definition (stage d2, WM.92), at the level
+    ``analysis.reachability`` names: written to ``derived/reachability.csv`` and
+    ``derived/dependencies.csv``, summarized in ``world_stats.yaml``, and read by the corpus."""
+    roles: tuple[dict[str, Any], ...] = ()
+    """The role analysis (stage d2, WM.84): the rows of ``derived/roles.csv``."""
+    runtime_definition: RuntimeDefinition | None = None
+    """The definition as the runtime reads it, built once for the analyses; the corpus reads
+    the same object."""
 
     @property
     def rule_set_id(self) -> str:
@@ -143,6 +164,12 @@ class WorldResult:
                 frames[name] = (
                     pl.concat([frames[name], rows], how="vertical") if name in frames else rows
                 )
+        if self.reachability is not None:
+            frames[REACHABILITY_FILE] = self.reachability.frame()
+            if self.reachability.level == "individual":
+                frames[REACHABILITY_INDIVIDUAL_FILE] = self.reachability.individual_frame()
+            frames[DEPENDENCIES_FILE] = self.reachability.dependencies_frame()
+            frames[ROLES_FILE] = roles_frame(self.roles)
         return frames
 
     def write(self, path: str | Path | None = None) -> Path:
@@ -213,8 +240,12 @@ def define(config: Config) -> WorldResult:
         explicit_source=event_file.source if event_file is not None else None,
         numeric=numeric,
         pair_fluents=pair_fluents,
+        places=places,
     )
-    derived_initial = derived_initial_values(fluents, taxonomy, numeric, pair_fluents)
+    derived_initial = derived_initial_values(fluents, taxonomy, numeric, pair_fluents, places)
+    # what a computed literal can be drawn from, and what resolves an event file's (stage d2)
+    pool = computed_pool(statics, places, pair_fluents)
+    explicit_facts = _explicit_computed_facts(event_file, pool)
     # the effects of the event file's place entries are fixed before any draw, so the entity
     # event types' pools of achievable values count them (stage c3b, WM.66)
     explicit_place_effects = (
@@ -232,6 +263,7 @@ def define(config: Config) -> WorldResult:
         numeric,
         pair_fluents,
         explicit_place_effects,
+        places,
     )
     initial_present = _initial_present(fluents, derived_initial)
     features = tuple(f.label for f in taxonomy.features.features)
@@ -243,6 +275,7 @@ def define(config: Config) -> WorldResult:
         numeric,
         pair_fluents,
         explicit_place_effects,
+        pool,
     )
     # the moves and acts of the event file's place_event_types entries (stage c3a)
     places = apply_place_dynamics(
@@ -254,6 +287,7 @@ def define(config: Config) -> WorldResult:
         initial_present,
         [e for et in event_types.event_types for e in et.effects],
         produced_numeric(event_types),
+        pool,
     )
     # the drawn dynamics of the other place event types (stage c3b), from world:place_dynamics
     places = draw_place_dynamics(
@@ -267,6 +301,7 @@ def define(config: Config) -> WorldResult:
         taxonomy.instances.values,
         initial_present,
         [e for et in event_types.event_types for e in et.effects],
+        pool,
     )
     _check(
         event_types,
@@ -276,10 +311,11 @@ def define(config: Config) -> WorldResult:
         numeric,
         pair_fluents,
         _place_effects(places),
+        pool,
     )
-    _check_places(places, event_types, fluents, initial_present, numeric, pair_fluents)
+    _check_places(places, event_types, fluents, initial_present, numeric, pair_fluents, pool)
     definition = build_definition(
-        statics, fluents, event_types, numeric, places, pair_fluents, spatial
+        statics, fluents, event_types, numeric, places, pair_fluents, spatial, explicit_facts
     )
     fixed = set()
     if event_file is not None:
@@ -295,6 +331,7 @@ def define(config: Config) -> WorldResult:
     parts: dict[str, np.random.Generator] = {}
     numeric_parts: dict[str, np.random.Generator] = {}
     pair_parts: dict[str, np.random.Generator] = {}
+    computed_parts: dict[str, np.random.Generator] = {}
     place_parts: dict[str, np.random.Generator] = {}
     episodes = statistics_episodes(definition, statics, config, redraws)
     for _ in range(MAX_REDRAW_ROUNDS):
@@ -312,6 +349,8 @@ def define(config: Config) -> WorldResult:
             numeric_parts.setdefault(label, streams.part("numeric_preconditions", label))
             if len(pair_fluents):
                 pair_parts.setdefault(label, streams.part("pair_preconditions", label))
+                if config.event_types.preconditions.computed_share > 0:
+                    computed_parts.setdefault(label, streams.part("computed", label))
         for label in never_places:
             place_parts.setdefault(label, streams.part("place_dynamics", label))
         for label in never:
@@ -329,6 +368,8 @@ def define(config: Config) -> WorldResult:
                 pair_fluents,
                 pair_parts,
                 _place_effects(places),
+                computed_parts,
+                pool,
             )
         if never_places:
             assert places is not None
@@ -344,6 +385,7 @@ def define(config: Config) -> WorldResult:
                 taxonomy.instances.values,
                 initial_present,
                 [e for et in event_types.event_types for e in et.effects],
+                pool,
             )
         _check(
             event_types,
@@ -353,14 +395,31 @@ def define(config: Config) -> WorldResult:
             numeric,
             pair_fluents,
             _place_effects(places),
+            pool,
         )
-        _check_places(places, event_types, fluents, initial_present, numeric, pair_fluents)
+        _check_places(places, event_types, fluents, initial_present, numeric, pair_fluents, pool)
         definition = build_definition(
-            statics, fluents, event_types, numeric, places, pair_fluents, spatial
+            statics, fluents, event_types, numeric, places, pair_fluents, spatial, explicit_facts
         )
         episodes = statistics_episodes(definition, statics, config, redraws)
     report = check_definition(definition)
-    stats = world_stats(fluents, event_types, episodes, statics, numeric, places, pair_fluents)
+    # the reachability analysis and the role analysis (stage d2), over the definition as the
+    # runtime reads it
+    runtime = definition.runtime()
+    reachability = analyze(runtime, config.analysis.reachability)
+    roles = tuple(role_rows(runtime))
+    stats = world_stats(
+        fluents,
+        event_types,
+        episodes,
+        statics,
+        numeric,
+        places,
+        pair_fluents,
+        definition.computed,
+        reachability,
+        roles,
+    )
     seeds = {**TaxonomyStreams(taxonomy.config.seed).seeds(), **streams.seeds()}
     warnings = tuple(taxonomy.warnings) + tuple(statics.warnings)
     if places is not None:
@@ -379,6 +438,9 @@ def define(config: Config) -> WorldResult:
         stats=stats,
         warnings=warnings,
         places=places,
+        reachability=reachability,
+        roles=roles,
+        runtime_definition=runtime,
     )
 
 
@@ -390,6 +452,32 @@ def _place_effects(places: Places | None) -> list:
     return [e for et in places.event_types for e in et.effects]
 
 
+def _explicit_computed_facts(
+    event_file: EventFile | None, pool: ComputedPool | None
+) -> list[ComputedFact]:
+    """The computed facts an event file's ``computed`` block declares (stage d2), resolved
+    through the pool; an error names the file and the label."""
+    if event_file is None or not event_file.computed:
+        return []
+    found: list[ComputedFact] = []
+    for label in event_file.computed:
+        if pool is None:
+            raise ConfigError(
+                event_file.source,
+                "computed",
+                f"{label} reads a pair fluent, but the world has none",
+            )
+        try:
+            fact = pool.fact(label)
+            problem = pool.static_problem(fact)
+        except WorldError as error:
+            raise ConfigError(event_file.source, "computed", f"{label}: {error}") from None
+        if problem is not None:
+            raise ConfigError(event_file.source, "computed", f"{label}: {problem}")
+        found.append(fact)
+    return found
+
+
 def _check(
     event_types: EventTypes,
     fluents: Fluents,
@@ -398,10 +486,18 @@ def _check(
     numeric: NumericFluents | None = None,
     pair_fluents: PairFluents | None = None,
     extra_effects=(),
+    pool: ComputedPool | None = None,
 ) -> None:
     try:
         check_dynamics(
-            event_types, fluents, initial_present, features, numeric, pair_fluents, extra_effects
+            event_types,
+            fluents,
+            initial_present,
+            features,
+            numeric,
+            pair_fluents,
+            extra_effects,
+            pool,
         )
     except ValueError as error:
         raise WorldError(f"the event types break a rule of the dynamics: {error}") from None
@@ -414,6 +510,7 @@ def _check_places(
     initial_present: set,
     numeric: NumericFluents | None,
     pair_fluents: PairFluents | None,
+    pool: ComputedPool | None = None,
 ) -> None:
     try:
         check_place_dynamics(
@@ -424,6 +521,7 @@ def _check_places(
             produced_numeric(event_types) | place_signs(places),
             numeric,
             pair_fluents,
+            pool,
         )
     except ValueError as error:
         raise WorldError(f"the place event types break a rule of the dynamics: {error}") from None

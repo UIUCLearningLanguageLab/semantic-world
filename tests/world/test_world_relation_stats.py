@@ -363,6 +363,10 @@ def test_relation_files_load_with_the_expected_columns(
             "comparison_classes.csv",
             "place_capacities.csv",
             *RELATION_FILES,
+            # stage d2: the analyses of the dynamics (test_world_computed.py)
+            "reachability.csv",
+            "dependencies.csv",
+            "roles.csv",
         }
     )
     assert set(RELATION_FILES) == set(EXPECTED_COLUMNS)

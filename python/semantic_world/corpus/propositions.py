@@ -2270,17 +2270,11 @@ class Truth:
         return Evaluation(True, true, felicitous, grounding)
 
     def can_hold(self, pair_fluent: str) -> bool:
-        """Whether a pair of a pair fluent can ever hold: it has initial pairs (a positive
-        initial rate, or a location fluent, whose pairs are the habitats), or some effect of
-        the world adds a pair of it."""
-        info = self.world.pair_fluent_info[pair_fluent]
-        if info.total or (info.initial_rate or 0.0) > 0:
-            return True
-        return any(
-            e.pair and e.fluent == pair_fluent and bool(e.value)
-            for record in self.world.definition.event_types
-            for e in record.effects
-        )
+        """Whether a pair of a pair fluent can ever hold, by the world's reachability analysis
+        (stage d2, WM.92): a pair fluent with initial pairs (a positive initial rate, or a
+        location fluent, whose pairs are the habitats), or one some possible event adds a
+        pair of. Rulings 2 of WM.75 and 3 of WM.76 read it."""
+        return self.world.reachability.can_true(pair_fluent)
 
     def _evaluate_profile(self, proposition: Proposition) -> Evaluation:
         """A profile statement (stage c5a, ruling 5b): true exactly when the pair fluent's

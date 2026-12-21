@@ -38,10 +38,13 @@ from semantic_world.taxonomy.expressions import Expr, Gt, Var
 from semantic_world.taxonomy.features import Feature
 from semantic_world.taxonomy.generate import TaxonomyResult
 from semantic_world.taxonomy.rules import MAX_TRIES, _draw, build_function, model_quantile_threshold
+from semantic_world.world.computed import FORWARD, ComputedFact, with_fact
 from semantic_world.world.config import Config
 from semantic_world.world.errors import WorldError
 from semantic_world.world.numeric import NumericFluent, NumericFluents, NumericThreshold
 from semantic_world.world.pair_fluents import PairFluent, PairFluents
+from semantic_world.world.places import Places
+from semantic_world.world.sorts import ENTITY_SORT, PLACE_SORT
 from semantic_world.world.streams import WorldStreams
 
 FLUENT_PREFIX = "BOOLFL"
@@ -104,6 +107,72 @@ class PairRuleInput:
     def values(self, matrix: np.ndarray) -> np.ndarray:
         m = np.asarray(matrix, dtype=bool)
         return (m.any(axis=1) if self.prefix == "SOME" else m.any(axis=0)).astype(np.uint8)
+
+
+@dataclass(frozen=True)
+class WithRuleInput:
+    """A form-2 computed literal a derived fluent's rule can read (stage d2):
+    ``SOME.PAIRFL.k.WITH.F`` (some partner in the entity's row has the static feature ``F``)
+    or ``SOMEOF.PAIRFL.k.WITH.F`` (some partner in its column has it)."""
+
+    fact: ComputedFact
+    fluent: PairFluent
+    feature_values: np.ndarray
+    """The feature's values over the partners' sort, as bool."""
+    feature_position: int
+
+    @property
+    def key(self) -> str:
+        return self.fact.label
+
+    @property
+    def order(self) -> tuple[int, int, int]:
+        return (self.fluent.index, 0 if self.fact.forward else 1, self.feature_position)
+
+    def values(self, matrix: np.ndarray) -> np.ndarray:
+        m = np.asarray(matrix, dtype=bool)
+        read = m if self.fact.forward else m.T
+        return (read & self.feature_values[None, :]).any(axis=1).astype(np.uint8)
+
+
+def with_rule_inputs(
+    pair_fluents: PairFluents | None, taxonomy: TaxonomyResult, places: Places | None
+) -> list[WithRuleInput]:
+    """Every form-2 computed literal a rule of an entity can read (stage d2), in order of pair
+    fluent, direction, and feature: forward on every pair fluent whose first argument is an
+    entity (the location fluent included: some entity is at a place with a place feature),
+    backward on every pair fluent that is not symmetric whose second argument is an entity;
+    the feature a static feature, free or determined, of the partners' sort that some
+    individual has and some lacks (a feature all have, or none has, would fix the literal)."""
+    if pair_fluents is None:
+        return []
+    columns: dict[str, list[tuple[str, int, np.ndarray]]] = {
+        ENTITY_SORT: [
+            (f.label, f.position, np.asarray(taxonomy.instances.values[:, f.position], bool))
+            for f in taxonomy.features.features
+        ]
+    }
+    if places is not None:
+        columns[PLACE_SORT] = [
+            (f.label, f.position, np.asarray(places.taxonomy.instances.values[:, f.position], bool))
+            for f in places.taxonomy.features.features
+        ]
+    found: list[WithRuleInput] = []
+    for fluent in pair_fluents.fluents:
+        assert fluent.signature is not None
+        directions = [(FORWARD, fluent.signature[0], fluent.signature[1])]
+        if not fluent.symmetric:
+            directions.append(("backward", fluent.signature[1], fluent.signature[0]))
+        for direction, read_sort, partner_sort in directions:
+            if read_sort != ENTITY_SORT:
+                continue
+            for label, position, values in columns.get(partner_sort, ()):
+                if not values.any() or values.all():
+                    continue
+                fact = with_fact(fluent, direction, label, partner_sort)
+                found.append(WithRuleInput(fact, fluent, values, position))
+    found.sort(key=lambda e: e.order)
+    return found
 
 
 def pair_rule_inputs(pair_fluents: PairFluents | None) -> list[PairRuleInput]:
@@ -240,12 +309,14 @@ def generate_fluents(
     explicit_source: str | None = None,
     numeric: NumericFluents | None = None,
     pair_fluents: PairFluents | None = None,
+    places: Places | None = None,
 ) -> Fluents:
     """Draw the fluents of a world. ``explicit_rates`` are the initial rates of fluents named
     in an event file; those fluents are base fluents. ``numeric`` gives the numeric fluents,
     whose threshold literals join the input pool of the derived fluents' rules, and
     ``pair_fluents`` the pair fluents, whose ``SOME`` and ``SOMEOF`` literals join it too
-    (stage c2b)."""
+    (stage c2b), and whose form-2 computed literals join it at ``with_weight`` (stage d2,
+    with ``places`` for the place features)."""
     settings = config.fluents
     explicit_rates = dict(explicit_rates or {})
     count = settings.count
@@ -292,7 +363,7 @@ def generate_fluents(
             rate = float(explicit_rates[label])
         fluents.append(Fluent(label, index, False, 0, float(rate)))
 
-    rules = _draw_rules(fluents, taxonomy, rng, config, numeric, pair_fluents)
+    rules = _draw_rules(fluents, taxonomy, rng, config, numeric, pair_fluents, places)
     base = [f for f in fluents if not f.derived]
     n = len(taxonomy.instances)
     initial = np.zeros((n, len(base)), dtype=np.uint8)
@@ -309,6 +380,7 @@ def _draw_rules(
     world_config: Config | None = None,
     numeric: NumericFluents | None = None,
     pair_fluents: PairFluents | None = None,
+    places: Places | None = None,
 ) -> list[FluentRule]:
     config: TaxonomyConfig = taxonomy.config
     sampling: RuleSampling = config.rules.sampling
@@ -337,6 +409,12 @@ def _draw_rules(
     pair_pool: list[PairRuleInput] = list(pair_literals) if pair_weight > 0 else []
     if not pair_literals:
         quota = 0
+    # The form-2 computed literals (stage d2): in the pool at with_weight when it is above 0,
+    # after the pair literals; left out otherwise, so that the pool reads the stream as before.
+    with_weight = world_config.pair_fluents.with_weight if world_config is not None else 0.0
+    with_pool: list[WithRuleInput] = (
+        with_rule_inputs(pair_fluents, taxonomy, places) if with_weight > 0 else []
+    )
     rules: list[FluentRule] = []
     seen: set[tuple] = set()
     for number, output in enumerate(
@@ -356,6 +434,7 @@ def _draw_rules(
         if quota_rule:
             pool += [entry for entry in pair_literals if entry not in pair_pool]
         pool += list(pair_pool)
+        pool += list(with_pool)
         for _ in range(MAX_TRIES):
             arity = _draw(rng, sampling.arity)
             if quota_rule:
@@ -372,7 +451,10 @@ def _draw_rules(
             rest = [entry for entry in pool if entry not in chosen]
             if arity > len(chosen):
                 weights = np.array(
-                    [_weight(entry, sampling, numeric_weight, pair_weight) for entry in rest],
+                    [
+                        _weight(entry, sampling, numeric_weight, pair_weight, with_weight)
+                        for entry in rest
+                    ],
                     dtype=float,
                 )
                 picks = rng.choice(
@@ -411,15 +493,18 @@ def _sort_permutation(inputs: Sequence[str]) -> list[int]:
 
 
 def _weight(
-    entry: Fluent | Feature | int | NumericFluent | PairRuleInput,
+    entry: Fluent | Feature | int | NumericFluent | PairRuleInput | WithRuleInput,
     sampling: RuleSampling,
     numeric_weight: float,
     pair_weight: float = 0.0,
+    with_weight: float = 0.0,
 ) -> float:
     if isinstance(entry, Fluent):
         return FLUENT_WEIGHT
     if isinstance(entry, NumericFluent):
         return numeric_weight
+    if isinstance(entry, WithRuleInput):
+        return with_weight
     if isinstance(entry, PairRuleInput):
         # a quota rule's pool holds the pair literals even at weight 0; they weigh at least
         # a fluent there, so that the rest of the rule can still draw one
@@ -430,7 +515,7 @@ def _weight(
 
 
 def _inputs(
-    chosen: Sequence[Fluent | Feature | int | NumericFluent | PairRuleInput],
+    chosen: Sequence[Fluent | Feature | int | NumericFluent | PairRuleInput | WithRuleInput],
     config: TaxonomyConfig,
     rng: np.random.Generator,
     fractions: Sequence[float] = (),
@@ -438,12 +523,14 @@ def _inputs(
     """Inputs in a fixed order: static features by position, fluents by index, threshold
     literals by scalar (drawn in that order), numeric threshold literals by fluent (each at a
     point of the range drawn from the fractions, stage b2), then the pair literals, ``SOME``
-    before ``SOMEOF``, by pair fluent (stage c2b)."""
+    before ``SOMEOF``, by pair fluent (stage c2b), then the form-2 computed literals by pair
+    fluent, direction, and feature (stage d2)."""
     features = sorted((e for e in chosen if isinstance(e, Feature)), key=lambda f: f.position)
     fluents = sorted((e for e in chosen if isinstance(e, Fluent)), key=lambda f: f.index)
     scalars = sorted(e for e in chosen if isinstance(e, int))
     numeric = sorted((e for e in chosen if isinstance(e, NumericFluent)), key=lambda f: f.index)
     pairs = sorted((e for e in chosen if isinstance(e, PairRuleInput)), key=lambda e: e.order)
+    withs = sorted((e for e in chosen if isinstance(e, WithRuleInput)), key=lambda e: e.order)
     keys: list[str] = []
     atoms: list[Expr] = []
     thresholds: list[ThresholdLiteral] = []
@@ -472,6 +559,9 @@ def _inputs(
     for pair in pairs:
         keys.append(pair.key)
         atoms.append(Var(pair.key))
+    for entry in withs:
+        keys.append(entry.key)
+        atoms.append(Var(entry.key))
     return keys, atoms, thresholds, numeric_thresholds
 
 
@@ -480,14 +570,18 @@ def derived_initial_values(
     taxonomy: TaxonomyResult,
     numeric: NumericFluents | None = None,
     pair_fluents: PairFluents | None = None,
+    places: Places | None = None,
 ) -> dict[str, np.ndarray]:
     """Every derived fluent's value for every entity in the initial state, by truth-table
     lookup in layer order (the reference evaluation; the matrices are checked against it); the
-    ``SOME`` and ``SOMEOF`` literals read the initial pairs (stage c2b)."""
+    ``SOME`` and ``SOMEOF`` literals read the initial pairs (stage c2b), and the form-2
+    computed literals read them with the static features of the partners (stage d2; a place
+    feature needs ``places``)."""
     features = taxonomy.features
     values = taxonomy.instances.values
     scalars = taxonomy.instances.scalars
     columns: dict[str, np.ndarray] = {}
+    with_inputs: dict[str, WithRuleInput] | None = None
     for i, fluent in enumerate(fluents.base):
         columns[fluent.label] = fluents.initial_values[:, i]
     for rule in sorted(
@@ -501,6 +595,19 @@ def derived_initial_values(
                 assert numeric is not None
                 literal = next(t for t in rule.numeric_thresholds if t.key == key)
                 inputs.append(literal.values(numeric.initial_values, numeric.index(literal.fluent)))
+            elif ".WITH." in key:
+                assert pair_fluents is not None
+                if with_inputs is None:
+                    with_inputs = {
+                        e.key: e for e in with_rule_inputs(pair_fluents, taxonomy, places)
+                    }
+                if key not in with_inputs:
+                    raise WorldError(
+                        f"the rule for {rule.output} reads {key}, which the world cannot compute"
+                    )
+                with_input = with_inputs[key]
+                matrix = pair_fluents.initial_pairs[pair_fluents.index(with_input.fluent.label)]
+                inputs.append(with_input.values(matrix))
             elif key.startswith("SOME.") or key.startswith("SOMEOF."):
                 assert pair_fluents is not None
                 prefix, _, label = key.partition(".")

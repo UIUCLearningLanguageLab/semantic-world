@@ -57,16 +57,20 @@ WORLD_CONFIGS = {
     "default": "data/world/default.yaml",
     "tiny_pairs": "data/world/tiny_pairs.yaml",
     "tiny_place_chain": "data/world/tiny_place_chain.yaml",
+    "tiny_full": "data/world/tiny_full.yaml",
+    "default_full": "data/world/default_full.yaml",
 }
 """The worlds of the snapshot. ``tiny`` and ``default`` carry the phase (c) settings since stage
 c4a (WM.63; until then they lived in ``tiny_full.yaml`` and ``default_full.yaml``, which stage
 c4a removed), ``tiny_pairs`` is stage c2a's world from an event file, kept so that its identity
 is tested, and ``tiny_place_chain`` is stage c3a's world with a location fluent and the place
-chain example's moves and acts."""
+chain example's moves and acts. ``tiny_full`` and ``default_full`` are back since stage d2 of
+phase (d), under WM.63's pattern: they carry the phase (d) settings until stage d7, while the
+tiny and default corpora keep running on ``tiny`` and ``default``."""
 CORPUS_CONFIGS = {"tiny": "data/corpus/tiny.yaml", "default": "data/corpus/default.yaml"}
 """The corpora of the snapshot, on the tiny and default worlds (with pair fluents and places
 since stage c4a)."""
-BASELINE_NAMES = ("tiny", "default")
+BASELINE_NAMES = ("tiny", "default", "tiny_full", "default_full")
 """The worlds whose off-setting baselines the snapshot holds: every world of the snapshot
 without an event file (``tiny_pairs`` and ``tiny_place_chain`` define pair fluents and place
 event types in a file, which the off settings would refuse)."""
@@ -97,6 +101,15 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
             },
         },
     },
+    # the three settings of stage d2 of phase (d), on in tiny_full and default_full alone until
+    # stage d7 (WM.63's pattern): each draws from a stream created after every existing stream
+    "backward_functional_off": {"pair_fluents": {"backward_functional_rate": 0}},
+    "computed_literals_off": {"event_types": {"preconditions": {"computed_share": 0}}},
+    "with_rules_off": {"pair_fluents": {"with_weight": 0}},
+    "phase_d_off": {
+        "pair_fluents": {"backward_functional_rate": 0, "with_weight": 0},
+        "event_types": {"preconditions": {"computed_share": 0}},
+    },
 }
 """The features of the world with an off setting, and the setting: conditional effects (stage
 b1, promised byte-identical to the world without them), fluents (the static side is promised
@@ -115,7 +128,12 @@ fluents the place event types keep their drawn dynamics, which are location dyna
 location fluents (stage c3b: with ``locations`` 0 no draw of stage c3b happens, so the baseline
 is the world of stage c2b with the band's place requirements, which the band keeps with
 ``locations`` 0). Since stage c4a the Boolean rule of WM.70 runs in every world, so a baseline
-is the earlier world with its dead Boolean effects redrawn where it had any."""
+is the earlier world with its dead Boolean effects redrawn where it had any. Stage d2 of phase
+(d) adds the backward functional profile (``backward_functional_off``), the computed literals in
+preconditions (``computed_literals_off``), the form-2 rule inputs (``with_rules_off``), and the
+three together (``phase_d_off``, under which ``tiny_full`` and ``default_full`` are the ``tiny``
+and ``default`` worlds of stage d1, identity for identity); in ``tiny`` and ``default`` the three
+are off already, so their baselines there are the worlds themselves."""
 
 _MARKER = re.compile(
     r"<!--figure:(?P<key>[A-Za-z0-9_.]+)(?:\|(?P<format>[^>]*?))?-->(?P<text>.*?)<!--/figure-->",
@@ -365,11 +383,19 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
             "profiles": ", ".join(
                 f"`{label}` (the location fluent: general, functional, and total)"
                 if row["initial_rate"] is None
-                else f"`{label}` ({row['symmetry']}{', functional' if row['functional'] else ''}, "
+                else f"`{label}` ({row['symmetry']}{', functional' if row['functional'] else ''}"
+                f"{', backward functional' if row.get('backward_functional') else ''}, "
                 f"rate {row['initial_rate']})"
                 for label, row in pair_block["fluents"].items()
             ),
         }
+    if stats.get("computed"):
+        # the computed facts of stage d2, only in a world with pair fluents
+        figures["computed"] = json.loads(json.dumps(stats["computed"]))
+    # the reachability, dependency, and role analyses of stage d2 run in every world
+    figures["reachability"] = json.loads(json.dumps(stats["reachability"]))
+    figures["dependencies"] = json.loads(json.dumps(stats["dependencies"]))
+    figures["roles"] = json.loads(json.dumps(stats["roles"]))
     figures["categories_with_word"] = sum(
         1 for e in definition["event_types"] if e["kind"] == "event_type_category"
     )
@@ -1037,8 +1063,8 @@ def write_snapshot(
     new["baselines"] = baselines() if with_baselines else old.get("baselines", {})
     changed = moves(old, new)
     header = (
-        "# The figures of the default and tiny runs (and of the tiny_pairs and tiny_place_chain\n"
-        "# worlds), and the baselines of the off settings.\n"
+        "# The figures of the default and tiny runs (and of the tiny_pairs, tiny_place_chain,\n"
+        "# tiny_full, and default_full worlds), and the baselines of the off settings.\n"
         "# Written by `python -m semantic_world.figures snapshot` from the runs in runs/;\n"
         "# compared by tests/figures/test_figures.py against runs regenerated in memory. Never\n"
         "# edited by hand: rewrite it on purpose after a change that alters a run, and say what\n"

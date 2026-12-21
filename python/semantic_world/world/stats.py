@@ -36,12 +36,17 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from semantic_world.world.computed import BUILT_FORMS, ComputedFact
+from semantic_world.world.dynamics import COMPUTED_KINDS
 from semantic_world.world.event_types import EventTypes
 from semantic_world.world.fluents import Fluents
 from semantic_world.world.history import History
 from semantic_world.world.numeric import NumericFluents
 from semantic_world.world.pair_fluents import PairFluents
+from semantic_world.world.place_dynamics import PLACE_COMPUTED_STATS
 from semantic_world.world.places import Places, places_stats
+from semantic_world.world.planning_graph import Reachability
+from semantic_world.world.roles import roles_summary
 
 if TYPE_CHECKING:
     from semantic_world.world.statics import StaticWorld
@@ -358,9 +363,9 @@ def _place_dynamics_stats(places: Places, pair_fluents: PairFluents) -> dict[str
                 compiled["by_origin"][lit.origin] = compiled["by_origin"].get(lit.origin, 0) + 1
                 continue
             literals["total"] += 1
-            literals["by_kind"][
-                lit.kind if lit.pair else "numeric" if lit.numeric else "boolean"
-            ] += 1
+            # a computed literal (stage d2) counts under its kind, listed only when one occurs
+            key = lit.kind if lit.pair else "numeric" if lit.numeric else "boolean"
+            literals["by_kind"][key] = literals["by_kind"].get(key, 0) + 1
             literals["by_role"][lit.role] += 1
             literals["by_polarity"]["positive" if lit.value else "negative"] += 1
         for effect in et.effects:
@@ -372,7 +377,7 @@ def _place_dynamics_stats(places: Places, pair_fluents: PairFluents) -> dict[str
                 effects["conditional"] += 1
             for lit in effect.condition:
                 conditions["total"] += 1
-                conditions["by_kind"][lit.kind] += 1
+                conditions["by_kind"][lit.kind] = conditions["by_kind"].get(lit.kind, 0) + 1
                 conditions["by_role"][lit.role] += 1
     return {
         "precondition_literals": literals,
@@ -433,7 +438,8 @@ def pair_fluent_stats(
                 compiled["by_origin"][lit.origin] = compiled["by_origin"].get(lit.origin, 0) + 1
                 continue
             literals["total"] += 1
-            literals["by_kind"][lit.kind] += 1
+            # a computed literal (stage d2) counts under its kind, listed only when one occurs
+            literals["by_kind"][lit.kind] = literals["by_kind"].get(lit.kind, 0) + 1
             literals["by_role"][lit.role] += 1
             literals["by_polarity"]["positive" if lit.value else "negative"] += 1
             literals["by_event_kind"][kind] += 1
@@ -447,7 +453,7 @@ def pair_fluent_stats(
             for lit in effect.condition:
                 if lit.pair:
                     conditions["total"] += 1
-                    conditions["by_kind"][lit.kind] += 1
+                    conditions["by_kind"][lit.kind] = conditions["by_kind"].get(lit.kind, 0) + 1
                     conditions["by_role"][lit.role] += 1
     by_symmetry = {"symmetric": 0, "asymmetric": 0, "general": 0}
     rows: dict[str, Any] = {}
@@ -456,6 +462,8 @@ def pair_fluent_stats(
         rows[fluent.label] = {
             "symmetry": fluent.symmetry,
             "functional": fluent.functional,
+            # stage d2: written only when true, so that no earlier row changes
+            **({"backward_functional": True} if fluent.backward_functional else {}),
             "initial_rate": fluent.initial_rate,
             "initial_pairs": int(matrix.sum()),
         }
@@ -486,6 +494,65 @@ def pair_fluent_stats(
     }
 
 
+def computed_stats(
+    computed: Sequence[ComputedFact],
+    event_types: EventTypes,
+    fluents: Fluents,
+    places: Places | None,
+    pair_fluents: PairFluents | None,
+) -> dict[str, Any] | None:
+    """The ``computed`` block (stage d2): the computed facts by form and by direction (``SAME``
+    counted apart), the computed literals by kind in the preconditions and the conditions of
+    the entity and place event types and in the rules of the derived fluents, and the
+    replacement counts of the draws (``replacements`` for the entity event types and
+    ``place_replacements`` for the place event types, written only when the share is
+    positive). None in a world without pair fluents."""
+    if pair_fluents is None or not len(pair_fluents):
+        return None
+    by_form = dict.fromkeys(BUILT_FORMS, 0)
+    by_direction = {"forward": 0, "backward": 0}
+    same = 0
+    for fact in computed:
+        by_form[fact.form] += 1
+        if fact.same:
+            same += 1
+        if fact.direction is not None:
+            by_direction[fact.direction] += 1
+    preconditions = dict.fromkeys(COMPUTED_KINDS, 0)
+    conditions = dict.fromkeys(COMPUTED_KINDS, 0)
+    event_types_with = [et for et in event_types.leaves]
+    place_types = list(places.performable) if places is not None else []
+    for et in [*event_types_with, *place_types]:
+        for lit in et.precondition:
+            if lit.pair and lit.kind in COMPUTED_KINDS:
+                preconditions[lit.kind] += 1
+        for effect in et.effects:
+            for lit in effect.condition:
+                if lit.pair and lit.kind in COMPUTED_KINDS:
+                    conditions[lit.kind] += 1
+    rule_inputs = sum(1 for rule in fluents.rules for key in rule.inputs if ".WITH." in key)
+    block: dict[str, Any] = {
+        "facts": {
+            "count": len(computed),
+            "same": same,
+            "by_form": by_form,
+            "by_direction": by_direction,
+        },
+        "literals": {
+            "preconditions": preconditions,
+            "conditions": conditions,
+            "rule_inputs": rule_inputs,
+        },
+    }
+    if event_types.computed_stats:
+        block["replacements"] = dict(event_types.computed_stats)
+    if places is not None and any(k in places.dynamics_stats for k in PLACE_COMPUTED_STATS):
+        block["place_replacements"] = {
+            k: places.dynamics_stats[k] for k in PLACE_COMPUTED_STATS if k in places.dynamics_stats
+        }
+    return block
+
+
 def world_stats(
     fluents: Fluents,
     event_types: EventTypes,
@@ -494,7 +561,13 @@ def world_stats(
     numeric: NumericFluents | None = None,
     places: Places | None = None,
     pair_fluents: PairFluents | None = None,
+    computed: Sequence[ComputedFact] = (),
+    reachability: Reachability | None = None,
+    roles: Sequence[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """The statistics of a world (``world_stats.yaml``). Since stage d2 also the ``computed``
+    block (in a world with pair fluents), and with the analysis given the ``reachability``,
+    ``dependencies``, and ``roles`` blocks."""
     leaves = event_types.leaves
     by_kind = {
         "one_place": sum(1 for et in leaves if et.arity == 1),
@@ -603,5 +676,24 @@ def world_stats(
             if pair_fluents is not None and len(pair_fluents)
             else {}
         ),
+        **(
+            {"computed": computed_block}
+            if (
+                computed_block := computed_stats(
+                    computed, event_types, fluents, places, pair_fluents
+                )
+            )
+            is not None
+            else {}
+        ),
+        **(
+            {
+                "reachability": reachability.reachability_summary(),
+                "dependencies": reachability.summary(),
+            }
+            if reachability is not None
+            else {}
+        ),
+        **({"roles": roles_summary(roles)} if roles is not None else {}),
         "episodes": episodes,
     }

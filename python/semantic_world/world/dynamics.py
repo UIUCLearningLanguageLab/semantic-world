@@ -45,7 +45,8 @@ _NUMERIC_EFFECT = re.compile(
 )
 _CONDITIONAL = re.compile(r"^\s*when\s+(.+?)\s+then\s+(.+)$", re.DOTALL)
 _PAIR_LITERAL = re.compile(
-    r"^\s*(?:(SOME|SOMEOF|SAME)\.)?(PAIRFL\.\d+)\s*\(\s*(agent|patient)\s*"
+    r"^\s*(?:(SOME|SOMEOF|SAME|PARTNERS|VIA|VIAOF)\.)?(PAIRFL\.\d+)"
+    r"((?:\.(?:[A-Z]+|\d+))*)\s*\(\s*(agent|patient)\s*"
     r"(?:,\s*(agent|patient)\s*)?\)\s*$"
 )
 _PAIR_EFFECT = re.compile(
@@ -62,12 +63,30 @@ PAIR_KIND = "pair"
 PAIR_SOME = "pair_some"
 PAIR_SOMEOF = "pair_someof"
 PAIR_SAME = "pair_same"
-PAIR_KINDS = (PAIR_KIND, PAIR_SOME, PAIR_SOMEOF, PAIR_SAME)
+BASE_PAIR_KINDS = (PAIR_KIND, PAIR_SOME, PAIR_SOMEOF, PAIR_SAME)
+"""The pair literal kinds of phase (c)."""
+COMPUTED_PARTNERS = "partners"
+COMPUTED_WITH = "with"
+COMPUTED_VIA = "via"
+COMPUTED_KINDS = (COMPUTED_PARTNERS, COMPUTED_WITH, COMPUTED_VIA)
+"""The computed literal kinds of stage d2 (``docs/specs/WORLD_PHASE_D.md``, "Computed facts"):
+``partners`` for ``PARTNERS.PAIRFL.k.R(x, y)`` (form 1 with a relation; ``SAME`` keeps its kind
+``pair_same`` of phase (c)), ``with`` for ``SOME.PAIRFL.k.WITH.F(x)`` and
+``SOMEOF.PAIRFL.k.WITH.F(x)`` (form 2), and ``via`` for ``VIA.PAIRFL.k.R(x, y)`` and
+``VIAOF.PAIRFL.k.R(x, y)`` (form 3). A computed literal names its fact (``fact``) and the pair
+fluent the fact reads."""
+PAIR_KINDS = BASE_PAIR_KINDS + COMPUTED_KINDS
+"""Every kind of pair literal, the computed kinds included."""
 """The kinds of pair literal (stage c2a), as the literal table, the precondition records, and
 the condition records name them."""
 PAIR_KIND_OF_PREFIX = {None: PAIR_KIND, "SOME": PAIR_SOME, "SOMEOF": PAIR_SOMEOF, "SAME": PAIR_SAME}
 PAIR_PREFIX_OF_KIND = {kind: prefix for prefix, kind in PAIR_KIND_OF_PREFIX.items()}
-TWO_ARGUMENT_KINDS = (PAIR_KIND, PAIR_SAME)
+TWO_ARGUMENT_KINDS = (PAIR_KIND, PAIR_SAME, COMPUTED_PARTNERS, COMPUTED_VIA)
+_COMPUTED_KIND_OF_PREFIX = {
+    "PARTNERS": COMPUTED_PARTNERS,
+    "VIA": COMPUTED_VIA,
+    "VIAOF": COMPUTED_VIA,
+}
 PROFILE_ORIGIN = "profile"
 MOVE_ORIGIN = "move"
 """The origin of a move's compiled literal ``NOT PAIRFL.k(agent, patient)`` (stage c3a, WM.53):
@@ -256,10 +275,18 @@ class PairLiteral:
     second: str | None
     value: bool
     origin: str | None = None
+    fact: str | None = None
+    """The computed fact a computed literal names (stage d2), ``SOME.PAIRFL.1.WITH.PROPERTY.2``;
+    None for a pair literal of phase (c)."""
 
     def __post_init__(self) -> None:
         if self.kind not in PAIR_KINDS:
             raise ValueError(f"unknown pair literal kind {self.kind!r}")
+        if (self.kind in COMPUTED_KINDS) != (self.fact is not None):
+            raise ValueError(
+                f"a {self.kind} literal "
+                + ("names its computed fact" if self.kind in COMPUTED_KINDS else "names no fact")
+            )
         two = self.kind in TWO_ARGUMENT_KINDS
         if two and self.second is None:
             raise ValueError(f"a {self.kind} literal names two roles")
@@ -293,12 +320,29 @@ class PairLiteral:
         return self.origin is not None
 
     @property
+    def computed(self) -> bool:
+        """Whether the literal names a computed fact of stage d2 (``SAME`` is not one here: it
+        keeps its phase (c) kind)."""
+        return self.kind in COMPUTED_KINDS
+
+    @property
+    def backward(self) -> bool:
+        """Whether a computed literal reads the column of its first role (``SOMEOF ... WITH``,
+        ``VIAOF``) rather than its row."""
+        return self.fact is not None and (
+            self.fact.startswith("SOMEOF.") or self.fact.startswith("VIAOF.")
+        )
+
+    @property
     def roles(self) -> tuple[str, ...]:
         return (self.first,) if self.second is None else (self.first, self.second)
 
     @property
     def positive(self) -> str:
-        """The literal's text without a negation: ``SAME.PAIRFL.3(agent, patient)``."""
+        """The literal's text without a negation: ``SAME.PAIRFL.3(agent, patient)``, or a
+        computed literal's ``SOME.PAIRFL.1.WITH.PROPERTY.2(agent)``."""
+        if self.fact is not None:
+            return f"{self.fact}({', '.join(self.roles)})"
         prefix = PAIR_PREFIX_OF_KIND[self.kind]
         head = f"{prefix}.{self.pair_fluent}" if prefix else self.pair_fluent
         return f"{head}({', '.join(self.roles)})"
@@ -312,14 +356,21 @@ class PairLiteral:
         return self.positive if self.value else f"NOT {self.positive}"
 
     def negated(self) -> PairLiteral:
-        return PairLiteral(self.kind, self.pair_fluent, self.first, self.second, not self.value)
+        return PairLiteral(
+            self.kind, self.pair_fluent, self.first, self.second, not self.value, None, self.fact
+        )
 
     def plain(self) -> PairLiteral:
         """The same literal without its origin."""
-        return PairLiteral(self.kind, self.pair_fluent, self.first, self.second, self.value)
+        return PairLiteral(
+            self.kind, self.pair_fluent, self.first, self.second, self.value, None, self.fact
+        )
 
     def record(self) -> dict[str, Any]:
-        entry: dict[str, Any] = {"kind": self.kind, "pair_fluent": self.pair_fluent}
+        entry: dict[str, Any] = {"kind": self.kind}
+        if self.fact is not None:
+            entry["fact"] = self.fact
+        entry["pair_fluent"] = self.pair_fluent
         if self.second is None:
             entry["role"] = self.first
         else:
@@ -338,6 +389,7 @@ class PairLiteral:
         else:
             first, second = str(data["first"]), str(data["second"])
         origin = data.get("origin")
+        fact = data.get("fact")
         return cls(
             kind,
             str(data["pair_fluent"]),
@@ -345,6 +397,7 @@ class PairLiteral:
             second,
             bool(data["value"]),
             None if origin is None else str(origin),
+            None if fact is None else str(fact),
         )
 
     @classmethod
@@ -354,8 +407,26 @@ class PairLiteral:
         match = _PAIR_LITERAL.match(text)
         if match is None:
             return None
-        kind = PAIR_KIND_OF_PREFIX[match.group(1)]
-        first, second = match.group(3), match.group(4)
+        prefix, pair_fluent, tail = match.group(1), match.group(2), match.group(3)
+        first, second = match.group(4), match.group(5)
+        fact: str | None = None
+        if prefix in _COMPUTED_KIND_OF_PREFIX:
+            # PARTNERS.PAIRFL.k.R, VIA.PAIRFL.k.R, VIAOF.PAIRFL.k.R (stage d2)
+            if len(tail) < 2:
+                raise ValueError(f"{text.strip()!r}: a {prefix} literal names a relation")
+            kind = _COMPUTED_KIND_OF_PREFIX[prefix]
+            fact = f"{prefix}.{pair_fluent}{tail}"
+        elif tail:
+            # SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F (stage d2)
+            if prefix not in ("SOME", "SOMEOF") or not tail.startswith(".WITH.") or len(tail) < 7:
+                raise ValueError(
+                    f"{text.strip()!r}: a pair literal with a tail is SOME.PAIRFL.k.WITH.F or "
+                    f"SOMEOF.PAIRFL.k.WITH.F"
+                )
+            kind = COMPUTED_WITH
+            fact = f"{prefix}.{pair_fluent}{tail}"
+        else:
+            kind = PAIR_KIND_OF_PREFIX[prefix]
         two = kind in TWO_ARGUMENT_KINDS
         if two and second is None:
             raise ValueError(f"{text.strip()!r}: a {kind} literal names two roles")
@@ -363,7 +434,7 @@ class PairLiteral:
             raise ValueError(f"{text.strip()!r}: a {kind} literal names one role")
         if two and first == second:
             raise ValueError(f"{text.strip()!r}: a {kind} literal names two different roles")
-        return cls(kind, match.group(2), first, second, value)
+        return cls(kind, pair_fluent, first, second, value, None, fact)
 
     @classmethod
     def parse(cls, text: str) -> PairLiteral:
@@ -377,8 +448,11 @@ class PairLiteral:
         if literal is None:
             raise ValueError(
                 f"{text!r} is not a pair literal (PAIRFL.<n>(agent, patient), "
-                f"SOME.PAIRFL.<n>(agent), SOMEOF.PAIRFL.<n>(patient), or "
-                f"SAME.PAIRFL.<n>(agent, patient), with or without NOT)"
+                f"SOME.PAIRFL.<n>(agent), SOMEOF.PAIRFL.<n>(patient), "
+                f"SAME.PAIRFL.<n>(agent, patient), or a computed literal "
+                f"PARTNERS.PAIRFL.<n>.R(agent, patient), SOME.PAIRFL.<n>.WITH.F(agent), "
+                f"SOMEOF.PAIRFL.<n>.WITH.F(agent), VIA.PAIRFL.<n>.R(agent, patient), or "
+                f"VIAOF.PAIRFL.<n>.R(agent, patient), with or without NOT)"
             )
         return literal
 

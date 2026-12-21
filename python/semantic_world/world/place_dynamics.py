@@ -60,6 +60,12 @@ import numpy as np
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.taxonomy.features import FeatureSet
 from semantic_world.taxonomy.rules import MAX_TRIES, _draw
+from semantic_world.world.computed import ComputedFact
+from semantic_world.world.computed_literals import (
+    ComputedPool,
+    random_computed_literal,
+    resolve_fact,
+)
 from semantic_world.world.config import Config
 from semantic_world.world.dynamics import (
     ACT_ORIGIN,
@@ -73,6 +79,7 @@ from semantic_world.world.dynamics import (
     Literal,
     PairLiteral,
 )
+from semantic_world.world.errors import WorldError
 from semantic_world.world.event_file import EventFile, ExplicitPlaceEventType
 from semantic_world.world.event_types import (
     compiled_literals,
@@ -95,13 +102,13 @@ from semantic_world.world.places import PLACE_EVENT_ROLE_SORTS, PlaceEventType, 
 ROLES = ("agent", "patient")
 
 
-def _sort_problem(literal: PairLiteral, fluent) -> str | None:
+def _sort_problem(literal: PairLiteral, fluent, fact: ComputedFact | None = None) -> str | None:
     """Why a pair literal does not fit a place event type (stage d1): a role of the wrong sort
     for the argument it fills, by the pair fluent's signature and the place event types' role
     sorts (an entity as the agent, a place as the patient)."""
     from semantic_world.world.definition import pair_literal_sort_problem
 
-    return pair_literal_sort_problem(literal, fluent, PLACE_EVENT_ROLE_SORTS)
+    return pair_literal_sort_problem(literal, fluent, PLACE_EVENT_ROLE_SORTS, fact)
 
 
 class _Checker:
@@ -117,7 +124,11 @@ class _Checker:
         adds: set[str],
         deletes: set[str],
         dead: set[tuple[str, bool]] = frozenset(),  # type: ignore[assignment]
+        pool: ComputedPool | None = None,
     ) -> None:
+        self.pool = pool
+        """What resolves a computed literal's fact (stage d2); without it the fact is not
+        checked, only the literal's roles against the pair fluent's signature."""
         self.fluents = fluents
         self.numeric = numeric
         self.pair_fluents = pair_fluents
@@ -162,7 +173,13 @@ class _Checker:
                 f"fluents are {', '.join(self.pair_fluents.labels) or 'none'}"
             )
         fluent = self.pair_fluents[lit.pair_fluent]
-        problem = _sort_problem(lit, fluent)
+        fact: ComputedFact | None = None
+        if lit.computed and self.pool is not None:
+            try:
+                fact = resolve_fact(self.pool, lit)
+            except WorldError as error:
+                fail(f"{lit.key}: {error}")
+        problem = _sort_problem(lit, fluent, fact)
         if problem is not None:
             fail(f"{lit.key} {problem}")
         if fluent.location and lit.kind == PAIR_KIND:
@@ -288,6 +305,7 @@ def apply_place_dynamics(
     initial_present: set[tuple[str, bool]],
     entity_effects: Sequence[Effect],
     signs: set[tuple[str, int]],
+    pool: ComputedPool | None = None,
 ) -> Places | None:
     """The places with the moves and acts of the event file's ``place_event_types`` entries
     applied (stage c3a). ``initial_present`` and ``entity_effects`` give the Boolean values an
@@ -308,7 +326,7 @@ def apply_place_dynamics(
     achievable = _achievable(fluents, initial_present, all_effects)
     adds = {e.fluent for e in all_effects if e.pair and e.value} | set(locations)
     deletes = {e.fluent for e in all_effects if e.pair and not e.value}
-    checker = _Checker(fluents, numeric, pair_fluents, achievable, signs, adds, deletes)
+    checker = _Checker(fluents, numeric, pair_fluents, achievable, signs, adds, deletes, pool=pool)
     by_label = {et.label: et for et in places.event_types}
     updated = dict(by_label)
     for label, entry in event_file.place_event_types.items():
@@ -437,6 +455,7 @@ def check_place_dynamics(
     signs: set[tuple[str, int]],
     numeric: NumericFluents | None = None,
     pair_fluents: PairFluents | None = None,
+    pool: ComputedPool | None = None,
 ) -> None:
     """The invariants of the place event types' dynamics (stage c3a), raising
     :class:`ValueError` naming the place event type: a performable place event type is a move
@@ -457,7 +476,7 @@ def check_place_dynamics(
     adds = {e.fluent for e in all_effects if e.pair and e.value} | set(locations)
     deletes = {e.fluent for e in all_effects if e.pair and not e.value}
     dead = dead_boolean_values(fluents, all_effects)
-    checker = _Checker(fluents, numeric, pair_fluents, achievable, signs, adds, deletes)
+    checker = _Checker(fluents, numeric, pair_fluents, achievable, signs, adds, deletes, pool=pool)
     for et in places.event_types:
         if not et.performable:
             continue
@@ -568,6 +587,14 @@ PLACE_DYNAMICS_STATS = (
     "conditions_dropped",
     "pair_conditions_drawn",
 )
+PLACE_COMPUTED_STATS = (
+    "computed_replacement_draws",
+    "computed_replacements",
+    "computed_replacements_failed",
+    "computed_literals_redrawn",
+)
+"""The counts of the computed literal draws of the place event types (stage d2), added to
+``places.dynamics`` when ``computed_share`` is positive."""
 """The counts of the drawn place dynamics (``places.dynamics`` of ``world_stats.yaml``): the
 place event types drawn, the moves and the acts among them, the effects and literals drawn and
 drawn again (a slot taken, a Boolean effect that can never change the state, WM.70, counted apart
@@ -612,10 +639,13 @@ class _PlaceDrawer:
         places: Places,
         initial_present: set[tuple[str, bool]],
         effects: Sequence[Effect],
+        pool: ComputedPool | None = None,
     ) -> None:
         assert config.place_event_types is not None
         self.effects_config = config.event_types.effects
         self.preconditions_config = config.event_types.preconditions
+        self.pool = pool
+        """What a computed literal can be drawn from (stage d2); None without pair fluents."""
         self.move_share = config.place_event_types.move_share
         self.pair_drawable = config.pair_fluents.literal_kinds.get("some", 0) > 0
         """Whether a place event type can draw a pair literal at all: ``some`` is the one kind
@@ -635,6 +665,10 @@ class _PlaceDrawer:
         self.effects: list[Effect] = list(effects)
         """Every effect of the world known so far: the pools read them."""
         self.stats: dict[str, int] = dict.fromkeys(PLACE_DYNAMICS_STATS, 0)
+        if pool is not None and self.preconditions_config.computed_share > 0:
+            # the computed draws of stage d2, counted only when the share is positive, so that
+            # a world without them writes its statistics as before
+            self.stats.update(dict.fromkeys(PLACE_COMPUTED_STATS, 0))
 
     # Pools ----------------------------------------------------------------------------------
 
@@ -792,14 +826,72 @@ class _PlaceDrawer:
     ) -> AnyLiteral:
         share = self.preconditions_config.pair_share
         if share <= 0 or not self.pair_drawable:
-            return literal
+            return self._maybe_computed_literal(rng, literal, kept, effects)
         self.stats["pair_replacement_draws"] += 1
+        chosen: AnyLiteral = literal
         if rng.random() < share:
             candidate = self._pair_literal(rng, kept, effects, location)
             if candidate is not None:
                 self.stats["pair_replacements"] += 1
+                chosen = candidate
+            else:
+                self.stats["pair_replacements_failed"] += 1
+        return self._maybe_computed_literal(rng, chosen, kept, effects)
+
+    def _computed_literal(
+        self,
+        rng: np.random.Generator,
+        kept: Mapping[tuple, AnyLiteral],
+        effects: Sequence[Effect],
+    ) -> PairLiteral | None:
+        """A computed literal the place event type can read (stage d2): among the facts an
+        entity agent and a place patient fill (``SOME.PAIRFL.k.WITH.F(agent)``,
+        ``SOMEOF.PAIRFL.k.WITH.F`` of either role, ``VIA.PAIRFL.k.R(agent, patient)``), drawn
+        again while its slot is taken, it is not achievable, it clashes with a pair condition,
+        or it is implied by, contradicts, or implies another pair literal of the precondition;
+        None after ``MAX_TRIES``."""
+        if self.pool is None:
+            return None
+        adds, deletes = self.adds_and_deletes()
+        others = [lit for lit in kept.values() if isinstance(lit, PairLiteral)]
+        for _ in range(MAX_TRIES):
+            drawn_literal = random_computed_literal(rng, self.pool, ROLES, PLACE_EVENT_ROLE_SORTS)
+            if drawn_literal is None:
+                return None
+            literal, _fact = drawn_literal
+            fluent = self.pair_fluents[literal.pair_fluent]
+            if (
+                pair_literal_key(literal, fluent) in kept
+                or not pair_literal_achievable(literal, fluent, adds, deletes)
+                or not precondition_literal_fits_conditions(
+                    literal, effects, self.pair_fluents, ROLES
+                )
+                or implied_conflict(literal, others, self.pair_fluents, ROLES)
+            ):
+                self.stats["computed_literals_redrawn"] += 1
+                continue
+            return literal
+        return None
+
+    def _maybe_computed_literal(
+        self,
+        rng: np.random.Generator,
+        literal: AnyLiteral,
+        kept: Mapping[tuple, AnyLiteral],
+        effects: Sequence[Effect],
+    ) -> AnyLiteral:
+        """The literal, or a computed literal at ``computed_share`` (stage d2), drawn from the
+        same generator after the other replacements; nothing is drawn with the share at 0."""
+        share = self.preconditions_config.computed_share
+        if share <= 0 or self.pool is None:
+            return literal
+        self.stats["computed_replacement_draws"] += 1
+        if rng.random() < share:
+            candidate = self._computed_literal(rng, kept, effects)
+            if candidate is not None:
+                self.stats["computed_replacements"] += 1
                 return candidate
-            self.stats["pair_replacements_failed"] += 1
+            self.stats["computed_replacements_failed"] += 1
         return literal
 
     def draw_literals(
@@ -1033,6 +1125,7 @@ def _drawer(
     entity_values: np.ndarray,
     initial_present: set[tuple[str, bool]],
     effects: Sequence[Effect],
+    pool: ComputedPool | None = None,
 ) -> _PlaceDrawer:
     return _PlaceDrawer(
         config,
@@ -1044,6 +1137,7 @@ def _drawer(
         places,
         initial_present,
         effects,
+        pool,
     )
 
 
@@ -1058,6 +1152,7 @@ def draw_place_dynamics(
     entity_values: np.ndarray,
     initial_present: set[tuple[str, bool]],
     entity_effects: Sequence[Effect],
+    pool: ComputedPool | None = None,
 ) -> Places | None:
     """The places with the dynamics of every place event type without an event-file entry
     drawn from ``rng`` (``world:place_dynamics``), in label order (stage c3b); nothing is drawn
@@ -1077,6 +1172,7 @@ def draw_place_dynamics(
         entity_values,
         initial_present,
         list(entity_effects) + explicit,
+        pool,
     )
     event_types = tuple(et if et.performable else drawer.draw(et, rng) for et in places.event_types)
     return dataclasses.replace(places, event_types=event_types, dynamics_stats=dict(drawer.stats))
@@ -1094,6 +1190,7 @@ def redraw_place_preconditions(
     entity_values: np.ndarray,
     initial_present: set[tuple[str, bool]],
     entity_effects: Sequence[Effect],
+    pool: ComputedPool | None = None,
 ) -> Places:
     """The places with the further precondition literals of the named place event types drawn
     again, each from its own generator (the part ``world:place_dynamics:<label>``), as
@@ -1111,6 +1208,7 @@ def redraw_place_preconditions(
         entity_values,
         initial_present,
         all_effects,
+        pool,
     )
     redrawn = {label: drawer.redraw(places.event_type(label), parts[label]) for label in labels}
     return dataclasses.replace(

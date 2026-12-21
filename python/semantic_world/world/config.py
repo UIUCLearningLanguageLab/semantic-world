@@ -129,6 +129,11 @@ class PreconditionsConfig:
     pair_share: float = DEFAULT_PAIR_SHARE
     """The share of precondition literals that are pair literals, when the world has pair
     fluents (stage c2b)."""
+    computed_share: float = 0.0
+    """The share of drawn precondition literals replaced by a computed literal (stage d2,
+    ``docs/specs/WORLD_PHASE_D.md``, "Computed facts"), from ``world:computed``, after every
+    other replacement. The specification's default is 0.1; the code's default is 0 until
+    stage d7 (WM.63's pattern: ``tiny_full.yaml`` and ``default_full.yaml`` carry 0.1)."""
 
     def resolved(self) -> dict[str, Any]:
         return {
@@ -139,6 +144,7 @@ class PreconditionsConfig:
             "numeric_share": self.numeric_share,
             "numeric_thresholds": list(self.numeric_thresholds),
             "pair_share": self.pair_share,
+            "computed_share": self.computed_share,
         }
 
 
@@ -253,6 +259,8 @@ class PairFluentSetting:
     symmetry: str | None
     functional: bool | None
     initial_rate: float | None
+    backward_functional: bool | None = None
+    """The backward functional profile (stage d2, WM.80)."""
 
     def resolved(self) -> dict[str, Any]:
         data: dict[str, Any] = {}
@@ -262,6 +270,8 @@ class PairFluentSetting:
             data["functional"] = self.functional
         if self.initial_rate is not None:
             data["initial_rate"] = self.initial_rate
+        if self.backward_functional is not None:
+            data["backward_functional"] = self.backward_functional
         return data
 
 
@@ -287,6 +297,15 @@ class PairFluentsConfig:
     derived_rules: int
     rule_weight: float
     fluents: dict[str, PairFluentSetting]
+    backward_functional_rate: float = 0.0
+    """The rate at which a drawn pair fluent between entities that is not symmetric is backward
+    functional (stage d2, WM.80), from ``world:pair_fluents_d``. The specification's default
+    is 0.25, as ``functional_rate``; the code's default is 0 until stage d7 (WM.63's
+    pattern)."""
+    with_weight: float = 0.0
+    """The weight of the form-2 computed literals (``SOME.PAIRFL.k.WITH.F``,
+    ``SOMEOF.PAIRFL.k.WITH.F``) in the derived fluents' input pool (stage d2). The
+    specification's default is 1; the code's default is 0 until stage d7."""
 
     @property
     def labels(self) -> tuple[str, ...]:
@@ -313,7 +332,28 @@ class PairFluentsConfig:
             "derived_rules": self.derived_rules,
             "rule_weight": self.rule_weight,
             "fluents": {label: setting.resolved() for label, setting in self.fluents.items()},
+            "backward_functional_rate": self.backward_functional_rate,
+            "with_weight": self.with_weight,
         }
+
+
+REACHABILITY_LEVELS = ("symbol", "individual")
+
+
+@dataclass(frozen=True)
+class AnalysisConfig:
+    """The ``analysis`` block (stage d2, ``docs/specs/WORLD_PHASE_D.md``, "The reachability
+    analysis"): the level of the reachability analysis, by symbol (the default) or by
+    individual, which also writes ``derived/reachability_individual.csv``."""
+
+    reachability: str = "symbol"
+
+    @property
+    def by_individual(self) -> bool:
+        return self.reachability == "individual"
+
+    def resolved(self) -> dict[str, Any]:
+        return {"reachability": self.reachability}
 
 
 @dataclass(frozen=True)
@@ -546,6 +586,8 @@ class Config:
     pair_fluents: PairFluentsConfig = None  # type: ignore[assignment]
     """The pair fluents (stage c2b); the code's defaults (no pair fluent) when the file has no
     block."""
+    analysis: AnalysisConfig = AnalysisConfig()
+    """The analyses' settings (stage d2): the reachability level."""
 
     def __post_init__(self) -> None:
         if self.numeric_fluents is None:
@@ -603,6 +645,7 @@ class Config:
                 None if self.place_event_types is None else self.place_event_types.resolved()
             ),
             "pair_fluents": self.pair_fluents.resolved(),
+            "analysis": self.analysis.resolved(),
         }
 
 
@@ -776,6 +819,8 @@ def _read_pair_fluents(
     same_rules = node.int("same_rules", 2, min=0)
     derived_rules = node.int("derived_rules", 1, min=0)
     rule_weight = float(node.number("rule_weight", 1.0, min=0))
+    backward_functional_rate = node.probability("backward_functional_rate", 0.0)
+    with_weight = float(node.number("with_weight", 0.0, min=0))
     overrides: dict[str, PairFluentSetting] = {}
     entries = node.mapping("fluents")
     for label in list(entries.data):
@@ -792,8 +837,11 @@ def _read_pair_fluents(
         rate = (
             float(entry.probability("initial_rate", None)) if "initial_rate" in entry.data else None
         )
+        backward = (
+            entry.bool("backward_functional", None) if "backward_functional" in entry.data else None
+        )
         entry.finish()
-        overrides[str(label)] = PairFluentSetting(setting_symmetry, functional, rate)
+        overrides[str(label)] = PairFluentSetting(setting_symmetry, functional, rate, backward)
     entries.finish()
     node.finish()
     # The quota applies to the first derived_rules derived fluents; a world with fewer derived
@@ -810,7 +858,15 @@ def _read_pair_fluents(
         derived_rules,
         rule_weight,
         dict(sorted(overrides.items(), key=lambda item: int(item[0].split(".")[1]))),
+        backward_functional_rate,
+        with_weight,
     )
+
+
+def _read_analysis(node: _Node) -> AnalysisConfig:
+    level = node.choice("reachability", "symbol", REACHABILITY_LEVELS)
+    node.finish()
+    return AnalysisConfig(level)
 
 
 def _read_roles(node: _Node, key: str, default: dict[str, float]) -> dict[str, float]:
@@ -849,8 +905,11 @@ def _read_preconditions(node: _Node) -> PreconditionsConfig:
     if any(not 0.0 < v < 1.0 for v in points):
         raise node.error("numeric_thresholds", "every fraction is strictly between 0 and 1")
     pair_share = node.probability("pair_share", DEFAULT_PAIR_SHARE)
+    computed_share = node.probability("computed_share", 0.0)
     node.finish()
-    return PreconditionsConfig(literals, rate, roles, enabled, numeric_share, points, pair_share)
+    return PreconditionsConfig(
+        literals, rate, roles, enabled, numeric_share, points, pair_share, computed_share
+    )
 
 
 def _read_effects(node: _Node) -> EffectsConfig:
@@ -1130,6 +1189,7 @@ def config_from_mapping(data: Any, *, source: str = "<mapping>", seed: int | Non
     places = _read_places(root, source, master_seed)
     place_event_types = _read_place_event_types(root, places, taxonomy_run)
     pair_fluents = _read_pair_fluents(root.mapping("pair_fluents"), fluents, places is not None)
+    analysis = _read_analysis(root.mapping("analysis"))
     root.finish()
     return Config(
         name,
@@ -1143,6 +1203,7 @@ def config_from_mapping(data: Any, *, source: str = "<mapping>", seed: int | Non
         places,
         place_event_types,
         pair_fluents,
+        analysis,
     )
 
 

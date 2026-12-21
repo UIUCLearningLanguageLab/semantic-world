@@ -87,7 +87,9 @@ BrutePairs = dict[str, frozenset[tuple[str, str]]]
 labels; both directions of a symmetric pair; a place second for a location fluent (stage c3a)."""
 BrutePlaces = dict[str, dict[str, str]]
 """The initial places (stage c3a): for each entity, its place on each location fluent."""
-PAIR_KINDS = ("pair", "pair_some", "pair_someof", "pair_same")
+PAIR_KINDS = ("pair", "pair_some", "pair_someof", "pair_same", "partners", "with", "via")
+"""The pair literal kinds the evaluator reads: the four of phase (c), and the computed kinds of
+stage d2 (``partners``, ``with``, ``via``), whose records name their fact."""
 
 
 @dataclass(frozen=True)
@@ -210,6 +212,54 @@ class BruteForce:
 
     # Pairs (stage c2a) ----------------------------------------------------------------------
 
+    def computed_fact(self, label: str) -> Mapping[str, Any]:
+        symbol = self.symbols.get(label)
+        if symbol is None or symbol.get("kind") != "computed":
+            raise WorldError(f"{label} is not a computed fact of the definition")
+        return symbol
+
+    def relation_holds(self, relation: str, first: str, second: str) -> bool:
+        """A static relation between two individuals (stage d2): ``LOWER.<scalar>`` when the
+        first's value is strictly below the second's, ``HIGHER.<scalar>`` when strictly
+        above, read from the individuals' rows."""
+        head, _, scalar = relation.partition(".")
+        if head not in ("LOWER", "HIGHER") or scalar not in self.symbols:
+            raise WorldError(f"the relation {relation} is not computed by the evaluator")
+        a, b = float(self._row(first)[scalar]), float(self._row(second)[scalar])
+        return a < b if head == "LOWER" else a > b
+
+    def partners(self, fluent: str, individual: str, forward: bool) -> set[str]:
+        """The partners of an individual on a pair fluent: the second arguments of the pairs
+        that start at it (forward, its row), or the first arguments of those that end at it
+        (backward, its column)."""
+        pairs = self._pair_set(fluent)
+        if forward:
+            return {b for a, b in pairs if a == individual}
+        return {a for a, b in pairs if b == individual}
+
+    def computed_literal(
+        self, literal: Mapping[str, Any], roles: Mapping[str, str], first: str
+    ) -> bool:
+        """A computed literal of stage d2, from the pair sets and the static facts directly:
+        ``with``: some partner of ``first`` (in its row, forward; in its column, backward) has
+        the fact's feature; ``via``: some partner of ``first`` stands in the fact's relation to
+        the second role's individual; ``partners``: some partner of ``first`` stands in the
+        relation to some partner of the second role's individual (each read forward, the pair
+        fluent being functional)."""
+        fact = self.computed_fact(literal["fact"])
+        rule = fact["rule"]
+        fluent = str(rule["pair_fluent"])
+        forward = rule.get("direction") != "backward"
+        partners = self.partners(fluent, first, forward)
+        if literal["kind"] == "with":
+            return any(self.feature(str(rule["feature"]), z) for z in partners)
+        second = roles[literal["second"]]
+        relation = str(rule["relation"])
+        if literal["kind"] == "via":
+            return any(self.relation_holds(relation, z, second) for z in partners)
+        others = self.partners(fluent, second, True)
+        return any(self.relation_holds(relation, z1, z2) for z1 in partners for z2 in others)
+
     def _pair_set(self, fluent: str) -> frozenset[tuple[str, str]]:
         if self._pairs is None:
             raise WorldError(f"the evaluator reads {fluent} without the state's pairs")
@@ -254,11 +304,13 @@ class BruteForce:
             positive = any(a == first for a, _ in pairs)
         elif kind == "pair_someof":
             positive = any(b == first for _, b in pairs)
-        else:
+        elif kind == "pair_same":
             second = roles[literal["second"]]
             partners_of_first = {b for a, b in pairs if a == first}
             partners_of_second = {b for a, b in pairs if a == second}
             positive = bool(partners_of_first & partners_of_second)
+        else:
+            positive = self.computed_literal(literal, roles, first)
         value = literal.get("value", True)
         return positive if value else not positive
 
@@ -415,6 +467,11 @@ class BruteForce:
                 found.add(("row", literal["pair_fluent"]))
             elif literal["kind"] == "pair_someof":
                 found.add(("column", literal["pair_fluent"]))
+            elif literal["kind"] == "with":
+                backward = (
+                    self.computed_fact(literal["fact"])["rule"].get("direction") == "backward"
+                )
+                found.add(("column" if backward else "row", literal["pair_fluent"]))
             elif literal["kind"] in ("fluent", "numeric_threshold"):
                 found |= self.pair_cone(literal["fluent"])
         return found
@@ -540,6 +597,16 @@ class BruteForce:
             return self._row_pairs(fluent, binding[lit["role"]])
         if lit["kind"] == "pair_someof":
             return self._column_pairs(fluent, binding[lit["role"]])
+        if lit["kind"] in ("with", "via"):
+            # a computed literal of stage d2 reads the row (forward) or the column (backward)
+            # of its first role; the static feature or relation is never written
+            backward = self.computed_fact(lit["fact"])["rule"].get("direction") == "backward"
+            individual = binding[
+                lit["role"] if "role" in lit and "first" not in lit else lit["first"]
+            ]
+            if backward:
+                return self._column_pairs(fluent, individual)
+            return self._row_pairs(fluent, individual)
         return self._row_pairs(fluent, binding[lit["first"]]) | self._row_pairs(
             fluent, binding[lit["second"]]
         )
@@ -627,6 +694,14 @@ class BruteForce:
                 for entity in self.entity_labels:
                     if sum(1 for a, _ in held if a == entity) > 1:
                         return f"{fluent} is functional, but the row of {entity} holds two pairs"
+            if profile.get("backward_functional"):
+                # stage d2 (WM.80): at most one pair in each column
+                for entity in self.entity_labels:
+                    if sum(1 for _, b in held if b == entity) > 1:
+                        return (
+                            f"{fluent} is backward functional, but the column of {entity} holds "
+                            f"two pairs"
+                        )
         return None
 
     def step(

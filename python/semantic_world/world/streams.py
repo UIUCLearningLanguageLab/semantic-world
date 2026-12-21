@@ -34,7 +34,12 @@ order; a never-legal place event type's redraw uses its own part, ``world:place_
 The quota ``same_rules`` and the ``SAME`` literals on location fluents of stage c3b draw from parts
 of ``world:pair_preconditions`` of their own (``world:pair_preconditions:same_rules`` and
 ``world:pair_preconditions:locations``), so that a world without location fluents reads the stream
-as before.
+as before. Stage d2 of phase (d) adds ``world:pair_fluents_d`` (the backward functional profiles,
+one draw per pair fluent that is not symmetric, at ``pair_fluents.backward_functional_rate``) and
+``world:computed`` (the computed literals that replace drawn precondition literals at
+``event_types.preconditions.computed_share``; the place event types draw from the part
+``world:computed:places``), both after every earlier stream, so that with the two settings at 0
+every earlier draw stands.
 """
 
 from __future__ import annotations
@@ -70,6 +75,8 @@ STREAM_NAMES = (
     "pair_conditions",
     "habitats",
     "place_dynamics",
+    "pair_fluents_d",
+    "computed",
 )
 """The order is the order of creation: the two place streams of stage c1 (``world:places``, the
 place taxonomy's seed, and ``world:place_event_types``, the requirements of the place event types
