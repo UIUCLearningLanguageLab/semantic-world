@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -433,6 +434,37 @@ def make_frontends(config: Config) -> dict[str, Frontend]:
 # ---------------------------------------------------------------------------------------------
 
 
+FRONTEND_CACHE = "frontends"
+"""The folder of the per-token front-end cache under the audio cache's version folder:
+``<cache_dir>/v2/frontends/<settings hash>/<sha[:2]>/<sha>.npy``, one file per clip, keyed by
+the SHA-256 of the clip's audio (stage wb of phase (d), ``docs/specs/WORD_BANK.md``). A front
+end is computed once per clip and read by every later run with the same settings. The
+``waveform`` front end is never cached: its frames are the audio itself."""
+
+
+def frontend_cache_folder(cache_dir: str | Path, frontend: Frontend) -> Path:
+    """The cache folder of a front end's settings."""
+    digest = hashlib.sha256(json.dumps(frontend.meta(), sort_keys=True).encode("utf-8"))
+    return Path(cache_dir) / "v2" / FRONTEND_CACHE / digest.hexdigest()[:16]
+
+
+def cached_array(path: Path, compute: Callable[[], np.ndarray]) -> tuple[np.ndarray, bool]:
+    """The array stored at ``path``, or the result of ``compute`` written there (through a
+    temporary file, so that an interrupted write leaves no half file). Returns the array and
+    whether it was read from the cache."""
+    if path.is_file():
+        try:
+            return np.load(path), True
+        except (OSError, ValueError):
+            path.unlink(missing_ok=True)  # a damaged file is computed again
+    array = np.ascontiguousarray(compute())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(path.name + f".{os.getpid()}.part.npy")
+    np.save(partial, array)
+    os.replace(partial, path)
+    return array, False
+
+
 @dataclass
 class FrontendStore:
     """A stored front end: the joined frames of every token, with the index."""
@@ -443,6 +475,10 @@ class FrontendStore:
     starts: np.ndarray
     counts: np.ndarray
     reused: bool = False
+    computed: int = 0
+    """The tokens whose frames this call computed."""
+    cached: int = 0
+    """The tokens whose frames this call read from the per-token cache."""
     _frames: np.ndarray | None = None
 
     @classmethod
@@ -489,6 +525,8 @@ class FrontendStore:
             "channels": self.meta["channels"],
             "frame_rate": self.meta["frame_rate"],
             "reused": self.reused,
+            "computed": self.computed,
+            "read_from_cache": self.cached,
         }
 
 
@@ -507,9 +545,12 @@ def write_frontend(
     synthesis: Synthesis,
     folder: str | Path,
     progress: Callable[[int, int], None] | None = None,
+    cache_dir: str | Path | None = None,
 ) -> FrontendStore:
     """Compute a front end for every token and store it in ``folder``. When the folder already
-    holds the same front end for the same audio, nothing is computed."""
+    holds the same front end for the same audio, nothing is computed. With ``cache_dir``, each
+    token's frames are read from the per-token cache when the cache holds them, and written to
+    it when they are computed (:data:`FRONTEND_CACHE`)."""
     folder = Path(folder)
     mark = fingerprint(frontend, synthesis)
     if all((folder / name).exists() for name in ("frames.npy", "index.csv", "meta.yaml")):
@@ -526,8 +567,20 @@ def write_frontend(
     frames = np.lib.format.open_memmap(
         folder / "frames.npy", mode="w+", dtype=np.float32, shape=(total, frontend.channels)
     )
+    cache = None
+    if cache_dir is not None and frontend.name != "waveform":
+        cache = frontend_cache_folder(cache_dir, frontend)
+    computed = cached = 0
     for i, token in enumerate(synthesis.tokens):
-        output = frontend.compute(synthesis.audio(token))
+        if cache is None:
+            output, hit = frontend.compute(synthesis.audio(token)), False
+        else:
+            path = cache / token.sha256[:2] / f"{token.sha256}.npy"
+            output, hit = cached_array(
+                path, lambda token=token: frontend.compute(synthesis.audio(token))
+            )
+        cached += hit
+        computed += not hit
         if output.shape != (counts[i], frontend.channels):
             raise RuntimeError(
                 f"{frontend.name}: {token.label} gave frames of shape {output.shape}, expected "
@@ -542,11 +595,18 @@ def write_frontend(
     pl.DataFrame({"token": labels, "first_frame": starts, "frames": counts}).write_csv(
         folder / "index.csv"
     )
-    meta = {**frontend.meta(), "tokens": len(labels), "frames": total, "fingerprint": mark}
+    meta = {
+        **frontend.meta(),
+        "tokens": len(labels),
+        "frames": total,
+        "computed": computed,
+        "read_from_cache": cached,
+        "fingerprint": mark,
+    }
     (folder / "meta.yaml").write_text(
         yaml.safe_dump(meta, sort_keys=False, allow_unicode=True), encoding="utf-8"
     )
-    return FrontendStore(folder, meta, labels, starts, counts)
+    return FrontendStore(folder, meta, labels, starts, counts, computed=computed, cached=cached)
 
 
 def stored_frontends(config: Config) -> list[str]:
@@ -563,12 +623,17 @@ def compute_frontends(
     folder: str | Path,
     progress: Callable[[str, int, int], None] | None = None,
 ) -> dict[str, FrontendStore]:
-    """Compute and store the run's front ends under ``folder/frontends/<name>/``."""
+    """Compute and store the run's front ends under ``folder/frontends/<name>/``, reading and
+    filling the per-token cache beside the audio cache."""
     frontends = make_frontends(config)
     stores: dict[str, FrontendStore] = {}
     for name in stored_frontends(config):
         report = None if progress is None else (lambda i, n, name=name: progress(name, i, n))
         stores[name] = write_frontend(
-            frontends[name], synthesis, Path(folder) / "frontends" / name, report
+            frontends[name],
+            synthesis,
+            Path(folder) / "frontends" / name,
+            report,
+            cache_dir=synthesis.cache_dir,
         )
     return stores

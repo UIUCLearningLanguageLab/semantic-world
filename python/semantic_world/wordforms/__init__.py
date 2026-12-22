@@ -4,7 +4,11 @@ See ``docs/specs/WORDFORM_PIPELINE.md``. Stages 1 to 4 provide the word forms, t
 auditory front ends, and the sound embeddings with their evaluation and the ``SoundEmbeddings``
 interface; stage 4a adds the closed-class forms (function words, affixes, and inflected forms);
 stage 5 adds augmentation, Praat manipulation, and the modulation front end; stage 6 adds
-learned encoders; and stage 7 adds sound-meaning assignment.
+learned encoders; and stage 7 adds sound-meaning assignment. Since stage wb of phase (d) of the
+world-and-language refactor the forms come from the word bank (``docs/specs/WORD_BANK.md``,
+:mod:`semantic_world.wordforms.bank`): a run makes or reads the bank of its sound settings,
+takes its content words, function words, and affixes from it, and assigns the lexemes of a
+request by draws keyed to their labels.
 """
 
 from __future__ import annotations
@@ -14,12 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from semantic_world.wordforms.config import Config, ConfigError, load_config
-from semantic_world.wordforms.generate import (
-    GenerationError,
-    Lexicon,
-    assign_word_splits,
-    generate_lexicon,
-)
+from semantic_world.wordforms.generate import GenerationError, Lexicon, assign_word_splits
 from semantic_world.wordforms.streams import Streams
 
 __all__ = [
@@ -30,7 +29,7 @@ __all__ = [
     "Run",
     "SoundEmbeddings",
     "Streams",
-    "generate_lexicon",
+    "ensure_bank",
     "load_config",
     "run_assignment",
     "run_embeddings",
@@ -55,9 +54,13 @@ class Run:
     evaluation: Any = None
     """The evaluation table, a polars DataFrame."""
     assignment: Any = None
+    bank: Any = None
+    """The word bank the run's forms come from (``bank.Bank``), cut to the run's counts."""
 
     def summary(self) -> dict[str, Any]:
         summary = {"name": self.config.name, "seed": self.config.seed, **self.lexicon.summary()}
+        if self.bank is not None:
+            summary["bank"] = self.bank.resolved()
         if self.synthesis is not None:
             summary["synthesis"] = self.synthesis.summary()
         if self.frontends is not None:
@@ -88,7 +91,11 @@ class Run:
                     "revision": store.meta["revision"],
                     "pretrained": True,
                 }
-        io.write_config(self.config, self.streams, folder / "config.yaml", models)
+        bank = self.bank.resolved() if self.bank is not None else None
+        io.write_config(self.config, self.streams, folder / "config.yaml", models, bank)
+        if self.bank is not None:
+            # the derived entries this run added (its inflected forms of bank forms)
+            self.bank.write_derived()
         io.write_words(self.lexicon, folder / "words.csv", pos=self.config.assigns_lexemes)
         if self.config.closed_class is not None:
             io.write_affixes(self.lexicon, folder / "affixes.csv")
@@ -105,22 +112,30 @@ class Run:
         return folder
 
 
-def run_forms(config: Config) -> Run:
-    """Generate the word forms of a configuration: the content words, and the closed-class forms
-    when the configuration has them. With the lexemes of a request, the lexemes are assigned to
-    the content words, and the inflected forms that the request asks for are made from the forms
-    the lexemes got. When the assignment's sound distance is an embedding's, the assignment
-    waits for the embeddings (:func:`run_assignment`)."""
+def run_forms(config: Config, progress=None) -> Run:
+    """The word forms of a configuration, from the word bank of its sound settings (made when
+    there is none, extended when it is too small): the content words, and the closed-class
+    forms when the configuration has them. Without a request, the content words are the first
+    ``wordforms.pool`` forms of the bank. With the lexemes of a request, the lexemes are assigned
+    to forms of the bank, the run's content words are the forms they got, and the inflected
+    forms that the request asks for are made from them. When the assignment's sound distance is
+    an embedding's, the assignment waits for the embeddings (:func:`run_assignment`); until
+    then the pool stands as the run's content words."""
     from semantic_world.wordforms.assign import needs_embeddings
+    from semantic_world.wordforms.bank import bank_lexicon, ensure_bank, pool_words
     from semantic_world.wordforms.closed_class import add_closed_class
+    from semantic_world.wordforms.english import load_english
 
+    english = load_english(config.wordforms.english_min_zipf, config.wordforms.exclude_inflections)
+    bank = ensure_bank(config, english, progress)
     streams = Streams(config.seed)
-    lexicon = generate_lexicon(config, streams.generate)
-    add_closed_class(config, streams, lexicon)
-    assign_word_splits(config, streams, lexicon)
-    run = Run(config, streams, lexicon)
+    lexicon = bank_lexicon(bank, pool_words(bank, config))
+    add_closed_class(config, streams, lexicon, english, bank)
+    run = Run(config, streams, lexicon, bank=bank)
     if config.assigns_lexemes and not needs_embeddings(config):
         run_assignment(run)
+    else:
+        assign_word_splits(config, streams, lexicon)
     return run
 
 
@@ -227,16 +242,24 @@ def run_assignment(run: Run, out: str | Path | None = None) -> Run:
         from semantic_world.wordforms.closed_class import add_function_words
         from semantic_world.wordforms.lexemes import assign_lexemes, forms_to_avoid, inflect_lexemes
 
-        run.assignment = assign_lexemes(config, run.lexicon, run.streams, types=types)
+        run.assignment = assign_lexemes(
+            config, run.lexicon, run.streams, bank=run.bank, types=types
+        )
         if run.assignment.marked:
             run.lexicon.words = run.lexicon.words + run.assignment.marked
         if config.closed_class is not None:
             # The function words come after the assignment, so that no lexeme's word depends
             # on them, and before the inflected forms, in the run's usual order of forms.
             add_function_words(
-                config, run.streams, run.lexicon, forms_to_avoid(run.lexicon, run.assignment)
+                config,
+                run.streams,
+                run.lexicon,
+                forms_to_avoid(run.lexicon, run.assignment),
+                bank=run.bank,
             )
-        inflect_lexemes(config, run.lexicon, run.assignment)
+        inflect_lexemes(config, run.lexicon, run.assignment, bank=run.bank)
+        # the content words are known now: the split of the words no trained encoder sees
+        assign_word_splits(config, run.streams, run.lexicon)
         # the layers of the first pass do not hold the forms that the assignment added
         run.synthesis = run.frontends = run.embeddings = run.evaluation = None
         return run
@@ -252,6 +275,14 @@ def run_assignment(run: Run, out: str | Path | None = None) -> Run:
     if run.assignment.marked:
         run.lexicon.words = run.lexicon.words + run.assignment.marked
     return run
+
+
+def ensure_bank(config: Config, progress=None):
+    """The word bank of a configuration, made or extended when needed
+    (:func:`semantic_world.wordforms.bank.ensure_bank`)."""
+    from semantic_world.wordforms import bank
+
+    return bank.ensure_bank(config, progress=progress)
 
 
 def __getattr__(name: str):

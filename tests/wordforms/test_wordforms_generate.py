@@ -9,25 +9,28 @@ import numpy as np
 import pytest
 from wordforms_support import needs_cmudict, needs_wordfreq
 
+from semantic_world.wordforms.bank import bank_stream
 from semantic_world.wordforms.config import parse_config
 from semantic_world.wordforms.english import edit_distance, strip_stress
 from semantic_world.wordforms.generate import (
     GenerationError,
     draw_stress,
     draw_syllable_count,
-    generate_lexicon,
+    generate_forms,
     lexicon_distance,
 )
-from semantic_world.wordforms.streams import Streams
 
 pytestmark = [needs_cmudict, needs_wordfreq]
 
 
 def lexicon_for(data, english=None, seed=1):
-    """The lexicon of a configuration. The generator loads the dictionary with the
-    configuration's ``english_min_zipf``; ``english`` is accepted for the stage-1 call sites."""
+    """The forms of a configuration's sound settings, as a bank of ``wordforms.pool`` forms
+    (500 by default) from the content stream of the bank seed ``seed``. The generator loads the
+    dictionary with the configuration's ``english_min_zipf``; ``english`` is accepted for the
+    stage-1 call sites."""
     config = parse_config(data, "test", seed=seed)
-    return generate_lexicon(config, Streams(config.seed).generate)
+    # the generator loads the dictionary of the configuration's settings (cached), as the bank does
+    return generate_forms(config.wordforms, config.wordforms.pool, bank_stream(seed, "content"))
 
 
 @pytest.fixture(scope="module")
@@ -70,7 +73,7 @@ def test_forms_are_distinct_with_min_lexicon_distance_1(default_lexicon):
 
 
 def test_min_lexicon_distance_2_forbids_minimal_pairs(english):
-    lexicon = lexicon_for({"wordforms": {"count": 150, "min_lexicon_distance": 2}}, english)
+    lexicon = lexicon_for({"wordforms": {"pool": 150, "min_lexicon_distance": 2}}, english)
     stripped = [w.stripped for w in lexicon.words]
     for i in range(len(stripped)):
         for j in range(i + 1, len(stripped)):
@@ -80,7 +83,7 @@ def test_min_lexicon_distance_2_forbids_minimal_pairs(english):
 
 
 def test_min_english_distance_2_forbids_english_neighbors(english):
-    lexicon = lexicon_for({"wordforms": {"count": 100, "min_english_distance": 2}}, english)
+    lexicon = lexicon_for({"wordforms": {"pool": 100, "min_english_distance": 2}}, english)
     for w in lexicon.words:
         assert w.english_neighbors == 0
         assert english.neighbors(w.phones).distance >= 2
@@ -88,7 +91,7 @@ def test_min_english_distance_2_forbids_english_neighbors(english):
 
 def test_min_english_distance_3(english):
     lexicon = lexicon_for(
-        {"wordforms": {"count": 30, "min_english_distance": 3, "syllables": {3: 1}}}, english
+        {"wordforms": {"pool": 30, "min_english_distance": 3, "syllables": {3: 1}}}, english
     )
     for w in lexicon.words:
         assert english.neighbors(w.phones).distance >= 3
@@ -96,7 +99,7 @@ def test_min_english_distance_3(english):
 
 @pytest.mark.slow
 def test_syllable_counts_match_the_distribution(english):
-    lexicon = lexicon_for({"wordforms": {"count": 2000}}, english)
+    lexicon = lexicon_for({"wordforms": {"pool": 2000}}, english)
     counts = lexicon.summary()["syllable_counts"]
     for k, p in {1: 0.3, 2: 0.5, 3: 0.2}.items():
         assert abs(counts[k] / 2000 - p) < 0.04, counts
@@ -104,7 +107,7 @@ def test_syllable_counts_match_the_distribution(english):
 
 @pytest.mark.slow
 def test_stress_pattern_matches_the_probability(english):
-    lexicon = lexicon_for({"wordforms": {"count": 1000, "syllables": {2: 0.5, 3: 0.5}}}, english)
+    lexicon = lexicon_for({"wordforms": {"pool": 1000, "syllables": {2: 0.5, 3: 0.5}}}, english)
     initial = sum(w.stress[0] == "1" for w in lexicon.words)
     assert abs(initial / 1000 - 0.8) < 0.05
     three = [w for w in lexicon.words if w.syllable_count == 3 and w.stress[0] != "1"]
@@ -112,31 +115,31 @@ def test_stress_pattern_matches_the_probability(english):
 
 
 def test_same_seed_gives_identical_word_tables(english):
-    a = lexicon_for({"wordforms": {"count": 200}}, english, seed=3)
-    b = lexicon_for({"wordforms": {"count": 200}}, english, seed=3)
+    a = lexicon_for({"wordforms": {"pool": 200}}, english, seed=3)
+    b = lexicon_for({"wordforms": {"pool": 200}}, english, seed=3)
     assert [w.record() for w in a.words] == [w.record() for w in b.words]
-    c = lexicon_for({"wordforms": {"count": 200}}, english, seed=4)
+    c = lexicon_for({"wordforms": {"pool": 200}}, english, seed=4)
     assert [w.arpabet for w in a.words] != [w.arpabet for w in c.words]
 
 
 def test_word_forms_do_not_depend_on_other_settings(english):
-    a = lexicon_for({"wordforms": {"count": 50}}, english)
+    a = lexicon_for({"wordforms": {"pool": 50}}, english)
     b = lexicon_for(
-        {"wordforms": {"count": 50}, "synthesis": {"tokens_per_speaker": 5}, "embeddings": []},
+        {"wordforms": {"pool": 50}, "synthesis": {"tokens_per_speaker": 5}, "embeddings": []},
         english,
     )
     assert [w.arpabet for w in a.words] == [w.arpabet for w in b.words]
 
 
 def test_spellings_are_unique(english):
-    lexicon = lexicon_for({"wordforms": {"count": 300, "syllables": {1: 1}}}, english)
+    lexicon = lexicon_for({"wordforms": {"pool": 300, "syllables": {1: 1}}}, english)
     spellings = [w.spelling for w in lexicon.words]
     assert len(set(spellings)) == len(spellings)
     assert all(s.isalpha() or s[:-1].isalpha() for s in spellings)
 
 
 def test_english_source(english):
-    lexicon = lexicon_for({"wordforms": {"source": "english", "count": 100}}, english)
+    lexicon = lexicon_for({"wordforms": {"source": "english", "pool": 100}}, english)
     assert lexicon.summary()["real_words"] == 100
     for w in lexicon.words:
         assert w.real_word and w.english_word
@@ -152,7 +155,7 @@ def test_english_source(english):
 
 def test_mixed_source(english):
     lexicon = lexicon_for(
-        {"wordforms": {"source": "mixed", "count": 40, "mixed_proportion_english": 0.25}}, english
+        {"wordforms": {"source": "mixed", "pool": 40, "mixed_proportion_english": 0.25}}, english
     )
     assert lexicon.summary()["real_words"] == 10
     real = [w for w in lexicon.words if w.real_word]
@@ -166,7 +169,7 @@ def test_mixed_source(english):
 
 def test_real_words_allowed_when_not_excluded(english):
     lexicon = lexicon_for(
-        {"wordforms": {"count": 300, "exclude_real_words": False, "syllables": {1: 1}}}, english
+        {"wordforms": {"pool": 300, "exclude_real_words": False, "syllables": {1: 1}}}, english
     )
     assert lexicon.rejections.english == 0
     assert any(english.is_pronunciation(w.phones) for w in lexicon.words)
@@ -176,7 +179,7 @@ def test_real_words_allowed_when_not_excluded(english):
 def test_impossible_configuration_reports_what_to_loosen(english):
     with pytest.raises(GenerationError, match="min_lexicon_distance"):
         lexicon_for(
-            {"wordforms": {"count": 400, "syllables": {1: 1}, "min_lexicon_distance": 4}}, english
+            {"wordforms": {"pool": 400, "syllables": {1: 1}, "min_lexicon_distance": 4}}, english
         )
 
 
@@ -229,17 +232,17 @@ def test_real_words_are_rejected_against_the_whole_dictionary(default_lexicon, e
 
 
 def test_a_higher_threshold_changes_the_words():
-    a = lexicon_for({"wordforms": {"count": 50}})
-    b = lexicon_for({"wordforms": {"count": 50, "english_min_zipf": 4.5}})
+    a = lexicon_for({"wordforms": {"pool": 50}})
+    b = lexicon_for({"wordforms": {"pool": 50, "english_min_zipf": 4.5}})
     assert [w.arpabet for w in a.words] != [w.arpabet for w in b.words]
 
 
 def test_real_words_are_drawn_from_the_common_words(common_english):
-    lexicon = lexicon_for({"wordforms": {"source": "english", "count": 200}})
+    lexicon = lexicon_for({"wordforms": {"source": "english", "pool": 200}})
     assert all(
         w.real_word and w.english_word in common_english.pattern_words for w in lexicon.words
     )
-    mixed = lexicon_for({"wordforms": {"source": "mixed", "count": 60}})
+    mixed = lexicon_for({"wordforms": {"source": "mixed", "pool": 60}})
     real = [w for w in mixed.words if w.real_word]
     assert len(real) == 30
     assert all(w.english_word in common_english.pattern_words for w in real)
@@ -247,7 +250,7 @@ def test_real_words_are_drawn_from_the_common_words(common_english):
 
 def test_real_words_come_from_the_whole_dictionary_without_a_threshold(common_english):
     lexicon = lexicon_for(
-        {"wordforms": {"source": "english", "count": 200, "english_min_zipf": None}}
+        {"wordforms": {"source": "english", "pool": 200, "english_min_zipf": None}}
     )
     assert any(w.english_word not in common_english.pattern_words for w in lexicon.words)
 
@@ -257,7 +260,7 @@ def test_no_pseudoword_is_spelled_like_a_common_word(common_english):
     from semantic_world.wordforms.spelling import Speller
 
     speller = Speller.load()
-    lexicon = lexicon_for({"wordforms": {"count": 1500}}, seed=2)
+    lexicon = lexicon_for({"wordforms": {"pool": 1500}}, seed=2)
     assert not any(w.spelling in common_english.pattern_words for w in lexicon.words)
     # some words needed the next-best spelling, and most did not
     moved = [w for w in lexicon.words if speller.spell(w.phones) in common_english.pattern_words]

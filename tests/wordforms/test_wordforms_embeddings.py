@@ -340,7 +340,7 @@ def test_pair_sets_split_the_pairs_into_three_conditions():
 
 
 def test_phonological_fidelity_and_edit_distances(tmp_path):
-    words = run_forms(espeak_only(tmp_path, count=12)).lexicon.words
+    words = run_forms(espeak_only(tmp_path, pool=12)).lexicon.words
     matrix = edit_distance_matrix(words)
     assert matrix.shape == (12, 12) and np.array_equal(matrix, matrix.T)
     assert (np.diag(matrix) == 0).all() and matrix[np.triu_indices(12, 1)].min() >= 1
@@ -430,7 +430,7 @@ def test_evaluation_sample():
 
 
 def test_evaluation_table_is_above_chance(tmp_path):
-    run, _ = embed_run(tmp_path, count=10)
+    run, _ = embed_run(tmp_path, pool=10)
     table = evaluate_embeddings(run.embeddings, run.lexicon.words, run.synthesis, run.streams.eval)
     table = plain_rows(table)
     assert table.columns == list(EVAL_COLUMNS) and table.height == 2
@@ -465,7 +465,7 @@ def test_evaluation_table_is_above_chance(tmp_path):
 
 
 def test_evaluation_with_and_without_the_long_synthesis_words(tmp_path):
-    run, _ = embed_run(tmp_path, count=10)
+    run, _ = embed_run(tmp_path, pool=10)
     words = run.lexicon.words
     plain = evaluate_embeddings(run.embeddings, words, run.synthesis, np.random.default_rng(0))
     plain = plain_rows(plain)
@@ -473,7 +473,9 @@ def test_evaluation_with_and_without_the_long_synthesis_words(tmp_path):
     for word in words:
         word.long_synthesis = word.label in ("WORD.2", "WORD.7")
     table = evaluate_embeddings(run.embeddings, words, run.synthesis, np.random.default_rng(0))
-    table = plain_rows(table)
+    # both word sets, for all words and without talker normalization (plain_rows keeps the
+    # set of all words only)
+    table = table.filter(~pl.col("talker_normalized") & (pl.col("word_split") == "all"))
     assert table.height == 4
     assert table["word_set"].to_list() == ["all", "without_long_synthesis"] * 2
     everything = table.filter(pl.col("word_set") == "all")
@@ -505,7 +507,7 @@ def test_evaluation_with_and_without_the_long_synthesis_words(tmp_path):
 
 def test_neighbor_auc_in_the_table(tmp_path):
     # one-syllable words with minimal pairs, so that some words have a neighbor at distance 1
-    run, _ = embed_run(tmp_path, count=40, syllables={1: 1})
+    run, _ = embed_run(tmp_path, pool=40, syllables={1: 1})
     matrix = edit_distance_matrix(run.lexicon.words)
     with_neighbor = int(((matrix == 1).any(axis=1) & (matrix >= 3).any(axis=1)).sum())
     assert with_neighbor > 0
@@ -642,7 +644,7 @@ HUBERT = {"name": "hubert", "encoder": "pretrained", "model": "facebook/hubert-b
 
 
 def hubert_run(tmp_path, **settings):
-    run, engine = stand_in_run(tmp_path, embeddings=[{**HUBERT, **settings}], count=4)
+    run, engine = stand_in_run(tmp_path, embeddings=[{**HUBERT, **settings}], pool=4)
     data = run.config.resolved()
     data["device"] = "cpu"
     run.config = parse_config(data, "stand_in")
@@ -835,7 +837,7 @@ def test_load_meanings(tmp_path):
 
 
 def test_arbitrary_assignment(tmp_path):
-    words = run_forms(espeak_only(tmp_path, count=12)).lexicon.words
+    words = run_forms(espeak_only(tmp_path, pool=12)).lexicon.words
     ids, features = load_meanings(meanings_file(tmp_path, count=8))
     first = assign_arbitrary(words, ids, features, np.random.default_rng(3))
     assert first.meanings == ids and len(first.words) == 8
@@ -859,12 +861,12 @@ def test_arbitrary_assignment(tmp_path):
         for s in range(40)
     ]
     assert abs(np.mean(values)) < 0.1
-    with pytest.raises(AssignmentError, match="raise wordforms.count"):
+    with pytest.raises(AssignmentError, match="raise wordforms.pool"):
         assign_arbitrary(words[:5], ids, features, np.random.default_rng(0))
 
 
 def test_assign_command_writes_the_lexicon(tmp_path, capsys):
-    data = espeak_only(tmp_path, count=9).resolved()
+    data = espeak_only(tmp_path, pool=9).resolved()
     data["assignment"] = {"mode": "arbitrary", "meanings": str(meanings_file(tmp_path, count=6))}
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(data))
@@ -889,7 +891,7 @@ def test_assign_command_writes_the_lexicon(tmp_path, capsys):
     data["assignment"]["meanings"] = str(meanings_file(tmp_path, count=30))
     path.write_text(yaml.safe_dump(data))
     assert main(["assign", str(path), "--out", str(out)]) == 1
-    assert "raise wordforms.count" in capsys.readouterr().err
+    assert "raise wordforms.pool" in capsys.readouterr().err
     # without a meanings table nothing is assigned
     data["assignment"]["meanings"] = None
     path.write_text(yaml.safe_dump(data))

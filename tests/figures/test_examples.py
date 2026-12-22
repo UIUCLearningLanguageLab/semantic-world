@@ -72,6 +72,7 @@ def rendered(unrendered: Path, tmp_path_factory: pytest.TempPathFactory) -> Path
     folder = Path(shutil.copytree(unrendered, root / "corpus"))
     data = yaml.safe_load((REPO / "data/wordforms/corpus_tiny.yaml").read_text(encoding="utf-8"))
     data["request"] = str(folder / REQUEST_FILE)
+    data["bank"] = {"count": 300, "seed": 1}  # a test bank, not the 10,000 forms of the run's
     data.setdefault("synthesis", {})["cache_dir"] = str(root / "cache")
     forms = run_forms(parse_config(data, "corpus_tiny", seed=1)).write(root / "forms")
     render(folder, forms)

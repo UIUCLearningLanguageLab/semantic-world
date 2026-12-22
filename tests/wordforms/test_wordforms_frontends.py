@@ -271,6 +271,8 @@ def test_the_index_recovers_every_token_exactly(synthesis, tmp_path):
             "channels": frames.shape[1],
             "frame_rate": 100.0,
             "reused": False,
+            "computed": 36,
+            "read_from_cache": 0,
         }
 
 
@@ -293,7 +295,7 @@ def test_a_stored_front_end_is_reused_until_something_changes(synthesis, tmp_pat
     fourth = write_frontend(logmel, result, folder)
     assert not fourth.reused and (folder / "frames.npy").read_bytes() == data
     # other audio: computed again
-    other_config = espeak_only(tmp_path / "other", count=7)
+    other_config = espeak_only(tmp_path / "other", pool=7)
     other_run = run_forms(other_config)
     other = synthesize_lexicon(
         other_config,

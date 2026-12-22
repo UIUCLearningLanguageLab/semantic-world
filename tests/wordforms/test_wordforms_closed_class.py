@@ -3,8 +3,8 @@ kind."""
 
 from __future__ import annotations
 
-import hashlib
-from pathlib import Path
+import math
+import re
 
 import numpy as np
 import polars as pl
@@ -13,7 +13,6 @@ import yaml
 from test_wordforms_embeddings import WordEngine
 from wordforms_support import (
     DATA,
-    FIXTURES,
     needs_audio,
     needs_cmudict,
     needs_wordfreq,
@@ -57,7 +56,14 @@ INFLECT_ALL = [{"words": "all", "affixes": ["PLURAL", "PAST", "PROGRESSIVE"]}]
 def config_with(closed_class, count: int = 20, seed: int = 1, **extra):
     """A configuration of ``count`` content words with the given closed-class section."""
     return parse_config(
-        {"wordforms": {"count": count}, "closed_class": closed_class, **extra}, "test", seed=seed
+        {
+            "bank": {"count": max(count, 200)},
+            "wordforms": {"pool": count},
+            "closed_class": closed_class,
+            **extra,
+        },
+        "test",
+        seed=seed,
     )
 
 
@@ -291,12 +297,60 @@ def test_function_words_meet_every_rule(common_english):
                 if a is not b:
                     assert edit_distance(a.stripped, b.stripped) >= 2
         report = run.lexicon.closed_class["function_words"]
+        assert report["source"] == "bank"
         assert report["count"] == 15 and sum(report["shapes"].values()) == 15
-        assert report["candidates"]["CVC"]["not_content_words"] > 1000
+        # the forms are the bank's short forms, in the bank's order within each class
+        assert [w.bank_form for w in function] == list(report["bank_forms"].values())
+        assert all(form.startswith("SHORTFORM.") for form in report["bank_forms"].values())
         # the most frequent half (8 of 15) have two phonemes
         assert report["two_phoneme_words"] == 8
         assert all(len(w.phones) == 2 for w in function[:8])
         assert any(len(w.phones) == 3 for w in function)
+
+
+def test_a_function_word_beyond_the_two_phoneme_class_has_its_long_form_alone():
+    """The two-phoneme class is small (its forms, two phonemes apart, pair consonants with
+    vowels), and the bank holds every form of it the rules allow. A request with more function
+    words than that gives every word a long form, and a short form to as many words as the
+    class holds, in frequency order; a word with no short form left uses its long form whatever
+    its frequency, and the report names it. The words before it keep their pairs."""
+    glosses = [f"g{i}" for i in range(1, 31)]
+    run = run_forms(config_with({"function_words": {"glosses": glosses}}))
+    bank = run.bank
+    allowed = bank.summary["short_forms"]["two_phoneme_allowed"]
+    assert allowed == len(bank.two_phoneme()) < len(glosses)
+    report = run.lexicon.closed_class["function_words"]
+    function = forms_of(run, "function")
+    assert [w.gloss for w in function] == glosses and report["count"] == 30
+    without = report["without_a_short_form"]
+    assert without and set(without) <= set(glosses)
+    other = {w.stripped for w in run.lexicon.words if w.kind != "function"}
+    free = [c for c in bank.two_phoneme() if c.stripped not in other]
+    with_short = [g for g in glosses if report["pairs"][g]["short"] is not None]
+    # every two-phoneme form the run does not hold otherwise went to a function word
+    assert len(with_short) == len(free) and len(with_short) + len(without) == 30
+    assert sorted(report["pairs"][g]["short"] for g in with_short) == sorted(c.label for c in free)
+    half = math.ceil(len(glosses) / 2)
+    for index, word in enumerate(function):
+        pair = report["pairs"][word.gloss]
+        assert pair["long"] is not None and len(bank_form(bank, pair["long"]).phones) == 3
+        if word.gloss in without:
+            assert pair["short"] is None and pair["used"] == "long" and len(word.phones) == 3
+        else:
+            assert pair["used"] == ("short" if index < half else "long")
+            assert word.bank_form == pair[pair["used"]]
+    # the first fifteen glosses alone give the same pairs
+    fewer = run_forms(config_with({"function_words": {"glosses": glosses[:15]}}))
+    pairs = fewer.lexicon.closed_class["function_words"]["pairs"]
+    for gloss in glosses[:15]:
+        assert {k: pairs[gloss][k] for k in ("short", "long")} == {
+            k: report["pairs"][gloss][k] for k in ("short", "long")
+        }
+    assert fewer.lexicon.closed_class["function_words"]["without_a_short_form"] == []
+
+
+def bank_form(bank, label: str):
+    return next(w for w in bank.short_forms if w.label == label)
 
 
 def test_function_words_use_the_common_word_counts_only_through_their_shape():
@@ -315,18 +369,24 @@ def test_min_distance_between_function_words():
         for b in function[i + 1 :]
     ]
     assert min(distances) >= 1
-    with pytest.raises(GenerationError, match="every shape is used up"):
+    # two-phoneme forms are at most two phonemes apart, so a distance of 4 leaves the bank one
+    with pytest.raises(GenerationError, match="no short form of the bank is left"):
         run_forms(config_with({"function_words": {"min_distance": 4, "shapes": {"CV": 1}}}))
 
 
 def test_adding_a_gloss_keeps_the_earlier_function_words():
+    # each function word's pair of forms is keyed to its gloss (WF.53), so a gloss added at the
+    # end changes none before it; which form of its pair a word uses follows the most frequent
+    # half (rounded up), and 3 and 4 glosses both give two of them two-phoneme forms
     short = forms_of(
-        run_forms(config_with({"function_words": {"glosses": ["a", "the"]}})), "function"
-    )
-    long = forms_of(
         run_forms(config_with({"function_words": {"glosses": ["a", "the", "of"]}})), "function"
     )
-    assert [w.arpabet for w in long[:2]] == [w.arpabet for w in short]
+    long = forms_of(
+        run_forms(config_with({"function_words": {"glosses": ["a", "the", "of", "in"]}})),
+        "function",
+    )
+    assert [w.arpabet for w in long[:3]] == [w.arpabet for w in short]
+    assert [len(w.phones) for w in long] == [2, 2, 3, 3]
     # the affixes do not change either, and a request without function words is allowed
     none = run_forms(config_with({"function_words": {"glosses": []}}))
     assert forms_of(none, "function") == []
@@ -362,18 +422,25 @@ def test_affixes_have_an_allowed_shape_and_are_distinct():
                 ],
                 "shapes": {"C": 1, "VC": 1, "V": 1},
             }
-        }
+        },
+        bank={"count": 200, "affixes": {"suffixes": 3, "prefixes": 2}},
     )
     for seed in (1, 2, 3):
         affixes = run_forms(config.with_seed(seed)).lexicon.affixes
-        assert [a.label for a in affixes] == [f"AFFIX.{i}" for i in range(1, 6)]
+        # the labels are the bank's: AFFIX.1 to AFFIX.3 are its suffixes, PREFIX.1 and 2 its
+        # prefixes, and each gloss takes one of its position by a draw keyed to the gloss
+        labels = ["AFFIX.1", "AFFIX.2", "AFFIX.3", "PREFIX.1", "PREFIX.2"]
+        assert sorted(a.label for a in affixes) == labels
         assert [a.gloss for a in affixes] == ["A", "B", "C", "D", "E"]
         assert [a.position for a in affixes] == ["suffix", "prefix", "suffix", "prefix", "suffix"]
         for affix in affixes:
             assert affix.shape in AFFIX_SHAPES
             assert all(stress_of(p) == 0 for p in affix.phones if is_vowel(p))
             assert affix.ipa
-        assert len({a.phones for a in affixes}) == 5
+        # distinct within each position (the two positions come from streams of their own)
+        for position in ("suffix", "prefix"):
+            same = [a.phones for a in affixes if a.position == position]
+            assert len(set(same)) == len(same)
 
 
 def test_joining_with_a_schwa_or_a_glide():
@@ -455,9 +522,12 @@ def test_inflected_forms_pass_the_check_and_take_a_schwa_exactly_where_the_join_
             assert not common_english.phonotactic(join(stem.phones, affix))
             assert not common_english.phonotactic(join(stem.phones, affix, "glide"))
             assert not common_english.phonotactic(join(stem.phones, affix, "schwa"))
-        # in word order, then affix order
+        # in word order, then the order of the affixes in the run (the request's order)
+        order = {a.label: i for i, a in enumerate(run.lexicon.affixes)}
         labels = [w.label for w in inflected]
-        assert labels == sorted(labels, key=lambda s: (int(s.split(".")[1]), s.split(".")[3]))
+        assert labels == sorted(
+            labels, key=lambda s: (int(s.split(".")[1]), order[s.split(".", 2)[2]])
+        )
 
 
 def test_a_prefix_goes_before_the_stem(common_english):
@@ -465,10 +535,12 @@ def test_a_prefix_goes_before_the_stem(common_english):
         {
             "affixes": {"items": [{"gloss": "UN", "position": "prefix"}]},
             "inflect": [{"words": "all", "affixes": ["UN"]}],
-        }
+        },
+        bank={"count": 200, "affixes": {"suffixes": 0, "prefixes": 1}},
     )
     run = run_forms(config)
     affix = run.lexicon.affixes[0]
+    assert affix.position == "prefix" and affix.gloss == "UN"
     content = {w.label: w for w in forms_of(run, "content")}
     inflected = forms_of(run, "inflected")
     assert inflected
@@ -492,7 +564,12 @@ def test_inflect_entries_choose_words_and_affixes():
     pairs = {(w.stem, w.affix) for w in inflected} | {
         (s["stem"], s["affix"]) for s in run.lexicon.closed_class["inflected"]["skipped"]
     }
-    assert pairs == {("WORD.1", "AFFIX.1"), ("WORD.1", "AFFIX.2"), ("WORD.3", "AFFIX.2")}
+    label = {a.gloss: a.label for a in run.lexicon.affixes}  # the bank's labels
+    assert pairs == {
+        ("WORD.1", label["PLURAL"]),
+        ("WORD.1", label["PAST"]),
+        ("WORD.3", label["PAST"]),
+    }
     assert run.lexicon.closed_class["inflected"]["requested"] == 3
     none = run_forms(config_with({"inflect": [{"words": "none", "affixes": ["PAST"]}]}))
     assert forms_of(none, "inflected") == []
@@ -530,35 +607,10 @@ def test_closed_class_forms_change_no_content_word():
     assert off.lexicon.summary() == {
         k: v for k, v in on.lexicon.summary().items() if k != "closed_class"
     }
-    # the closed-class forms come from their own stream
-    assert on.streams.seed("closed_class") != on.streams.seed("generate")
-
-
-@pytest.mark.slow
-def test_content_words_are_the_stage_4_words():
-    """With the inflections kept among the pattern words, the content words of the tiny and
-    default configurations are the stage 4 words."""
-    from semantic_world.wordforms.io import words_frame
-
-    stored = (FIXTURES / "tiny_words_stage4.csv").read_bytes()
-    columns = stored.split(b"\n", 1)[0].decode().split(",")
-
-    def content_csv(config) -> bytes:
-        data = yaml.safe_load(Path(config).read_text())
-        data["wordforms"]["exclude_inflections"] = False
-        frame = words_frame(run_forms(parse_config(data, "stage4")).lexicon)
-        return (
-            frame.filter(pl.col("kind") == "content")
-            .select(columns)
-            .write_csv(float_precision=6)
-            .encode()
-        )
-
-    assert content_csv(DATA / "tiny.yaml") == stored
-    digest = hashlib.sha256(content_csv(DATA / "default.yaml")).hexdigest()
-    # the digest of the stage-4 table with the labels of stage a6; mapped back to the old
-    # labels, the table hashes to 1702284f9b737ee8e8cf78b3238983176f0d6da145872e18426d07998a66eb68
-    assert digest == "ab33066882476395e97894986f2791c356ab3114a75da231f36bce9ddcce3d4d"
+    # the content words are the bank's first forms, with or without the closed class (the
+    # bank's table counts a form's neighbors over the whole bank, the run over its own words)
+    assert [w.arpabet for w in off.lexicon.words] == [w.arpabet for w in on.bank.words[:25]]
+    assert [w.label for w in off.lexicon.words] == [w.label for w in on.bank.words[:25]]
 
 
 def stand_in_run(tmp_path, closed_class, count: int = 8) -> Run:
@@ -567,7 +619,7 @@ def stand_in_run(tmp_path, closed_class, count: int = 8) -> Run:
     config = parse_config(
         {
             "name": "closed_test",
-            "wordforms": {"count": count},
+            "wordforms": {"pool": count},
             "synthesis": {
                 "cache_dir": str(tmp_path / "cache"),
                 "tokens_per_speaker": 2,
@@ -695,7 +747,8 @@ def test_forms_command_writes_closed_class_forms(tmp_path, capsys):
     assert words.filter(pl.col("kind") != "inflected")["join"].null_count() == 35
     affixes = pl.read_csv(out / "affixes.csv")
     assert affixes.columns == list(AFFIX_COLUMNS)
-    assert affixes["label"].to_list() == ["AFFIX.1", "AFFIX.2", "AFFIX.3"]
+    labels = affixes["label"].to_list()  # the bank's labels, one per gloss
+    assert len(set(labels)) == 3 and all(re.fullmatch(r"AFFIX\.\d+", s) for s in labels)
     assert affixes["gloss"].to_list() == ["PLURAL", "PAST", "PROGRESSIVE"]
     assert affixes["position"].to_list() == ["suffix"] * 3
     summary = yaml.safe_load((out / "summary.yaml").read_text())
@@ -727,14 +780,15 @@ def test_closed_class_null_writes_the_columns_but_no_affix_table(tmp_path):
     assert "closed_class" not in yaml.safe_load((out / "summary.yaml").read_text())
 
 
-def test_add_closed_class_to_a_lexicon_by_hand():
+def test_add_closed_class_to_a_lexicon_by_hand(common_english):
     config = config_with({"inflect": INFLECT_ALL}, count=5)
-    from semantic_world.wordforms.generate import generate_lexicon
+    from semantic_world.wordforms.bank import bank_lexicon, ensure_bank, pool_words
 
     streams = Streams(config.seed)
-    lexicon = generate_lexicon(config, streams.generate)
+    bank = ensure_bank(config, common_english)
+    lexicon = bank_lexicon(bank, pool_words(bank, config))
     assert lexicon.closed_class is None and lexicon.affixes == []
-    add_closed_class(config, streams, lexicon)
+    add_closed_class(config, streams, lexicon, common_english, bank)
     assert len(lexicon.content) == 5 and len(lexicon.affixes) == 3
     assert len(lexicon.words) == 5 + 15 + lexicon.closed_class["inflected"]["made"]
     token_words, _, _ = token_layout(lexicon.words, type("S", (), {"speakers": [], "tokens": []})())
@@ -751,7 +805,6 @@ def test_function_words_may_sound_like_rare_dictionary_words_but_not_common_ones
     function = forms_of(run, "function")
     report = run.lexicon.closed_class
     # the rules reject common words only, and the summary lists the rare homophones
-    assert report["function_words"]["candidates"]["CV"]["not_common_english_words"] > 30
     for word in function:
         assert not common_english.is_common_pronunciation(word.phones)
     rare = {label for label in report["english_words"] if label.startswith("FUNCWORD.")}
@@ -770,20 +823,33 @@ def test_the_frequent_half_gets_two_phonemes_even_with_a_cvc_weight():
 
 
 def test_an_affix_that_too_many_stems_cannot_take_is_rejected(common_english):
+    from semantic_world.wordforms.bank import AFFIX_STEMS, bank_stream
     from semantic_world.wordforms.closed_class import skipped_share
+    from semantic_world.wordforms.generate import generate_forms
 
     run = run_forms(config_with({"inflect": INFLECT_ALL}, count=60))
-    content = forms_of(run, "content")
-    report = run.lexicon.closed_class["affixes"]
+    # since stage wb the rule is measured over the bank's fixed sample of pseudowords, so the
+    # affixes depend on the sound system alone; the bank's summary reports the draws
+    config = run.config
+    stems = generate_forms(
+        config.wordforms,
+        AFFIX_STEMS,
+        bank_stream(config.bank.seed, "affix_stems"),
+        common_english,
+        statistics=False,
+    ).words
+    assert len(stems) == AFFIX_STEMS
+    report = run.bank.summary["affixes"]
     assert report["max_skipped"] == 0.1
     assert sum(report["candidates_rejected_for_skipped_stems"].values()) > 0
-    for affix in run.lexicon.affixes:
-        assert skipped_share(common_english, affix.phones, "suffix", content, True) <= 0.1
+    assert run.lexicon.closed_class["affixes"]["source"] == "bank"
+    for affix in run.bank.affixes:
+        assert skipped_share(common_english, affix.phones, "suffix", stems, True) <= 0.1
     # NG cannot follow most stems, so it is never drawn as a suffix
-    assert skipped_share(common_english, ("NG",), "suffix", content, True) > 0.1
-    assert all(a.phones != ("NG",) for a in run.lexicon.affixes)
+    assert skipped_share(common_english, ("NG",), "suffix", stems, True) > 0.1
+    assert all(a.phones != ("NG",) for a in run.bank.affixes)
     loose = run_forms(config_with({"affixes": {"max_skipped": 1.0}}, count=60))
-    rejected = loose.lexicon.closed_class["affixes"]["candidates_rejected_for_skipped_stems"]
+    rejected = loose.bank.summary["affixes"]["candidates_rejected_for_skipped_stems"]
     assert sum(rejected.values()) == 0
 
 
@@ -921,10 +987,12 @@ def test_the_glide_repair_in_a_run(common_english):
 
     config = config_with(
         {
-            "affixes": {"items": [{"gloss": "A"}], "shapes": {"V": 1}},
+            # over the bank's sample of stems the schwa is skipped by a little over 10%
+            "affixes": {"items": [{"gloss": "A"}], "shapes": {"V": 1}, "max_skipped": 0.15},
             "inflect": [{"words": "all", "affixes": ["A"]}],
         },
         count=200,
+        bank={"count": 200, "affixes": {"suffixes": 1, "prefixes": 0}},
     )
     run = run_forms(config)
     affix = run.lexicon.affixes[0]
@@ -939,8 +1007,17 @@ def test_the_glide_repair_in_a_run(common_english):
         assert form.phones == stem.phones + (expected,) + affix.phones
         assert form.spelling.startswith(stem.spelling)
     assert run.lexicon.closed_class["inflected"]["joins"]["glide"] == len(glided)
-    # the glide lets some VC suffix candidates pass the 10% rule
-    stems = list(content.values())
+    # the glide lets a VC suffix candidate pass the 10% rule over the bank's sample of stems
+    from semantic_world.wordforms.bank import AFFIX_STEMS, bank_stream
+    from semantic_world.wordforms.generate import generate_forms
+
+    stems = generate_forms(
+        config.wordforms,
+        AFFIX_STEMS,
+        bank_stream(config.bank.seed, "affix_stems"),
+        common_english,
+        statistics=False,
+    ).words
     passing = [
         p
         for p, _ in affix_candidates(common_english, "VC", "suffix")

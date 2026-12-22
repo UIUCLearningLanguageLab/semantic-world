@@ -36,7 +36,7 @@ from semantic_world.wordforms.config import (
     load_config,
 )
 from semantic_world.wordforms.encoders.fixed import FixedEncoder, Projection, fit_pca
-from semantic_world.wordforms.frontends import FrontendStore, make_frontends
+from semantic_world.wordforms.frontends import FrontendStore, cached_array, make_frontends
 from semantic_world.wordforms.generate import WordForm
 from semantic_world.wordforms.labels import token_number
 from semantic_world.wordforms.synth import Synthesis
@@ -86,6 +86,9 @@ class EmbeddingStore:
     def summary(self) -> dict[str, Any]:
         keys = ("encoder", "pretrained", "dims", "tokens", "words")
         summary = {**{k: self.meta[k] for k in keys}, "reused": self.reused}
+        for key in ("computed", "read_from_cache"):
+            if key in self.meta:
+                summary[key] = self.meta[key]
         if "training" in self.meta:
             summary["training"] = self.meta["training"]
         return summary
@@ -167,6 +170,27 @@ def fingerprint(embedding: EmbeddingConfig, synthesis: Synthesis, extra: dict[st
     for token in synthesis.tokens:
         digest.update(f"{token.label}:{token.sha256}:{held_out[token.speaker]}\n".encode())
     return digest.hexdigest()
+
+
+PRETRAINED_CACHE = "pretrained"
+"""The folder of the per-token cache of pretrained embeddings under the audio cache's version
+folder: ``<cache_dir>/v2/pretrained/<settings hash>/<sha[:2]>/<sha>.npy``, the pooled vector of
+the configured layer of each clip, keyed by the SHA-256 of the clip's audio (stage wb of phase
+(d)). The settings are the model, its revision, the pooling, the layer, and the sample rate."""
+
+
+def pretrained_cache_folder(
+    cache_dir: str | Path, provenance: dict[str, Any], embedding: EmbeddingConfig, sample_rate: int
+) -> Path:
+    settings = {
+        "model": provenance.get("model", embedding.model),
+        "revision": provenance.get("revision"),
+        "pooling": embedding.pooling,
+        "layer": embedding.layer,
+        "sample_rate": sample_rate,
+    }
+    digest = hashlib.sha256(json.dumps(settings, sort_keys=True).encode("utf-8"))
+    return Path(cache_dir) / "v2" / PRETRAINED_CACHE / digest.hexdigest()[:16]
 
 
 def compute_embedding(
@@ -324,12 +348,28 @@ def compute_embedding(
                 dtype=np.float32,
                 shape=(count, encoder.layers, encoder.dims),
             )
+        # The configured layer's pooled vector of each token is cached per clip beside the
+        # audio cache (stage wb): a later run with the same model, layer, and pooling reads it.
+        # A run that stores every layer computes them all, and fills the cache as it goes.
+        cache = pretrained_cache_folder(
+            synthesis.cache_dir, encoder.provenance(), embedding, config.synthesis.sample_rate
+        )
         tokens = np.zeros((count, encoder.dims), dtype=np.float32)
+        computed = cached = 0
         for i, token in enumerate(synthesis.tokens):
-            pooled = encoder.all_layers(synthesis.audio(token))
-            tokens[i] = pooled[embedding.layer]
-            if layers is not None:
+            path = cache / token.sha256[:2] / f"{token.sha256}.npy"
+            if layers is None:
+                vector, hit = cached_array(
+                    path,
+                    lambda token=token: encoder.all_layers(synthesis.audio(token))[embedding.layer],
+                )
+            else:
+                pooled = encoder.all_layers(synthesis.audio(token))
                 layers[i] = pooled
+                vector, hit = cached_array(path, lambda pooled=pooled: pooled[embedding.layer])
+            tokens[i] = vector
+            cached += hit
+            computed += not hit
             if progress is not None:
                 progress(i + 1, count)
         if layers is not None:
@@ -340,6 +380,8 @@ def compute_embedding(
         meta["layer"] = embedding.layer
         meta["layers_stored"] = keep_layers
         meta["device"] = encoder.device
+        meta["computed"] = computed
+        meta["read_from_cache"] = cached
     tokens = np.ascontiguousarray(tokens, dtype=np.float32)
     (folder / "speaker_means.npy").unlink(missing_ok=True)
     if embedding.talker_normalization:

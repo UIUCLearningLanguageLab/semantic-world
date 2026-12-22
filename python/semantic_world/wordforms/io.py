@@ -1,8 +1,9 @@
 """Writing the output folder of a run.
 
 A run writes one folder, by default ``runs/wordforms/<name>_seed<seed>/``. Stage 1 writes
-``config.yaml`` (the resolved configuration with provenance) and ``words.csv``, and
-``affixes.csv`` when the run has closed-class forms. Stage 2 adds
+``config.yaml`` (the resolved configuration with provenance, the word bank's identity among it)
+and ``words.csv`` (with ``bank_form``, the bank form each form came from), and ``affixes.csv``
+when the run has closed-class forms. Stage 2 adds
 ``speakers.csv`` and ``tokens.csv``; the audio itself stays in the shared cache. Real numbers are
 written with 6 decimal places, and the same configuration, seed, and cache give byte-identical
 files, apart from the provenance in ``config.yaml``.
@@ -45,6 +46,7 @@ WORD_COLUMNS = (
     "join",
     "weak_forms",
     "split",
+    "bank_form",
 )
 AFFIX_COLUMNS = ("label", "gloss", "position", "arpabet", "ipa")
 SPEAKER_COLUMNS = ("label", "engine", "voice", "speaker_id", "variant", "pitch", "rate", "split")
@@ -124,23 +126,34 @@ def package_versions(names: tuple[str, ...] = PACKAGES) -> dict[str, str | None]
     return versions
 
 
-def provenance(streams: Streams, models: dict[str, Any] | None = None) -> dict[str, Any]:
+def provenance(
+    streams: Streams,
+    models: dict[str, Any] | None = None,
+    bank: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """``bank`` is the word bank's record (its identity, folder, and counts)."""
     commit, dirty = git_commit()
     return {
         "git_commit": commit,
         "git_dirty": dirty,
         "packages": package_versions(),
         "models": models or {},
+        "bank": bank or {},
         "stream_seeds": streams.seeds(),
     }
 
 
 def write_config(
-    config: Config, streams: Streams, path: Path, models: dict[str, Any] | None = None
+    config: Config,
+    streams: Streams,
+    path: Path,
+    models: dict[str, Any] | None = None,
+    bank: dict[str, Any] | None = None,
 ) -> None:
-    """``models`` names every model used, with its version or file hash."""
+    """``models`` names every model used, with its version or file hash, and ``bank`` is the
+    word bank's record."""
     data = config.resolved()
-    data["provenance"] = provenance(streams, models)
+    data["provenance"] = provenance(streams, models, bank)
     path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
 
@@ -158,6 +171,7 @@ def words_frame(lexicon: Lexicon, pos: bool = False) -> pl.DataFrame:
             "affix": pl.String,
             "join": pl.String,
             "weak_forms": pl.String,
+            "bank_form": pl.String,
             "pos": pl.String,
         },
     )

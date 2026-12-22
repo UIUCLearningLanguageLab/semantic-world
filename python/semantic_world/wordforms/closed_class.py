@@ -8,7 +8,7 @@ forms").
   its rime are drawn from the counts that a stressed monosyllabic content word uses, restricted
   to single consonants. A form is never a common English word, never a content word, passes the
   phonotactic check, and lies at least ``min_distance`` from every other function word. The
-  glosses come in order of frequency, and the most frequent half get two-phoneme shapes. With
+  glosses come in order of frequency, and the most frequent half use two-phoneme shapes. With
   ``source: english``, each gloss takes its English citation pronunciation instead, and the
   dictionary's other pronunciations are recorded as its weak forms.
 - An **affix** is a bound form of shape C, VC, or V, with an unstressed vowel. A suffix is drawn
@@ -22,13 +22,25 @@ forms").
   a vowel and a vowel, and otherwise an unstressed schwa goes between the two. A pair that fails
   even then, or whose form is a common English word, is skipped and reported.
 
-Every draw comes from the ``wordforms:closed_class`` stream, so closed-class forms never change a
-content word. A shape with no form left is drawn again from the other shapes, and the summary
-records each time that happens.
+Since stage wb of phase (d) the closed-class forms come from the word bank
+(``docs/specs/WORD_BANK.md``, :mod:`semantic_world.wordforms.bank`): the generators here make
+the bank's affixes and short forms once per sound system, and a run takes its affixes from the
+bank by a draw keyed to each gloss (``assign:affix:<gloss>``), and its function words as pairs
+of short forms, a two-phoneme and a three-phoneme form each by a draw keyed to the gloss
+(``assign:function:<gloss>:short`` and ``:long``, Jon's ruling WF.53 of December 20, 2026);
+the most frequent half of the glosses use their two-phoneme forms and the rest their
+three-phoneme forms, so the frequency decides only which of its own two forms a word uses. A
+candidate that the run's content words or their inflected forms reserve, or that cannot take
+the affixes an inflect entry gives its word, is drawn again. An inflected form of a bank form
+is a derived entry of the bank, recorded with its parent and its affix. With
+``source: english``, the English forms are used as before, and are not the bank's. The run's
+``wordforms:closed_class`` stream draws nothing since the bank: it is kept for the stream list
+of the earlier stages.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections import Counter
 from dataclasses import dataclass
@@ -97,7 +109,8 @@ class Affix:
     several allomorphs, and ``phones`` is the most general one."""
 
     label: str
-    gloss: str
+    gloss: str | None
+    """The gloss of the request's affix item; None for a bank affix that no request has taken."""
     position: str
     """``suffix`` or ``prefix``."""
     phones: tuple[str, ...]
@@ -514,39 +527,51 @@ def generate_affixes(
     english: English,
     ipa: PhonemeTable,
     content: list[WordForm] | None = None,
+    items: list[tuple[str, str]] | None = None,
 ) -> tuple[list[Affix], dict[str, Any]]:
-    """One affix for each item. Two affixes never have the same phonemes, nor the same phonemes
-    once the joining schwa is added to one of them, and an affix that more than ``max_skipped``
-    of the content words cannot take is rejected."""
+    """One affix for each item: the request's affix items, or, for a bank, ``items`` as pairs of
+    a label and a position, without glosses. Two affixes never have the same phonemes, nor the
+    same phonemes once the joining schwa is added to one of them, and an affix that more than
+    ``max_skipped`` of the stems ``content`` cannot take is rejected. Each affix is drawn after
+    the ones before it and checked against them only, so the first affixes of a position never
+    change when more are asked for."""
     content = content or []
+    wanted: list[tuple[str, str | None, str]]
+    if items is not None:
+        wanted = [(label, None, position) for label, position in items]
+    else:
+        wanted = [
+            (affix_label(i + 1), item.gloss, item.position)
+            for i, item in enumerate(settings.affixes)
+        ]
     affixes: list[Affix] = []
     used: set[tuple[str, ...]] = set()
     shapes: Counter[str] = Counter()
     redraws: Counter[str] = Counter()
     rejected: dict[str, int] = {}
-    for index, item in enumerate(settings.affixes):
-        label = affix_label(index + 1)
+    for label, gloss, position in wanted:
         used_up: set[str] = set()
         while True:
             shape = _draw_shape(rng, settings.affix_shapes, used_up)
             if shape is None:
                 raise GenerationError(
-                    f"no form is left for the affix {label} ({item.gloss}); give another shape "
-                    f"weight in closed_class.affixes.shapes, raise closed_class.affixes."
-                    f"max_skipped, or ask for fewer affixes"
+                    f"no form is left for the affix {label}"
+                    + (f" ({gloss})" if gloss else "")
+                    + "; give another shape weight in closed_class.affixes.shapes, raise "
+                    "closed_class.affixes.max_skipped, or ask for fewer affixes"
                 )
             fresh = [
                 (phones, w)
-                for phones, w in affix_candidates(english, shape, item.position)
+                for phones, w in affix_candidates(english, shape, position)
                 if phones not in used and not any(same_after_schwa(phones, u) for u in used)
             ]
             shares = {
                 phones: skipped_share(
-                    english, phones, item.position, content, settings.epenthesis, settings.glide
+                    english, phones, position, content, settings.epenthesis, settings.glide
                 )
                 for phones, _ in fresh
             }
-            key = f"{item.position} {shape}"
+            key = f"{position} {shape}"
             if key not in rejected:
                 rejected[key] = sum(share > settings.max_skipped for share in shares.values())
             live = [(p, w) for p, w in fresh if shares[p] <= settings.max_skipped]
@@ -557,9 +582,7 @@ def generate_affixes(
         phones = _draw(rng, live)
         used.add(phones)
         shapes[shape] += 1
-        affixes.append(
-            Affix(label, item.gloss, item.position, phones, "".join(ipa.phone(p) for p in phones))
-        )
+        affixes.append(Affix(label, gloss, position, phones, "".join(ipa.phone(p) for p in phones)))
     report = {
         "source": "pseudo",
         "count": len(affixes),
@@ -670,16 +693,286 @@ def inflect(
 
 
 # ---------------------------------------------------------------------------------------------
+# Taking affixes and function words from the bank
+# ---------------------------------------------------------------------------------------------
+
+
+def select_affixes(settings: ClosedClassConfig, bank) -> tuple[list[Affix], dict[str, Any]]:
+    """The run's affixes from the bank: each affix item takes a bank affix of its position by
+    the draw keyed to its gloss (``assign:affix:<gloss>``), skipping an affix that an earlier
+    item of the request took. The affix keeps the bank's label and gets the item's gloss, so
+    two corpora give one gloss one affix, and a request with more items keeps the affixes of
+    the items it had."""
+    from semantic_world.wordforms.bank import keyed_draw
+
+    taken: set[str] = set()
+    affixes: list[Affix] = []
+    for item in settings.affixes:
+        candidates = bank.affixes_at(item.position)
+        wanted = sum(a.position == item.position for a in settings.affixes)
+        if len(candidates) < wanted:
+            key = "suffixes" if item.position == "suffix" else "prefixes"
+            raise GenerationError(
+                f"the request asks for {wanted} {item.position}es and the bank holds "
+                f"{len(candidates)}; raise bank.affixes.{key}"
+            )
+        free = [a.label not in taken for a in candidates]
+        index = keyed_draw(bank, f"affix:{item.gloss}", len(candidates), free.__getitem__)
+        affix = dataclasses.replace(candidates[index], gloss=item.gloss)
+        taken.add(affix.label)
+        affixes.append(affix)
+    report = {
+        "source": "bank",
+        "count": len(affixes),
+        "shapes": dict(Counter(a.shape for a in affixes)),
+        "bank_affixes": {a.gloss: a.label for a in affixes},
+    }
+    return affixes, report
+
+
+def select_function_words(
+    settings: ClosedClassConfig,
+    bank,
+    english: English,
+    content: list[WordForm],
+    avoid: set[tuple[str, ...]] | None = None,
+    requirements: dict[str, list[Affix]] | None = None,
+) -> tuple[list[WordForm], dict[str, Any]]:
+    """One function word for each gloss, with a pair of forms from the bank's short forms: a
+    short form (two phonemes) and a long form (three phonemes), each by a draw keyed to the
+    gloss (``assign:function:<gloss>:short`` and ``assign:function:<gloss>:long`` of the bank's
+    seed). The glosses come in order of frequency, and the frequency decides only which of its
+    own two forms a word uses: the first ``SHORT_SHARE`` of the glosses (rounded up) use their
+    short forms and the rest their long forms (WM.76 (4), Jon's ruling WF.53). Both forms of a
+    word are reserved, whether used or not, so a word that crosses the boundary when a gloss is
+    added takes its own other form and no other function word changes. A candidate is drawn
+    again when it is a content word of the run or a form in ``avoid`` (a form a content word
+    could have with an affix, a marked form, a marker), when it is within ``min_distance`` of
+    either form of a function word before it (the bank keeps each class of short forms apart,
+    and the run keeps its pairs apart), and, for a gloss that an inflect entry names, when it
+    cannot take the entry's affixes or an inflected form of it would collide with a bank form or
+    a derived entry. A class that the bank's rules left empty (no two-phoneme shape weighted)
+    gives no form, and every word uses the form of the other class. The two-phoneme class is
+    small (its forms, ``min_distance`` apart, pair consonants with vowels: 22 under the default
+    rules), and the bank holds every form of it the rules allow; a word for which none is left
+    gets no short form, uses its long form whatever its frequency, and is named in the report
+    (``without_a_short_form``), so a corpus with more function words than the class holds
+    keeps the pairs of the words before them."""
+    from semantic_world.wordforms.bank import SHORT_FORM_PREFIX, copy_form, keyed_draw
+
+    content_forms = {w.stripped for w in content} | (avoid or set())
+    requirements = requirements or {}
+    classes = {"short": list(bank.two_phoneme()), "long": list(bank.three_phoneme())}
+    short = math.ceil(SHORT_SHARE * len(settings.glosses))
+    words: list[WordForm] = []
+    shapes: Counter[str] = Counter()
+    skipped = 0
+    taken: set[str] = set()
+    accepted: list[tuple[str, ...]] = []
+    pairs: dict[str, dict[str, str | None]] = {}
+
+    reasons: Counter[str] = Counter()
+
+    def usable(form: WordForm, gloss: str) -> bool:
+        if form.label in taken:
+            reasons["taken by a function word before it"] += 1
+            return False
+        if form.stripped in content_forms:
+            reasons["reserved by the run's content words"] += 1
+            return False
+        if lexicon_distance(form.stripped, accepted, settings.min_distance) < settings.min_distance:
+            reasons["within min_distance of a function word before it"] += 1
+            return False
+        for affix in requirements.get(gloss, []):
+            joined = repair_join(english, form.phones, affix, settings.epenthesis, settings.glide)
+            if joined is None:
+                reasons[f"cannot take {affix.gloss}"] += 1
+                return False
+            if english.is_common_pronunciation(joined[0]):
+                reasons[f"with {affix.gloss} a common English word"] += 1
+                return False
+            if bank.collides(form.label, affix.label, strip_stress(joined[0])):
+                reasons[f"with {affix.gloss} a bank form or a derived entry"] += 1
+                return False
+        return True
+
+    # the bank holds every two-phoneme form the sound rules allow (the class is small: CV forms
+    # min_distance apart pair consonants with vowels), so when none is left for a word, no
+    # setting could give it one, and the word has its long form alone
+    allowed = bank.summary.get("short_forms", {}).get("two_phoneme_allowed")
+    short_class_complete = allowed is not None and len(classes["short"]) >= allowed
+    without_short: list[str] = []
+
+    for index, gloss in enumerate(settings.glosses):
+        pair: dict[str, WordForm] = {}
+        for name, candidates in classes.items():
+            if not candidates:
+                continue
+            if (
+                name == "short"
+                and short_class_complete
+                and not any(usable(c, gloss) for c in candidates)
+            ):
+                reasons.clear()
+                without_short.append(gloss)
+                continue
+
+            def accept(i: int, gloss: str = gloss, candidates: list[WordForm] = candidates) -> bool:
+                nonlocal skipped
+                if usable(candidates[i], gloss):
+                    return True
+                skipped += 1
+                return False
+
+            reasons.clear()
+            try:
+                chosen = candidates[
+                    keyed_draw(bank, f"function:{gloss}:{name}", len(candidates), accept)
+                ]
+            except GenerationError:
+                why = "; ".join(f"{k}: {n}" for k, n in reasons.most_common())
+                held = sum(1 for c in candidates if c.label in taken)
+                raise GenerationError(
+                    f"no {name} form of the bank is left for the function word {gloss!r} "
+                    f"(number {index + 1} of {len(settings.glosses)}): the bank holds "
+                    f"{len(classes['short'])} two-phoneme and {len(classes['long'])} "
+                    f"three-phoneme forms, the function words before it hold {held} of the "
+                    f"{len(candidates)} {name} forms, and every {name} form was rejected over "
+                    f"{sum(reasons.values())} draws ({why}); raise bank.short_forms, or ask "
+                    f"for fewer function words"
+                ) from None
+            taken.add(chosen.label)
+            accepted.append(chosen.stripped)
+            pair[name] = chosen
+        if not pair:
+            if gloss in without_short:
+                raise GenerationError(
+                    f"no short form of the bank is left for the function word {gloss!r} "
+                    f"(number {index + 1} of {len(settings.glosses)}): the bank holds every "
+                    f"two-phoneme form the rules allow ({len(classes['short'])}), the function "
+                    f"words before it and the run's content words hold them all, and the rules "
+                    f"allow no three-phoneme form; ask for fewer function words, or weight a "
+                    f"three-phoneme shape in closed_class.function_words.shapes"
+                )
+            raise GenerationError(
+                f"the bank has no short form for the function word {gloss!r}: "
+                f"closed_class.function_words.shapes weights no shape the rules allow"
+            )
+        used = "short" if index < short else "long"
+        if used not in pair:
+            used = next(iter(pair))
+        chosen = pair[used]
+        word = copy_form(chosen, "function")
+        word.label = function_word_label(index + 1)
+        word.gloss = gloss
+        word.bank_form = chosen.label
+        words.append(word)
+        shapes[shape_of(chosen.phones)] += 1
+        pairs[gloss] = {
+            "short": pair["short"].label if "short" in pair else None,
+            "long": pair["long"].label if "long" in pair else None,
+            "used": used,
+        }
+    report = {
+        "source": "bank",
+        "count": len(words),
+        "two_phoneme_words": sum(len(w.phones) == 2 for w in words),
+        "shapes": {s: shapes[s] for s in settings.function_shapes if shapes[s]},
+        "candidates_drawn_again": skipped,
+        "bank_forms": {w.gloss: w.bank_form for w in words},
+        "pairs": pairs,
+        "without_a_short_form": without_short,
+    }
+    assert SHORT_FORM_PREFIX  # the bank's label prefix, named for readers of the report
+    return words, report
+
+
+def skip_colliding(
+    bank,
+    stems: dict[str, WordForm],
+    affixes: list[Affix],
+    inflected: list[tuple[WordForm, str]],
+    skipped: list[dict[str, str]],
+) -> list[tuple[WordForm, str]]:
+    """In a run without a request, the inflected forms that would collide with a bank form, or
+    with another inflected form of the run, are skipped and reported, like a form that is a
+    common English word: such a run inflects the first forms of the pool with every affix and
+    has no lexeme whose draw could avoid the collision (WF.52). A run with a request keeps every
+    form, and a collision there is the bank's error (``record_derived``). The derived entry that
+    an earlier run recorded for the same stem and affix is the same form, not a collision. Only
+    the forms that would be recorded as derived entries are checked (a bank form with a bank
+    affix, as in ``record_derived``); a form with an English affix is kept as before."""
+    if bank is None:
+        return inflected
+    by_label = {a.label: a for a in affixes}
+    kept: list[tuple[WordForm, str]] = []
+    taken: dict[tuple[str, ...], str] = {}
+    for form, spelling in inflected:
+        parent = stems[form.stem].bank_form
+        if parent is None or by_label[form.affix].allomorphs:
+            kept.append((form, spelling))
+            continue
+        other = taken.get(form.stripped)
+        if other is None and bank.collides(parent, form.affix, form.stripped):
+            other = bank.holder(form.stripped)
+        if other is not None:
+            skipped.append(
+                {
+                    "stem": form.stem,
+                    "affix": form.affix,
+                    "reason": f"the form collides with {other}, which has the same phonemes",
+                }
+            )
+            continue
+        taken[form.stripped] = form.label
+        kept.append((form, spelling))
+    return kept
+
+
+def record_derived(bank, lexicon: Lexicon, made: list[WordForm]) -> None:
+    """Record the inflected forms ``made`` as derived entries of the bank: those whose stem is
+    a bank form (a content word, or a function word that took a short form) and whose affix is
+    a bank affix (not an English allomorph). The derived form's ``bank_form`` is the entry's
+    label."""
+    from semantic_world.wordforms.bank import DerivedEntry, derived_label
+
+    if bank is None:
+        return
+    stems = {w.label: w for w in lexicon.words}
+    affixes = {a.label: a for a in lexicon.affixes}
+    for form in made:
+        stem, affix = stems[form.stem], affixes[form.affix]
+        if stem.bank_form is None or affix.allomorphs:
+            continue
+        entry = DerivedEntry(
+            derived_label(stem.bank_form, affix.label),
+            stem.bank_form,
+            "inflection",
+            affix.label,
+            affix.position,
+            form.arpabet,
+            form.join or "none",
+        )
+        form.bank_form = bank.record_derived(entry).label
+
+
+# ---------------------------------------------------------------------------------------------
 # The whole closed class
 # ---------------------------------------------------------------------------------------------
 
 
 def add_closed_class(
-    config: Config, streams: Streams, lexicon: Lexicon, english: English | None = None
+    config: Config,
+    streams: Streams,
+    lexicon: Lexicon,
+    english: English | None = None,
+    bank=None,
 ) -> Lexicon:
     """Add the closed-class forms of a configuration to a lexicon of content words: the function
     words and the inflected forms join ``lexicon.words``, after the content words, and the
-    affixes go in ``lexicon.affixes``. The content words are not changed."""
+    affixes go in ``lexicon.affixes``. The content words are not changed. ``bank`` is the word
+    bank the affixes and the function words come from; it is needed unless both sources are
+    ``english``."""
     settings = config.closed_class
     if settings is None:
         return lexicon
@@ -692,14 +985,12 @@ def add_closed_class(
     content_forms = [w.stripped for w in content]
     spellings = {w.spelling for w in content}
 
-    # The affixes come first (their stream is their own), so that a function word that an
-    # inflect entry names can be drawn among the forms that take its affixes (stage b3b).
+    # The affixes come first, so that a function word that an inflect entry names can be
+    # chosen among the forms that take its affixes (stage b3b).
     if settings.affix_source == "english":
         affixes, affix_report = english_affixes(settings, tables[0])
     else:
-        affixes, affix_report = generate_affixes(
-            settings, streams.substream("closed_class", "affixes"), english, tables[0], content
-        )
+        affixes, affix_report = select_affixes(settings, _bank_needed(bank, "affixes"))
     if config.assigns_lexemes:
         # With the lexemes of a request, the function words are made after the assignment
         # (add_function_words), so that the assignment never depends on them: their forms
@@ -708,27 +999,32 @@ def add_closed_class(
     else:
         function_words, function_report = _function_words(
             config,
-            streams,
             english,
             content,
             tables,
             speller,
             spellings,
             requirements=function_affixes(settings, affixes),
+            bank=bank,
         )
 
     # The entries that name lexemes wait for the assignment (add_inflected), and so do those
-    # that name function words, which are made then too (add_function_words).
-    pairs = inflection_pairs(settings, content, affixes)
+    # that name function words, which are made then too (add_function_words), and those that
+    # name words, which are the lexemes' forms in such a run.
+    pairs = [] if config.assigns_lexemes else inflection_pairs(settings, content, affixes)
     if not config.assigns_lexemes:
         pairs += function_word_pairs(settings, function_words, affixes)
     inflected, skipped = inflect(settings, english, speller, pairs)
+    inflected = skip_colliding(
+        bank, {w.label: w for w in content + function_words}, affixes, inflected, skipped
+    )
     for form, spelling in inflected:
         _add_statistics(form, spelling, english, tables, content_forms, spellings)
 
     added = function_words + [form for form, _ in inflected]
     lexicon.words = content + added
     lexicon.affixes = affixes
+    record_derived(bank, lexicon, [form for form, _ in inflected])
     by_form: dict[tuple[str, ...], list[str]] = {}
     for word in lexicon.words:
         by_form.setdefault(word.stripped, []).append(word.label)
@@ -754,9 +1050,14 @@ def add_closed_class(
     return lexicon
 
 
+def _bank_needed(bank, what: str):
+    if bank is None:
+        raise GenerationError(f"the {what} come from the word bank, and the run has none")
+    return bank
+
+
 def _function_words(
     config: Config,
-    streams: Streams,
     english: English,
     content: list[WordForm],
     tables: tuple[PhonemeTable, PhonemeTable],
@@ -764,6 +1065,7 @@ def _function_words(
     spellings: set[str],
     avoid: set[tuple[str, ...]] | None = None,
     requirements: dict[str, list[Affix]] | None = None,
+    bank=None,
 ) -> tuple[list[WordForm], dict[str, Any]]:
     """The function words of a configuration, with their statistics, and the report.
     ``requirements`` gives the affixes that a function word named by an inflect entry must be
@@ -772,13 +1074,8 @@ def _function_words(
     if settings.function_source == "english":
         function_words, report = english_function_words(settings, english, requirements)
     else:
-        function_words, report = generate_function_words(
-            settings,
-            streams.substream("closed_class", "function_words"),
-            english,
-            content,
-            avoid,
-            requirements,
+        function_words, report = select_function_words(
+            settings, _bank_needed(bank, "function words"), english, content, avoid, requirements
         )
     content_forms = [w.stripped for w in content]
     for word in function_words:
@@ -793,6 +1090,7 @@ def add_function_words(
     lexicon: Lexicon,
     avoid: set[tuple[str, ...]],
     english: English | None = None,
+    bank=None,
 ) -> list[WordForm]:
     """Add the function words to a lexicon whose lexemes are assigned: the step that a run with
     the lexemes of a request takes after the assignment. A function word is none of the forms in
@@ -807,7 +1105,6 @@ def add_function_words(
     content = lexicon.content
     function_words, report = _function_words(
         config,
-        streams,
         english,
         content,
         load_tables(),
@@ -815,6 +1112,7 @@ def add_function_words(
         {w.spelling for w in lexicon.words},
         avoid,
         function_affixes(settings, lexicon.affixes),
+        bank,
     )
     rest = [w for w in lexicon.words if w.kind != "content"]
     lexicon.words = content + function_words + rest
@@ -826,7 +1124,7 @@ def add_function_words(
             )[0]
     pairs = function_word_pairs(settings, function_words, lexicon.affixes)
     if pairs:
-        add_inflected(config, lexicon, pairs, english)
+        add_inflected(config, lexicon, pairs, english, bank)
     return function_words
 
 
@@ -835,6 +1133,7 @@ def add_inflected(
     lexicon: Lexicon,
     pairs: list[tuple[WordForm, Affix]],
     english: English | None = None,
+    bank=None,
 ) -> list[WordForm]:
     """Add the inflected forms of more stem and affix pairs to a lexicon that has its
     closed-class forms: the second pass of a run that assigns the lexemes of a request, whose
@@ -860,6 +1159,7 @@ def add_inflected(
         _add_statistics(form, spelling, english, tables, content_forms, spellings)
     made = [form for form, _ in inflected]
     lexicon.words = lexicon.words + made
+    record_derived(bank, lexicon, made)
     report = lexicon.closed_class["inflected"]
     report["requested"] += len(pairs)
     report["made"] += len(made)

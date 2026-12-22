@@ -47,7 +47,7 @@ Tokens of function words and inflected forms extend their labels the same way: `
 
 ## Layer 1: word forms
 
-**Note (December 18, 2026).** The word bank (`docs/specs/WORD_BANK.md`, stage wb of phase (d), WM.93), not yet built, will change this section: the forms are made once, in a bank shared by every corpus, and each corpus's lexemes are assigned bank forms by a draw keyed to their labels.
+**Note (December 18, 2026; built December 19, 2026).** The word bank (`docs/specs/WORD_BANK.md`, stage wb of phase (d), WM.93) changed this section: the forms are made once, in a bank shared by every corpus (`bank.py`), and each corpus's lexemes are assigned bank forms by a draw keyed to their labels. The generator below makes the bank's forms, in a fixed order from the bank's streams, so that the first `n` forms of a larger bank are the bank of count `n`; `wordforms.count` became `bank.count` and `wordforms.pool`. The engineering choices are WF.34 to WF.52 in `docs/DECISIONS.md`.
 
 ### English source
 
@@ -270,7 +270,7 @@ Two example scripts go in `examples/`, as plumbing demonstrations rather than ex
 
 ## Sound–meaning assignment
 
-**Note (December 18, 2026).** The word bank (`docs/specs/WORD_BANK.md`, stage wb of phase (d), WM.93), not yet built, will change this section: the forms are made once, in a bank shared by every corpus, and each corpus's lexemes are assigned bank forms by a draw keyed to their labels.
+**Note (December 18, 2026; built December 19, 2026).** The word bank (`docs/specs/WORD_BANK.md`, stage wb of phase (d), WM.93) changed this section: the forms are made once, in a bank shared by every corpus, and in the `arbitrary` mode (and `acoustic_mapping`) each corpus's lexemes are assigned bank forms by a draw keyed to their concepts' labels (`assign:<concept>`, from the bank's seed), so that adding or removing a lexeme changes no other lexeme's word, and two corpora give a shared concept the same word, unless a collision intervenes. `target_correlation` and `branch_markers` choose among the first `wordforms.pool` forms of the bank as they chose among the pool. A run's content words are the forms its lexemes got, with the bank's labels.
 
 Stage 7 assigns word forms to meanings. The meanings are any table of IDs with binary feature vectors, such as the taxonomy generator's `categories_generative.csv`. Which meanings receive words is set in the configuration. The default is every category.
 
@@ -357,10 +357,17 @@ A run is defined by one YAML file. Unknown keys are errors, and every error name
 name: default
 seed: 1
 
+bank:                            # the word bank (docs/specs/WORD_BANK.md): the forms, made once per sound system
+  count: 10000
+  seed: 1
+  dir: runs/wordforms/banks
+  short_forms: 40                # the most short forms of each shape class (two and three phonemes) for function words
+  affixes: {suffixes: 6, prefixes: 0}
+
 wordforms:
   source: pseudowords            # pseudowords, english, or mixed
   mixed_proportion_english: 0.5
-  count: 500
+  pool: 500                      # the bank forms a run without a request takes, and the optimizing modes choose among
   syllables: {1: 0.3, 2: 0.5, 3: 0.2}
   initial_stress_probability: 0.8
   exclude_real_words: true
@@ -444,16 +451,16 @@ In a resolved configuration (`config.yaml`), a request file's function words, af
 
 ## Determinism
 
-Use the stream-seed function in `semantic_world.taxonomy.streams` (SHA-256 of the master seed and the stream name). The streams are `wordforms:generate`, `wordforms:speakers`, `wordforms:synthesis`, `wordforms:augment`, `wordforms:train`, `wordforms:assign`, `wordforms:eval`, and `wordforms:closed_class`. The principal component projection of the fixed encoder is exact and needs no stream. The `wordforms:eval` stream draws the evaluation's sample of tokens. Changing the speakers never changes the word forms, and changing the embeddings never changes the audio. Pretrained encoders run in evaluation mode. On the CPU, embeddings must be identical across runs. On a GPU, embeddings must match within a tolerance.
+Use the stream-seed function in `semantic_world.taxonomy.streams` (SHA-256 of the master seed and the stream name). A run's streams are `wordforms:speakers`, `wordforms:synthesis`, `wordforms:augment`, `wordforms:train`, `wordforms:assign`, `wordforms:eval`, and `wordforms:closed_class`. The word forms draw from the bank's streams, seeded from the bank's seed: `bank:content`, `bank:affix_stems`, `bank:suffixes`, `bank:prefixes`, `bank:short_forms_2`, and `bank:short_forms_3` for the bank, and `assign:<concept>` (or `assign:<concept>:<k>` for a k-th synonym) `assign:affix:<gloss>`, and, since Jon's ruling WF.53 of December 20, 2026, `assign:function:<gloss>:short` and `assign:function:<gloss>:long` for the keyed draws (stage wb; `wordforms:generate` was the stream of the forms before the bank). The principal component projection of the fixed encoder is exact and needs no stream. The `wordforms:eval` stream draws the evaluation's sample of tokens. Changing the speakers never changes the word forms, and changing the embeddings never changes the audio. Pretrained encoders run in evaluation mode. On the CPU, embeddings must be identical across runs. On a GPU, embeddings must match within a tolerance.
 
 ## Outputs
 
-A run writes one folder, by default `runs/wordforms/<name>_seed<seed>/`, with audio in the shared cache.
+A run writes one folder, by default `runs/wordforms/<name>_seed<seed>/`, with audio in the shared cache. The word bank it draws from lives in `runs/wordforms/banks/<bank_id>/` (`bank.yaml`, `words.csv`, `short_forms.csv`, `affixes.csv`, and `derived.csv`; `docs/specs/WORD_BANK.md`), and the per-token caches of the front ends and the pretrained embeddings beside the audio cache (`cache/v2/frontends/`, `cache/v2/pretrained/`).
 
 | File | Contents |
 | --- | --- |
-| `config.yaml` | The fully resolved configuration, all seeds, the git commit hash (with a flag for uncommitted changes), and package versions, including every model's name and revision. |
-| `words.csv` | One row per word (with `split`, `train` or `held_out`, for the trained encoders, and, in a run that assigns the lexemes of a request, `pos`): label, ARPAbet, IPA, espeak-ng string, spelling, syllables, stress, phonotactic log probability, English neighbors, nearest English word, lexicon neighbors, whether the word is a real English word, whether the word's Piper synthesis is unusually long (`long_synthesis`). With closed-class forms, function words and inflected forms also get rows, and the table gains `kind` (`content`, `function`, `inflected`, or, with branch markers, `marked`), `gloss` (function words), `stem`, `affix`, and `join` (inflected forms: `none`, `schwa`, or `glide`), and `weak_forms` (the other dictionary pronunciations of an English function word). |
+| `config.yaml` | The fully resolved configuration, all seeds, the git commit hash (with a flag for uncommitted changes), package versions, including every model's name and revision, and the word bank's identity, folder, and counts (`provenance.bank`). |
+| `words.csv` | One row per word (with `split`, `train` or `held_out`, for the trained encoders, and, in a run that assigns the lexemes of a request, `pos`): label, ARPAbet, IPA, espeak-ng string, spelling, syllables, stress, phonotactic log probability, English neighbors, nearest English word, lexicon neighbors, whether the word is a real English word, whether the word's Piper synthesis is unusually long (`long_synthesis`), and `bank_form`, the bank form or derived entry the form came from (stage wb). With closed-class forms, function words and inflected forms also get rows, and the table gains `kind` (`content`, `function`, `inflected`, or, with branch markers, `marked`), `gloss` (function words), `stem`, `affix`, and `join` (inflected forms: `none`, `schwa`, or `glide`), and `weak_forms` (the other dictionary pronunciations of an English function word). |
 | `affixes.csv` | One row per affix: label, gloss, position, ARPAbet, IPA. An English affix lists its allomorphs. Written when the run has closed-class forms. |
 | `speakers.csv` | One row per speaker: label, engine, voice, speaker ID or variant, pitch and rate settings, training or held out. |
 | `tokens.csv` | One row per token: label, word, speaker, synthesis settings, perturbations, augmentation (the recipe and drawn values of an augmented token), achieved (each transformation's target and measured value), mapping (the source, meaning, and mappings of a token changed by acoustic mapping), control (true for the unmapped original of a mapped token), duration, number of tries, peak and RMS level, cache path, SHA-256 hash. |
@@ -469,10 +476,11 @@ Put the pipeline in `python/semantic_world/wordforms/`. Suggested modules:
 ```
 python/semantic_world/wordforms/
   __init__.py        # load_config, SoundEmbeddings
-  __main__.py        # command line with subcommands: forms, synth, frontends, embed, eval, assign, all
+  __main__.py        # command line with subcommands: bank, forms, synth, frontends, embed, eval, assign, all
   config.py
   english.py         # CMUdict, syllabification, counts, trigram model
   generate.py        # pseudowords, filters, statistics
+  bank.py            # the word bank: its generation, identity, files, derived entries, and keyed draws (stage wb)
   spelling.py        # readable spellings by position in the word
   phonemes.py        # loading the mapping tables
   synth/             # piper.py, espeak.py, cache.py, and later formant.py
