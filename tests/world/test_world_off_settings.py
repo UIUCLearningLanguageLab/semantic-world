@@ -7,8 +7,11 @@ conditional effects of stage b1 equal to the identity of the a8 world), and the 
 the tiny world without conditional effects is the a8 corpus, by the hash of its
 ``documents.jsonl``. One test per feature and world: the tiny worlds in the fast tier, the
 default worlds in the slow tier. The worlds are those of ``BASELINE_NAMES`` (``tiny`` and
-``default``, which carry the phase (c) settings since stage c4a, WM.63), and the features include
-the pair fluents, the pair dynamics, the places, and the location fluents.
+``default``, which carry the phase (c) settings since stage c4a, WM.63, and since stage d2
+``tiny_full`` and ``default_full``, which carry the phase (d) settings until stage d7), and the
+features include the pair fluents, the pair dynamics, the places, the location fluents, and the
+three settings of stage d2 (with all three off, ``tiny_full`` is the ``tiny`` world of stage d1,
+and ``default_full`` the ``default`` world, identity for identity).
 """
 
 from __future__ import annotations
@@ -28,7 +31,12 @@ from semantic_world.figures import (
 )
 
 SLOW = pytest.mark.slow
-NAMES = ["tiny", pytest.param("default", marks=SLOW)]
+NAMES = [
+    "tiny",
+    pytest.param("default", marks=SLOW),
+    "tiny_full",
+    pytest.param("default_full", marks=SLOW),
+]
 
 
 @pytest.fixture(autouse=True)

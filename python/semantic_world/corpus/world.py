@@ -59,6 +59,8 @@ from semantic_world.world.derived import DERIVED_DIR, read_manifest
 from semantic_world.world.episodes import Relatedness
 from semantic_world.world.generate import WorldResult, define
 from semantic_world.world.places import EVERYPLACE
+from semantic_world.world.planning_graph import Reachability
+from semantic_world.world.reachability import analyze
 from semantic_world.world.runtime import ENTITY, able_table, place_able_table, place_facts
 from semantic_world.world.sorts import PLACE_SORT, Sorts
 from semantic_world.world.unary import EVENT_TYPE1_TYPE
@@ -271,7 +273,18 @@ class World:
         taxonomy = statics.taxonomy
         self._statics = statics
         self._taxonomy = taxonomy
-        self.definition: RuntimeDefinition = result.definition.runtime()
+        self.definition: RuntimeDefinition = (
+            result.runtime_definition
+            if result.runtime_definition is not None
+            else result.definition.runtime()
+        )
+        self.reachability: Reachability = (
+            result.reachability
+            if result.reachability is not None
+            else analyze(self.definition, result.config.analysis.reachability)
+        )
+        """The reachability analysis of the world (stage d2, WM.92): the one place the corpus
+        reads what can ever be true (``Truth.can_hold``)."""
         self.rule_set_id = result.rule_set_id
         self.sorts: Sorts = self.definition.sorts
         """The declared sorts (stage d1, WM.77): the one place the corpus reads which kind of

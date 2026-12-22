@@ -77,6 +77,12 @@ class PairFluent:
     """The sorts of the two arguments (stage d1, ``sorts.py``): ``(entity, entity)`` for a pair
     fluent between entities, ``(entity, place)`` for a location fluent. Filled from ``total``
     when not given; read from the symbol record when loaded."""
+    backward_functional: bool = False
+    """At most one pair in each column (stage d2, WM.80): each individual is the second
+    argument of at most one pair. Never declared on a symmetric pair fluent, whose columns are
+    its rows (``functional`` says it), nor on a location fluent (a place holds any number).
+    Compiled like ``functional``: an add of ``PAIRFL.k(x, y)`` gains ``NOT SOMEOF.PAIRFL.k(y)``
+    with the origin ``profile``."""
 
     def __post_init__(self) -> None:
         if self.symmetry not in SYMMETRIES:
@@ -100,12 +106,19 @@ class PairFluent:
                     else "between individuals of one sort"
                 )
             )
+        if self.backward_functional and self.symmetric:
+            raise WorldError(
+                f"{self.label}: a symmetric pair fluent is backward functional exactly when it "
+                f"is functional (its columns are its rows); say functional"
+            )
         if self.total:
             if self.symmetry != "general" or not self.functional:
                 raise WorldError(
                     f"{self.label}: a total pair fluent (a location fluent) is general and "
                     f"functional"
                 )
+            if self.backward_functional:
+                raise WorldError(f"{self.label}: a location fluent is never backward functional")
             if self.initial_rate is not None:
                 raise WorldError(f"{self.label}: a location fluent carries no initial rate")
         elif self.initial_rate is None or not 0.0 <= self.initial_rate <= 1.0:
@@ -147,8 +160,10 @@ class PairFluent:
     def symbol_record(self) -> dict[str, Any]:
         """The symbol of ``definition.json``: a fluent of arity 2 with its profile and its
         initial rate (``null`` for a location fluent, stage c3a, as for a derived fluent), all
-        hashed into the rule-set identity."""
-        return {
+        hashed into the rule-set identity. ``backward_functional`` (stage d2) is written only
+        when it is true, so that the record of a pair fluent without it is the record stage d1
+        wrote and the identity of a world without the profile does not move."""
+        record = {
             "label": self.label,
             "kind": PAIR_FLUENT_KIND,
             "derived": False,
@@ -157,9 +172,12 @@ class PairFluent:
             SIGNATURE_KEY: list(self.signature or ()),
             "symmetry": self.symmetry,
             "functional": self.functional,
-            "total": self.total,
-            "initial_rate": None if self.initial_rate is None else float(self.initial_rate),
         }
+        if self.backward_functional:
+            record["backward_functional"] = True
+        record["total"] = self.total
+        record["initial_rate"] = None if self.initial_rate is None else float(self.initial_rate)
+        return record
 
     @classmethod
     def from_record(cls, data: Mapping[str, Any]) -> PairFluent:
@@ -177,6 +195,7 @@ class PairFluent:
             None if rate is None else float(rate),
             bool(data.get("total", False)),
             None if signature is None else tuple(str(s) for s in signature),
+            bool(data.get("backward_functional", False)),
         )
 
 
@@ -297,6 +316,14 @@ def profile_violations(fluent: PairFluent, matrix: np.ndarray) -> list[str]:
             found.append(
                 f"{fluent.label} is total, but the row of entity {int(empty[0])} holds no pair"
             )
+    if fluent.backward_functional:
+        counts = m.sum(axis=0)
+        if (counts > 1).any():
+            over = np.flatnonzero(counts > 1)
+            found.append(
+                f"{fluent.label} is backward functional, but the column of entity "
+                f"{int(over[0])} holds {int(counts[over[0]])} pairs"
+            )
     return found
 
 
@@ -320,6 +347,19 @@ def draw_initial_pairs(fluent: PairFluent, n: int, rng: np.random.Generator) -> 
         )
     matrix = np.zeros((n, n), dtype=bool)
     rate = fluent.rate
+    if fluent.backward_functional and not fluent.functional:
+        # stage d2: the mirror of the functional procedure over the columns, in entity order
+        # (one draw against the rate per entity, then the first argument uniformly among the
+        # entities that keep the profile)
+        for y in range(n):
+            if rng.random() >= rate:
+                continue
+            candidates = _firsts_keeping_profile(fluent, matrix, y)
+            if not candidates:
+                continue
+            x = candidates[int(rng.integers(len(candidates)))]
+            matrix[x, y] = True
+        return matrix
     if fluent.functional:
         for x in range(n):
             if rng.random() >= rate:
@@ -366,8 +406,20 @@ def _partners_keeping_profile(fluent: PairFluent, matrix: np.ndarray, x: int) ->
             continue
         if fluent.symmetric and matrix[y].any():
             continue
+        if fluent.backward_functional and matrix[:, y].any():
+            continue  # stage d2: the column of y is taken
         found.append(y)
     return found
+
+
+def _firsts_keeping_profile(fluent: PairFluent, matrix: np.ndarray, y: int) -> list[int]:
+    """The entities ``x`` such that adding ``(x, y)`` keeps the backward functional profile of
+    a pair fluent that is not functional (stage d2): the column of ``y`` is empty, ``x`` is not
+    ``y``, and for an asymmetric pair fluent ``(y, x)`` does not hold."""
+    n = matrix.shape[0]
+    if matrix[:, y].any():
+        return []
+    return [x for x in range(n) if x != y and not (fluent.asymmetric and matrix[y, x])]
 
 
 def generate_pair_fluents(
@@ -406,10 +458,23 @@ def generate_pair_fluents(
     rng = streams.pair_fluents
     overrides = config.fluents if config is not None else {}
     fluents: list[PairFluent] = []
-    for index, label in enumerate(expected, start=1):
+    drawn: list[tuple[str, str, bool, float]] = []
+    for label in expected:
         symmetry = str(_draw(rng, config.symmetry))
         functional = bool(rng.random() < config.functional_rate)
         rate = float(config.initial_rates[int(rng.integers(len(config.initial_rates)))])
+        drawn.append((label, symmetry, functional, rate))
+    # The backward functional profiles (stage d2, WM.80) come from world:pair_fluents_d, a
+    # stream of its own created after every existing stream, one draw per pair fluent that is
+    # not symmetric, in label order, so that with the rate at 0 the pair fluents are those of
+    # the world before; an override or an event file's entry replaces the drawn value after
+    # the draws, as for the other three.
+    backward_rate = getattr(config, "backward_functional_rate", 0.0)
+    rng_d = streams.pair_fluents_d
+    for index, (label, symmetry, functional, rate) in enumerate(drawn, start=1):
+        backward = False
+        if backward_rate > 0 and symmetry != "symmetric":
+            backward = bool(rng_d.random() < backward_rate)
         override = overrides.get(label)
         if override is not None:
             if override.symmetry is not None:
@@ -418,12 +483,19 @@ def generate_pair_fluents(
                 functional = override.functional
             if override.initial_rate is not None:
                 rate = float(override.initial_rate)
+            if getattr(override, "backward_functional", None) is not None:
+                backward = bool(override.backward_functional)
         entry = explicit.get(label)
         if entry is not None:
             symmetry = str(entry["symmetry"])
             functional = bool(entry["functional"])
             rate = float(entry["initial_rate"])
-        fluents.append(PairFluent(label, index, symmetry, functional, rate))
+            backward = bool(entry.get("backward_functional", False))
+        if backward and symmetry == "symmetric":
+            backward = False  # an override made it symmetric: functional covers the columns
+        fluents.append(
+            PairFluent(label, index, symmetry, functional, rate, backward_functional=backward)
+        )
     rng = streams.pair_initial
     initial = tuple(draw_initial_pairs(fluent, entity_count, rng) for fluent in fluents)
     for fluent, matrix in zip(fluents, initial, strict=True):

@@ -1,0 +1,87 @@
+# The default world with the phase (d) settings of docs/specs/WORLD_PHASE_D.md, held apart from
+# default.yaml until stage d7 (the pattern of Jon's ruling WM.63): the default corpus keeps running
+# on its own world, and this world exercises the new features at default scale. Everything else
+# is default.yaml's, whose comments explain each setting. Stage d2 adds the backward functional
+# profile, drawn at pair_fluents.backward_functional_rate from world:pair_fluents_d; computed
+# literals in the preconditions at event_types.preconditions.computed_share from world:computed;
+# form-2 computed literals (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F) in a share of the derived
+# fluents' rules at pair_fluents.with_share, by a second draw from world:with_rules after the
+# effects (the stage's follow-up, WM.109 and WM.110); and the reachability analysis by individual
+# (analysis.reachability), with the depth by individual (WM.111).
+
+name: default_full
+seed: 1
+taxonomy: {config: data/taxonomy/relations.yaml, seed: null}
+
+fluents:
+  count: 8
+  derived_proportion: 0.25
+  max_chain_depth: 1
+  initial_rates: [0.0, 0.2, 0.8, 1.0]
+
+numeric_fluents:
+  count: 2
+  range: [0.0, 1.0]
+  initial: {kind: uniform}
+  drift: {share: 0.5, amounts: [-0.1, 0.1]}
+  rule_weight: 21.0
+  fluents: {}
+
+event_types:
+  unary:
+    count: 20
+    rules: {operator_mix: {AND: 3, OR: 1, XOR: 1}}
+  binary:
+    taxonomy: {superordinates: 5, depth: 2, branching: 4}
+    own_constraint: false
+    constraint_families: {agent: 1, patient: 1, cross: 1, key_lock: 0.5, comparison: 1}
+    rules: {operator_mix: {AND: 1, OR: 4, XOR: 1}}
+  preconditions:
+    literals: {0: 0.3, 1: 0.5, 2: 0.2}
+    feature_rate: 0.3
+    roles: {agent: 0.5, patient: 0.5}
+    enabled_share: 0.7
+    numeric_share: 0.3
+    numeric_thresholds: [0.25, 0.5, 0.75]
+    pair_share: 0.2
+    computed_share: 0.1                       # the share of precondition literals replaced by a computed literal (stage d2), after the numeric and pair replacements
+  effects:
+    count: {1: 0.7, 2: 0.3}
+    feature_rate: 0.5
+    roles: {agent: 0.4, patient: 0.6}
+    conditional_share: 0.2
+    condition_literals: {1: 0.7, 2: 0.3}
+    condition_kinds: {feature: 0.4, fluent: 0.4, numeric: 0.2, pair: 0.2}
+    numeric_share: 0.3
+    numeric_amounts: [0.1, 0.5]
+    pair_share: 0.2
+  event_file: null
+
+places:
+  taxonomy: {config: data/taxonomy/places_default.yaml, seed: null}
+  habitat_strength: 2
+
+place_event_types:
+  count: 4
+  move_share: 0.5
+  constraints: {1: 0.6, 2: 0.4}
+  constraint_families: {agent: 1, patient: 1, cross: 1, key_lock: 1}
+  rules: {}
+  density: [0.05, 0.5]
+
+pair_fluents:
+  count: 4
+  locations: 1
+  symmetry: {symmetric: 1, asymmetric: 1, general: 1}
+  functional_rate: 0.25
+  backward_functional_rate: 0.25              # the probability that a pair fluent that is not symmetric is backward functional (stage d2, WM.80)
+  initial_rates: [0.0, 0.05, 0.2]
+  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3}
+  same_rules: 2
+  derived_rules: 1
+  rule_weight: 1.0
+  with_share: 1.0                             # the share of derived rules one input of which is replaced by a form-2 computed literal (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F), by a second draw from world:with_rules after the effects, over pair fluents that can hold (stage d2 follow-up, WM.109 and WM.110)
+  fluents: {}
+
+analysis:
+  reachability: individual                    # the level of the reachability analysis (stage d2): symbol (the default) or individual, which also writes derived/reachability_individual.csv and the depth by individual (WM.111)

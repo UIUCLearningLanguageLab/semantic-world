@@ -34,6 +34,14 @@ from semantic_world.world.streams import STREAM_NAMES, WorldStreams
 from semantic_world.world.views import view_columns, write_view
 
 REPO = Path(__file__).resolve().parents[2]
+DYNAMIC_FRAMES = {
+    "reachability.csv",
+    "reachability_individual.csv",
+    "dependencies.csv",
+    "roles.csv",
+}
+"""The derived files of stage d2 that read the dynamics (the reachability, dependency, and role
+analyses), unlike the other derived files, which read the static side alone."""
 DATA = REPO / "data" / "world"
 TAXONOMY_DATA = REPO / "data" / "taxonomy"
 
@@ -1038,6 +1046,8 @@ def test_dynamics_settings_never_change_the_static_side(tiny: WorldResult) -> No
         assert static_records(world.statics) == reference, overrides
         frames = world.derived_frames()
         for name, frame in tiny.derived_frames().items():
+            if name in DYNAMIC_FRAMES:
+                continue  # stage d2: the analyses of the dynamics are not the static side
             assert frames[name].equals(frame), name
     # And the initial values do not depend on the preconditions or the effects.
     other = define(
@@ -1112,6 +1122,9 @@ def test_config_yaml_records_the_taxonomy_and_every_seed(tiny_folder: Path) -> N
         "world:pair_conditions",
         "world:habitats",
         "world:place_dynamics",
+        "world:pair_fluents_d",
+        "world:computed",
+        "world:with_rules",
     ]
     assert "taxonomy:rules" in seeds
     assert not any(name in seeds for name in ("taxonomy:verb_tree", "taxonomy:constraints"))

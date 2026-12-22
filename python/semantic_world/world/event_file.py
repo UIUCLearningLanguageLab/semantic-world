@@ -50,9 +50,11 @@ _FLUENT = re.compile(r"^BOOLFL\.\d+$")
 _NUMERIC = re.compile(r"^NUMFL\.\d+$")
 _PAIR = re.compile(r"^PAIRFL\.\d+$")
 _PAIR_TEXT = re.compile(
-    r"(?:(?:SOME|SOMEOF|SAME)\.)?PAIRFL\.\d+\s*\(\s*(?:agent|patient)\s*"
-    r"(?:,\s*(?:agent|patient)\s*)?\)"
+    r"(?:(?:SOME|SOMEOF|SAME|PARTNERS|VIA|VIAOF)\.)?PAIRFL\.\d+(?:\.(?:[A-Z]+|\d+))*"
+    r"\s*\(\s*(?:agent|patient)\s*(?:,\s*(?:agent|patient)\s*)?\)"
 )
+"""A pair literal in a precondition's text: the four kinds of phase (c), and since stage d2 the
+computed literals, whose fact label carries a tail (``.WITH.F`` or a relation)."""
 _PLACEHOLDER = "PAIRLITERAL_"
 
 
@@ -108,6 +110,10 @@ class EventFile:
     file gives none."""
     place_event_types: dict[str, ExplicitPlaceEventType] = field(default_factory=dict)
     """The ``place_event_types`` entries (stage c3a), in the file's order."""
+    computed: tuple[str, ...] = ()
+    """The ``computed`` block (stage d2): the labels of computed facts the file declares, read
+    or not (a computed literal in a precondition or a condition declares its fact by itself).
+    The generator checks them against the world when the pair fluents are known."""
 
 
 def load_event_file(path: str | Path) -> EventFile:
@@ -169,10 +175,38 @@ def event_file_from_mapping(data: Any, *, source: str = "<mapping>") -> EventFil
         entry.finish()
     types_node.finish()
     place_event_types = _read_place_event_types(root)
+    computed = _read_computed(root)
     root.finish()
     return EventFile(
-        fluents, event_types, source, numeric, pair_fluents, spatial, place_event_types
+        fluents, event_types, source, numeric, pair_fluents, spatial, place_event_types, computed
     )
+
+
+def _read_computed(root: _Node) -> tuple[str, ...]:
+    """The ``computed`` block (stage d2): a list of computed facts' labels, each of the shape
+    ``computed.py`` parses (``SAME.PAIRFL.k``, ``PARTNERS.PAIRFL.k.R``, ``SOME.PAIRFL.k.WITH.F``,
+    ``SOMEOF.PAIRFL.k.WITH.F``, ``VIA.PAIRFL.k.R``, ``VIAOF.PAIRFL.k.R``); whether each fits the
+    world is checked by the generator, which knows the pair fluents and the features."""
+    from semantic_world.world.computed import parse_label
+
+    if "computed" not in root.data:
+        return ()
+    value = root.get("computed", None, nullable=True)
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise root.error("computed", "expected a list of computed facts' labels")
+    found: list[str] = []
+    for label in value:
+        if parse_label(label) is None:
+            raise root.error(
+                "computed",
+                f"{label} is not a computed fact's label (SAME.PAIRFL.k, PARTNERS.PAIRFL.k.R, "
+                f"SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F, VIA.PAIRFL.k.R, VIAOF.PAIRFL.k.R)",
+            )
+        if label not in found:
+            found.append(label)
+    return tuple(found)
 
 
 def _read_place_event_types(root: _Node) -> dict[str, ExplicitPlaceEventType]:
@@ -226,6 +260,15 @@ def _read_pair_fluents(root: _Node) -> dict[str, dict[str, Any]]:
             "functional": entry.bool("functional", _MISSING),
             "initial_rate": float(entry.probability("initial_rate", _MISSING)),
         }
+        if "backward_functional" in entry.data:
+            # stage d2 (WM.80): at most one pair in each column
+            found[label]["backward_functional"] = entry.bool("backward_functional", _MISSING)
+            if found[label]["backward_functional"] and found[label]["symmetry"] == "symmetric":
+                raise entry.error(
+                    "backward_functional",
+                    "a symmetric pair fluent is backward functional exactly when it is "
+                    "functional (its columns are its rows); say functional",
+                )
         entry.finish()
     node.finish()
     return dict(sorted(found.items(), key=lambda item: int(item[0].split(".")[1])))

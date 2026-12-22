@@ -52,9 +52,14 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from semantic_world.world.computed import parse_relation
 from semantic_world.world.definition import EventTypeRecord, RuntimeDefinition
 from semantic_world.world.dynamics import (
+    COMPUTED_PARTNERS,
+    COMPUTED_VIA,
+    COMPUTED_WITH,
     PAIR_KIND,
+    PAIR_SAME,
     PAIR_SOME,
     PAIR_SOMEOF,
     Effect,
@@ -543,6 +548,75 @@ def place_facts(definition: RuntimeDefinition) -> PlaceFacts:
     return facts
 
 
+def feature_column(definition: RuntimeDefinition, sort: str, feature: str) -> np.ndarray:
+    """A static Boolean feature's column over every individual of a sort, free or derived
+    (stage d2: what a form-2 computed fact reads of the partners), as a bool array."""
+    if sort == PLACE_SORT:
+        values = place_facts(definition).values
+    else:
+        values = static_facts(definition).values
+    try:
+        return np.asarray(values[feature], dtype=bool)
+    except KeyError:
+        raise WorldError(f"{feature} is not a static feature of {an(sort)}") from None
+
+
+def relation_matrix(definition: RuntimeDefinition, relation: str) -> np.ndarray:
+    """A static relation over the individuals of its sort (stage d2), ``R[z1, z2]``, computed
+    once per definition and cached: ``LOWER.<scalar>`` and ``HIGHER.<scalar>`` from the scalar's
+    values, strictly, as ``greater`` compares."""
+    cache = definition.cache.setdefault("relations", {})
+    found = cache.get(relation)
+    if found is not None:
+        return found
+    scalar_sorts = {
+        label: definition.signature(label)[0]
+        for label in (*definition.scalars, *definition.place_scalars)
+    }
+    spec = parse_relation(relation, scalar_sorts)
+    assert spec.scalar is not None
+    matrix = spec.matrix(_dimension_column(definition, spec.scalar, None))
+    cache[relation] = matrix
+    return matrix
+
+
+def an(sort: str) -> str:
+    return f"{'an' if sort[0] in 'aeiou' else 'a'} {sort}"
+
+
+def computed_literal_holds(
+    definition: RuntimeDefinition,
+    state: State,
+    lit: PairLiteral,
+    roles: Sequence[str],
+    array: np.ndarray,
+) -> np.ndarray:
+    """Whether a computed literal of stage d2 holds for each binding of ``array`` (one column
+    per role), positively: ``PARTNERS.PAIRFL.k.R(x, y)`` when some partner of ``x`` stands in
+    ``R`` to some partner of ``y``; ``SOME.PAIRFL.k.WITH.F(x)`` when some partner in the row of
+    ``x`` has ``F`` (``SOMEOF``: in its column); ``VIA.PAIRFL.k.R(x, y)`` when some partner in
+    the row of ``x`` stands in ``R`` to ``y`` (``VIAOF``: in its column)."""
+    assert lit.fact is not None
+    fact = definition.computed_fact(lit.fact)
+    fluent = definition.pair_fluent(fact.pair_fluent)
+    matrix = np.asarray(state.pairs[definition.pair_index(fact.pair_fluent)], dtype=bool)
+    first = array[:, roles.index(lit.first)]
+    read = matrix if fact.forward else matrix.T
+    rows = read[first]  # (bindings, partners)
+    if lit.kind == COMPUTED_WITH:
+        assert fact.feature is not None
+        has = feature_column(definition, fluent.signature[fact.partner_position], fact.feature)
+        return (rows & has[None, :]).any(axis=1)
+    assert lit.second is not None and fact.relation is not None
+    second = array[:, roles.index(lit.second)]
+    relation = relation_matrix(definition, fact.relation)
+    if lit.kind == COMPUTED_VIA:
+        return (rows & relation[:, second].T).any(axis=1)
+    assert lit.kind == COMPUTED_PARTNERS
+    related = rows.astype(np.int64) @ relation.astype(np.int64)  # (bindings, partners of y)
+    return ((related > 0) & read[second]).any(axis=1)
+
+
 # ---------------------------------------------------------------------------------------------
 # derive
 # ---------------------------------------------------------------------------------------------
@@ -618,6 +692,16 @@ def derive(
         elif reads["kind"] == PAIR_SOMEOF:
             matrix = state.pairs[definition.pair_index(reads["pair_fluent"])]
             literals[:, i] = matrix[:, rows].any(axis=0).astype(np.uint8)
+        elif reads["kind"] == COMPUTED_WITH:
+            # a form-2 computed literal of the entity (stage d2), computed after the pair
+            # literals and before the matrices
+            fact = definition.computed_fact(reads["fact"])
+            literal = PairLiteral(
+                COMPUTED_WITH, fact.pair_fluent, "entity", None, True, None, fact.label
+            )
+            literals[:, i] = computed_literal_holds(
+                definition, state, literal, ("entity",), rows[:, None]
+            ).astype(np.uint8)
     outputs = definition.entity_matrices.evaluate(literals)
     fluent = (
         np.stack([outputs[label] for label in definition.derived_fluents], axis=1)
@@ -946,6 +1030,9 @@ def pair_literal_holds(
     some ``z`` has both ``(x, z)`` and ``(y, z)``. A symmetric pair fluent holds both directions
     of every pair, so a literal about it reads both. A negated literal holds when the positive
     one does not."""
+    if lit.computed:
+        positive = computed_literal_holds(definition, state, lit, roles, array)
+        return positive if lit.value else ~positive
     matrix = state.pairs[definition.pair_index(lit.pair_fluent)]
     first = array[:, roles.index(lit.first)]
     if lit.kind == PAIR_KIND:
@@ -957,7 +1044,7 @@ def pair_literal_holds(
     elif lit.kind == PAIR_SOMEOF:
         positive = matrix[:, first].any(axis=0)
     else:
-        assert lit.second is not None
+        assert lit.second is not None and lit.kind == PAIR_SAME
         second = array[:, roles.index(lit.second)]
         positive = (matrix[first] & matrix[second]).any(axis=1)
     return positive if lit.value else ~positive
@@ -1224,11 +1311,18 @@ def _pair_reads(
         return keys
     if lit.kind == PAIR_SOME:
         return _row_keys(definition, fluent.label, first)
-    if lit.kind == PAIR_SOMEOF:
+    if lit.kind in (PAIR_SOMEOF, COMPUTED_WITH, COMPUTED_VIA) and (
+        lit.kind == PAIR_SOMEOF or lit.backward
+    ):
+        # the column of the first role: a place's column on a location fluent (stage c3a)
         if fluent.location:
             return [(PLACE_COLUMN, fluent.label, first)]
         return _column_keys(definition, fluent.label, first)
-    assert lit.second is not None
+    if lit.kind in (COMPUTED_WITH, COMPUTED_VIA):
+        # a forward computed literal of stage d2 reads the row of its first role; the static
+        # feature or relation it also reads is never written
+        return _row_keys(definition, fluent.label, first)
+    assert lit.second is not None and lit.kind in (PAIR_SAME, COMPUTED_PARTNERS)
     second = binding[roles.index(lit.second)]
     return _row_keys(definition, fluent.label, first) + _row_keys(definition, fluent.label, second)
 

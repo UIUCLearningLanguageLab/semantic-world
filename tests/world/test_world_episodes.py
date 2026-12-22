@@ -507,7 +507,13 @@ def test_quiescence_ends_an_episode() -> None:
         "PLACEEVENTTYPE.1",
         "PLACEEVENTTYPE.2",
         "PLACEEVENTTYPE.3",
-        "PAIRFL.4",
+        "PAIRFL.5",
+        # stage d2: EVENTTYPE2.8 adds to the backward functional PAIRFL.4, legal for every
+        # ordered pair when no pair holds; EVENTTYPE2.9 and PLACEEVENTTYPE.4 read the location
+        # fluent through computed facts, which go with it
+        "EVENTTYPE2.8",
+        "EVENTTYPE2.9",
+        "PLACEEVENTTYPE.4",
     }
     record["symbols"] = [
         s

@@ -50,7 +50,15 @@ import polars as pl
 
 from semantic_world.common.boolean import TruthTable
 from semantic_world.taxonomy.rules import Rule, Threshold, input_key
-from semantic_world.world.computed import COMPUTED_KIND, ComputedFact, same_facts, same_label
+from semantic_world.world.computed import (
+    COMPUTED_KIND,
+    PARTNER_WITH,
+    ComputedFact,
+    declared_facts,
+    fact_from_label,
+    parse_label,
+    same_label,
+)
 from semantic_world.world.constraints import (
     Constraint,
     RoleFeature,
@@ -58,6 +66,10 @@ from semantic_world.world.constraints import (
     ScalarComparison,
 )
 from semantic_world.world.dynamics import (
+    COMPUTED_KINDS,
+    COMPUTED_PARTNERS,
+    COMPUTED_VIA,
+    COMPUTED_WITH,
     PAIR_KIND,
     PAIR_KINDS,
     PAIR_SAME,
@@ -197,11 +209,48 @@ def pair_literal_spec(kind: str, pair_fluent: str) -> LiteralSpec:
 
 def pair_literal_key_of_rule_input(key: str) -> tuple[str, str] | None:
     """``(kind, pair fluent)`` when a rule's input key is a pair literal, ``SOME.PAIRFL.1`` or
-    ``SOMEOF.PAIRFL.1``; None otherwise."""
+    ``SOMEOF.PAIRFL.1``; None otherwise (a form-2 computed literal, ``SOME.PAIRFL.1.WITH.F``, is
+    not one: see ``computed_key_of_rule_input``)."""
+    if computed_key_of_rule_input(key) is not None:
+        return None
     for kind, prefix in PAIR_LITERAL_PREFIX.items():
         if key.startswith(prefix) and key[len(prefix) :].startswith("PAIRFL."):
             return kind, key[len(prefix) :]
     return None
+
+
+def computed_key_of_rule_input(key: str) -> str | None:
+    """The key when a rule's input is a form-2 computed literal of its own entity (stage d2),
+    ``SOME.PAIRFL.1.WITH.PROPERTY.2`` or ``SOMEOF.PAIRFL.1.WITH.PROPERTY.2``; None otherwise."""
+    parsed = parse_label(key)
+    return key if parsed is not None and parsed.form == PARTNER_WITH else None
+
+
+def computed_literal_spec(fact: ComputedFact) -> LiteralSpec:
+    """An entity-scope computed literal of form 2 (stage d2), read by a derived fluent's rule
+    of its own entity: the fact's label is the key, and the literal reads the fact and the
+    pair fluent the fact reads."""
+    if fact.form != PARTNER_WITH:
+        raise WorldError(
+            f"a rule reads {fact.label}; a rule reads form-2 computed literals (WITH) alone"
+        )
+    return LiteralSpec(
+        fact.label,
+        {"kind": COMPUTED_WITH, "role": None, "fact": fact.label, "pair_fluent": fact.pair_fluent},
+    )
+
+
+def world_sort_tables(
+    statics: StaticWorld, places: Places | None
+) -> tuple[dict[str, str], dict[str, str]]:
+    """The sorts of the world's scalars and of its static Boolean features, by label (stage
+    d2): what ``fact_from_label`` checks a computed fact's relation and feature against."""
+    scalar_sorts = {label: ENTITY_SORT for label in statics.taxonomy.features.scalar_labels}
+    feature_sorts = {f.label: ENTITY_SORT for f in statics.taxonomy.features.features}
+    if places is not None:
+        scalar_sorts.update({label: PLACE_SORT for label in places.taxonomy.features.scalar_labels})
+        feature_sorts.update({f.label: PLACE_SORT for f in places.taxonomy.features.features})
+    return scalar_sorts, feature_sorts
 
 
 def spatial_identity(block: Mapping[str, Any]) -> str:
@@ -321,6 +370,7 @@ _GROUP_ORDER = {
             (None, "numeric_threshold"),
             (None, PAIR_SOME),
             (None, PAIR_SOMEOF),
+            (None, COMPUTED_WITH),
             ("agent", "feature"),
             ("agent", "threshold"),
             ("patient", "feature"),
@@ -331,8 +381,9 @@ _GROUP_ORDER = {
     )
 }
 """The order of the literal groups in the literal table. The entity-scope pair literals of
-stage c2a (``SOME`` and ``SOMEOF`` of the entity) follow the numeric thresholds; a world
-without them orders its literals as before."""
+stage c2a (``SOME`` and ``SOMEOF`` of the entity) follow the numeric thresholds, and the
+form-2 computed literals of stage d2 (``SOME.PAIRFL.k.WITH.F`` of the entity) follow them; a
+world without them orders its literals as before."""
 
 
 def _literal_sort_key(
@@ -359,6 +410,8 @@ def _literal_sort_key(
         return (group, _natural(reads["fluent"]), 0.0)
     if reads["kind"] == "numeric_threshold":
         return (group, _natural(reads["fluent"]), reads["threshold"])
+    if reads["kind"] == COMPUTED_WITH:
+        return (group, _natural(reads["fact"]), 0.0)
     if reads["kind"] in PAIR_KINDS:
         return (group, _natural(reads["pair_fluent"]), 0.0)
     if reads["kind"] == "comparison":
@@ -407,6 +460,10 @@ class Definition:
     """The ``spatial`` block (F6), from an event file; None when there is none."""
     sorts: Sorts = None  # type: ignore[assignment]
     """The sorts of the world (stage d1): the entity sort, and the place sort with places."""
+    computed: tuple[ComputedFact, ...] = ()
+    """The computed facts the definition declares (stage d1: ``SAME`` on every functional pair
+    fluent; stage d2: and every fact of forms 1 to 3 that a rule, a precondition, a condition,
+    or an event file declares), in symbol order."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "_index", {lit.key: i for i, lit in enumerate(self.literals)})
@@ -593,6 +650,23 @@ class Definition:
             elif reads["kind"] == PAIR_SOMEOF:
                 pair_matrix = pairs[self.pair_fluents.index(reads["pair_fluent"])]
                 matrix[:, i] = np.asarray(pair_matrix, dtype=bool).any(axis=0).astype(np.uint8)
+            elif reads["kind"] == COMPUTED_WITH:
+                # a form-2 computed literal (stage d2): some partner, in the row (forward) or
+                # the column (backward) of the entity, has the static feature
+                fact = next(c for c in self.computed if c.label == reads["fact"])
+                pair_matrix = np.asarray(pairs[self.pair_fluents.index(fact.pair_fluent)], bool)
+                partner_sort = self.pair_fluents[fact.pair_fluent].signature[fact.partner_position]
+                if partner_sort == PLACE_SORT:
+                    assert self.places is not None
+                    place_features = self.places.taxonomy.features
+                    column = self.places.taxonomy.instances.values[
+                        :, place_features[fact.feature].position
+                    ]
+                else:
+                    column = values[:, self.statics.features[fact.feature].position]
+                has = np.asarray(column, dtype=bool)
+                read = pair_matrix if fact.forward else pair_matrix.T
+                matrix[:, i] = (read & has[None, :]).any(axis=1).astype(np.uint8)
         return matrix
 
     def binding_literal_values(
@@ -755,10 +829,12 @@ def _symbols(
     event_types: EventTypes,
     numeric: NumericFluents,
     pair_fluents: PairFluents | None = None,
+    computed: Sequence[ComputedFact] = (),
 ) -> list[dict[str, Any]]:
     """The entity symbols, each with its signature (stage d1): the static features, the
     scalars, the Boolean fluents, the numeric fluents, the pair fluents, the computed facts
-    (``SAME`` on every functional pair fluent, WM.79), and the event types."""
+    (``SAME`` on every functional pair fluent, WM.79, and since stage d2 the declared facts of
+    forms 1 to 3), and the event types."""
     taxonomy = statics.taxonomy
     symbols: list[dict[str, Any]] = []
     for feature in taxonomy.features.features:
@@ -799,7 +875,7 @@ def _symbols(
         symbols.append(numeric_fluent.symbol_record())
     for pair_fluent in pair_fluents or ():
         symbols.append(pair_fluent.symbol_record())
-    for fact in same_facts(pair_fluents or ()):
+    for fact in computed:
         symbols.append(fact.symbol_record())
     for et in event_types.event_types:
         symbols.append(
@@ -823,11 +899,14 @@ def build_definition(
     places: Places | None = None,
     pair_fluents: PairFluents | None = None,
     spatial: Mapping[str, Mapping[str, Any]] | None = None,
+    computed: Sequence[ComputedFact] = (),
 ) -> Definition:
     """Assemble the definition: the literal table, the rule scopes (entity and binding, and
     with places the place and place-binding scopes), the matrices, and the identity. With pair
     fluents (stage c2a), their symbols, the entity-scope pair literals the derived rules read,
-    and, when given, the ``spatial`` block."""
+    and, when given, the ``spatial`` block. ``computed`` (stage d2) gives the computed facts
+    the preconditions, the conditions, and an event file declare; the facts the derived
+    rules read, and ``SAME`` on every functional pair fluent, are added here."""
     taxonomy = statics.taxonomy
     if numeric is None:
         numeric = empty_numeric(len(taxonomy.instances))
@@ -842,6 +921,9 @@ def build_definition(
         else {}
     )
     literal_specs: dict[str, LiteralSpec] = {}
+    scalar_sorts, feature_sorts = world_sort_tables(statics, places)
+    by_pair_label = {f.label: f for f in pair_fluents}
+    rule_facts: list[ComputedFact] = []
 
     def add(spec: LiteralSpec) -> None:
         literal_specs.setdefault(spec.key, spec)
@@ -859,6 +941,19 @@ def build_definition(
         for key in rule.inputs:
             if key in fluents:
                 add(fluent_literal(key))
+            elif computed_key_of_rule_input(key) is not None:
+                # a form-2 computed literal of the rule's own entity (stage d2)
+                try:
+                    fact = fact_from_label(key, by_pair_label, scalar_sorts, feature_sorts)
+                except WorldError as error:
+                    raise WorldError(f"the rule for {rule.output} reads {key}: {error}") from None
+                if fact.signature[0] != ENTITY_SORT:
+                    raise WorldError(
+                        f"the rule for {rule.output} reads {key}, which is said of a "
+                        f"{fact.signature[0]}, not of an entity"
+                    )
+                rule_facts.append(fact)
+                add(computed_literal_spec(fact))
             elif (pair_input := pair_literal_key_of_rule_input(key)) is not None:
                 if pair_input[1] not in pair_fluents:
                     raise WorldError(
@@ -945,8 +1040,24 @@ def build_definition(
             )
             families[pet.requirement_label] = "requirement"
     sorts = world_sorts(places is not None)
+    # the computed facts the preconditions and the conditions read (stage d2: a fact is
+    # declared when something reads it), rebuilt from the literals' labels
+    literal_facts: list[ComputedFact] = []
+    place_event_types = places.event_types if places is not None else ()
+    for et in (*event_types.event_types, *place_event_types):
+        literals = list(et.precondition) + [lit for e in et.effects for lit in e.condition]
+        for lit in literals:
+            if isinstance(lit, PairLiteral) and lit.computed:
+                assert lit.fact is not None
+                try:
+                    literal_facts.append(
+                        fact_from_label(lit.fact, by_pair_label, scalar_sorts, feature_sorts)
+                    )
+                except WorldError as error:
+                    raise WorldError(f"{et.label} reads {lit.key}: {error}") from None
+    facts = tuple(declared_facts(pair_fluents, list(computed) + rule_facts + literal_facts))
     symbols = tuple(
-        _symbols(statics, fluents, event_types, numeric, pair_fluents)
+        _symbols(statics, fluents, event_types, numeric, pair_fluents, facts)
         + (_place_symbols(places) if places is not None else [])
     )
     signature_of = {str(sym["label"]): tuple(sym[SIGNATURE_KEY]) for sym in symbols}
@@ -988,6 +1099,7 @@ def build_definition(
             pair_fluents,
             None if spatial is None else dict(spatial),
             sorts,
+            facts,
         )
 
     draft = assemble("")
@@ -1665,6 +1777,11 @@ def _pair_cones(definition: RuntimeDefinition) -> dict[str, tuple[tuple[str, str
                 found.add(("row", reads["pair_fluent"]))
             elif reads["kind"] == PAIR_SOMEOF:
                 found.add(("column", reads["pair_fluent"]))
+            elif reads["kind"] == COMPUTED_WITH:
+                # a form-2 computed literal (stage d2) reads the row (forward) or the column
+                # (backward) of the entity on the fact's pair fluent
+                fact = definition.computed_fact(reads["fact"])
+                found.add(("row" if fact.forward else "column", fact.pair_fluent))
             elif reads["kind"] in ("fluent", "numeric_threshold"):
                 found.update(cone_of(reads["fluent"]))
         cones[label] = tuple(sorted(found, key=lambda r: (pair_order[r[1]], r[0])))
@@ -1905,37 +2022,41 @@ def _runtime_definition(
         "the location fluents (total) do not come after the pair fluents between entities",
     )
     by_pair_label = {f.label: f for f in pair_fluents}
-    # The computed facts (stage d1): SAME on every functional pair fluent, and nothing else.
+    # The computed facts (stage d1: SAME on every functional pair fluent; stage d2: forms 1 to
+    # 3): each is declared as its label says, since the label fixes the form, the pair fluent,
+    # the direction, the relation or the feature, and from those the signature and the profile.
+    loader_scalar_sorts = {
+        label: signatures[label][0]
+        for label, sym in symbols.items()
+        if sym.get("kind") in ("scalar", PLACE_SCALAR_KIND)
+    }
+    loader_feature_sorts = {
+        label: signatures[label][0]
+        for label, sym in symbols.items()
+        if sym.get("kind") in STATIC_KINDS + PLACE_STATIC_KINDS
+    }
     for fact in computed:
         _expect(
             fact.pair_fluent in by_pair_label,
             f"the computed fact {fact.label} reads {fact.pair_fluent}, which is not a pair fluent",
         )
-        read = by_pair_label[fact.pair_fluent]
-        assert read.signature is not None
+        try:
+            expected_fact = fact_from_label(
+                fact.label, by_pair_label, loader_scalar_sorts, loader_feature_sorts
+            )
+        except WorldError as error:
+            raise DefinitionError(f"the computed fact {fact.label} is refused: {error}") from None
         _expect(
-            fact.same and fact.label == same_label(fact.pair_fluent),
-            f"the computed fact {fact.label} is not SAME on {fact.pair_fluent}; stage d1 declares "
-            f"SAME alone",
-        )
-        _expect(
-            read.functional,
-            f"the computed fact {fact.label} reads {fact.pair_fluent}, which is not functional",
-        )
-        _expect(
-            fact.signature == (read.signature[0], read.signature[0]),
-            f"the computed fact {fact.label} has the signature {list(fact.signature)}; SAME on "
-            f"{fact.pair_fluent} relates two individuals of its first argument's sort, "
-            f"{read.signature[0]}",
-        )
-        _expect(
-            fact.symmetric and not fact.functional and not fact.total,
-            f"the computed fact {fact.label} is declared {fact.symmetry}"
-            + (", functional" if fact.functional else "")
-            + (", total" if fact.total else "")
-            + "; a common partner is symmetric, and neither functional nor total",
+            fact == expected_fact,
+            f"the computed fact {fact.label} is declared with the signature "
+            f"{list(fact.signature)}, the symmetry {fact.symmetry}, functional {fact.functional}, "
+            f"total {fact.total}, and the rule {fact.symbol_record()['rule']}; its label says "
+            f"{list(expected_fact.signature)}, {expected_fact.symmetry}, "
+            f"{expected_fact.functional}, {expected_fact.total}, and "
+            f"{expected_fact.symbol_record()['rule']}",
         )
     computed_labels = [c.label for c in computed]
+    by_fact_label = {c.label: c for c in computed}
     _expect(
         len(set(computed_labels)) == len(computed_labels),
         "a computed fact is declared twice",
@@ -2042,6 +2163,38 @@ def _runtime_definition(
             float(entry["low"])
             if entry["high"] is not None:
                 float(entry["high"])
+        elif kind == COMPUTED_WITH:
+            # a form-2 computed literal of the entity scope (stage d2)
+            _expect(
+                role is None,
+                f"the literal {key} is a computed literal with the role {role!r}; it belongs to "
+                f"the entity scope",
+            )
+            _expect(
+                entry.get("fact") in by_fact_label and key == entry.get("fact"),
+                f"the literal {key} reads {entry.get('fact')}, which is not a declared computed "
+                f"fact",
+            )
+            read_fact = by_fact_label[entry["fact"]]
+            _expect(
+                read_fact.form == PARTNER_WITH,
+                f"the literal {key} reads {read_fact.label}, which is not of form 2; a rule "
+                f"reads WITH literals alone",
+            )
+            _expect(
+                entry.get("pair_fluent") == read_fact.pair_fluent,
+                f"the literal {key} names {entry.get('pair_fluent')}, but {read_fact.label} "
+                f"reads {read_fact.pair_fluent}",
+            )
+            _expect(
+                read_fact.signature[0] in fluent_sorts,
+                f"the literal {key} is said of {an(read_fact.signature[0])}, which has no fluents",
+            )
+        elif kind in COMPUTED_KINDS:
+            raise DefinitionError(
+                f"the literal {key} has the kind {kind!r}; only form-2 computed literals (with) "
+                f"join the literal table"
+            )
         elif kind in PAIR_KINDS:
             _expect(
                 entry.get("pair_fluent") in pair_labels,
@@ -2143,6 +2296,8 @@ def _runtime_definition(
                     ("agent", reads["agent_scalar"], 0),
                     ("patient", reads["patient_scalar"], 0),
                 ]
+            elif read_kind == COMPUTED_WITH:
+                checks = [(read_role, reads["fact"], 0)]
             elif read_kind in PAIR_KINDS:
                 checks = [(read_role, reads["pair_fluent"], 0 if read_kind == PAIR_SOME else 1)]
             elif read_kind == "feature":
@@ -2252,7 +2407,9 @@ def _runtime_definition(
         for lit in entry["precondition"]["literals"]:
             if lit.get("kind") in PAIR_KINDS:
                 precondition.append(
-                    _pair_literal(label, lit, arity, pair_fluents, "precondition", role_sorts)
+                    _pair_literal(
+                        label, lit, arity, pair_fluents, "precondition", role_sorts, by_fact_label
+                    )
                 )
                 continue
             _expect(
@@ -2366,7 +2523,9 @@ def _runtime_definition(
             for lit in (effect.get("condition") or {}).get("literals", ()):
                 if lit.get("kind") in PAIR_KINDS:
                     condition.append(
-                        _pair_literal(label, lit, arity, pair_fluents, "condition", role_sorts)
+                        _pair_literal(
+                            label, lit, arity, pair_fluents, "condition", role_sorts, by_fact_label
+                        )
                     )
                     continue
                 key = f"{lit.get('role')}.{lit.get('symbol')}"
@@ -2662,6 +2821,7 @@ def _pair_literal(
     pair_fluents: Sequence[PairFluent],
     where: str,
     role_sorts: Mapping[str, str],
+    facts: Mapping[str, ComputedFact] | None = None,
 ) -> PairLiteral:
     """A pair literal of an event-type record, checked: a pair fluent of the definition, roles
     of the event type, ``SAME`` on a functional pair fluent, and (stage d1) every role of the
@@ -2688,7 +2848,28 @@ def _pair_literal(
         literal.kind != PAIR_SAME or by_label[literal.pair_fluent].functional,
         f"the {where} of {label} reads {literal.key}, but {literal.pair_fluent} is not functional",
     )
-    problem = pair_literal_sort_problem(literal, by_label[literal.pair_fluent], role_sorts)
+    fact: ComputedFact | None = None
+    if literal.computed:
+        # a computed literal (stage d2) names a declared fact that reads its pair fluent
+        assert literal.fact is not None
+        _expect(
+            facts is not None and literal.fact in facts,
+            f"the {where} of {label} reads {literal.key}, but {literal.fact} is not a declared "
+            f"computed fact",
+        )
+        assert facts is not None
+        fact = facts[literal.fact]
+        _expect(
+            fact.pair_fluent == literal.pair_fluent,
+            f"the {where} of {label} reads {literal.key} on {literal.pair_fluent}, but "
+            f"{fact.label} reads {fact.pair_fluent}",
+        )
+        _expect(
+            len(fact.signature) == len(literal.roles),
+            f"the {where} of {label} reads {literal.key} with {len(literal.roles)} roles, but "
+            f"{fact.label} has {len(fact.signature)} arguments",
+        )
+    problem = pair_literal_sort_problem(literal, by_label[literal.pair_fluent], role_sorts, fact)
     _expect(problem is None, f"the {where} of {label} reads {literal.key}, which {problem}")
     return literal
 
@@ -2696,13 +2877,22 @@ def _pair_literal(
 def pair_literal_positions(literal: PairLiteral) -> tuple[tuple[str, int], ...]:
     """Which argument of the pair fluent each role of a pair literal fills: both for
     ``PAIRFL.k(first, second)``, the first for ``SOME`` and both roles of ``SAME`` (two
-    individuals with a common partner), the second for ``SOMEOF``."""
+    individuals with a common partner), the second for ``SOMEOF``. For a computed literal
+    (stage d2): both roles fill the first argument for ``PARTNERS``; the first role fills the
+    first argument (forward) or the second (backward) for ``WITH`` and ``VIA``, and the second
+    role of ``VIA`` fills the other argument, the relation being over the partners' sort."""
     if literal.kind == PAIR_KIND:
         assert literal.second is not None
         return ((literal.first, 0), (literal.second, 1))
-    if literal.kind == PAIR_SAME:
+    if literal.kind in (PAIR_SAME, COMPUTED_PARTNERS):
         assert literal.second is not None
         return ((literal.first, 0), (literal.second, 0))
+    if literal.kind == COMPUTED_WITH:
+        return ((literal.first, 1 if literal.backward else 0),)
+    if literal.kind == COMPUTED_VIA:
+        assert literal.second is not None
+        read = 1 if literal.backward else 0
+        return ((literal.first, read), (literal.second, 1 - read))
     if literal.kind == PAIR_SOMEOF:
         return ((literal.first, 1),)
     return ((literal.first, 0),)
@@ -2733,12 +2923,31 @@ def pair_effect_sort_problem(
 
 
 def pair_literal_sort_problem(
-    literal: PairLiteral, fluent: PairFluent, role_sorts: Mapping[str, str]
+    literal: PairLiteral,
+    fluent: PairFluent,
+    role_sorts: Mapping[str, str],
+    fact: ComputedFact | None = None,
 ) -> str | None:
     """Why a pair literal does not fit its event type (stage d1), or None: a role whose sort is
     not the sort of the argument it fills, by the pair fluent's signature, or ``SOME`` on a
-    location fluent (always true, by the total profile)."""
+    location fluent (always true, by the total profile). A computed literal (stage d2) fits
+    when each role's sort is the sort of the fact's argument it fills, by the fact's
+    signature (``fact``, the declared fact; without it the pair fluent's signature decides, as
+    ``pair_literal_positions`` maps the roles)."""
     assert fluent.signature is not None
+    if fact is not None:
+        for position, role in enumerate(literal.roles):
+            wanted = fact.signature[position]
+            found = role_sorts.get(role)
+            if found != wanted:
+                article = "an" if wanted[0] in "aeiou" else "a"
+                found_article = "an" if found and found[0] in "aeiou" else "a"
+                return (
+                    f"fills the {'first' if position == 0 else 'second'} argument of "
+                    f"{fact.label} with the {role}, {found_article} {found}; {fact.label} takes "
+                    f"{article} {wanted} there (its signature is {list(fact.signature)})"
+                )
+        return None
     for role, position in pair_literal_positions(literal):
         wanted = fluent.signature[position]
         found = role_sorts.get(role)

@@ -1,0 +1,36 @@
+# The tiny world with the phase (d) settings of docs/specs/WORLD_PHASE_D.md, held apart from
+# tiny.yaml until stage d7 (the pattern of Jon's ruling WM.63): the tiny and default corpora keep
+# running on their own worlds, and this world exercises the new features. Everything else is
+# tiny.yaml's. Stage d2 adds the backward functional profile, drawn at
+# pair_fluents.backward_functional_rate from world:pair_fluents_d; computed literals in the
+# preconditions at event_types.preconditions.computed_share from world:computed; form-2 computed
+# literals (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F) in a share of the derived fluents' rules
+# at pair_fluents.with_share, by a second draw from world:with_rules after the effects (the
+# stage's follow-up, WM.109 and WM.110); and the reachability analysis by individual
+# (analysis.reachability), with the depth by individual (WM.111).
+
+name: tiny_full
+seed: 1
+taxonomy: {config: data/taxonomy/tiny_relations.yaml}
+places: {taxonomy: {config: data/taxonomy/places_tiny.yaml}, habitat_strength: 2}
+place_event_types: {count: 2, constraint_families: {patient: 1, cross: 1, key_lock: 1}, density: [0.05, 0.5]}
+
+fluents:
+  count: 4
+
+event_types:
+  unary: {count: 4}
+  binary:
+    features: {count: 4, expected_true: 2}
+    taxonomy: {superordinates: 2, depth: 2, branching: 2}
+  preconditions:
+    computed_share: 0.1                       # the share of precondition literals replaced by a computed literal (stage d2), after the numeric and pair replacements
+
+pair_fluents:
+  count: 2
+  locations: 1
+  backward_functional_rate: 0.25              # the probability that a pair fluent that is not symmetric is backward functional (stage d2, WM.80)
+  with_share: 1.0                             # the share of derived rules one input of which is replaced by a form-2 computed literal (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F), by a second draw from world:with_rules after the effects, over pair fluents that can hold (stage d2 follow-up, WM.109 and WM.110)
+
+analysis:
+  reachability: individual                    # the level of the reachability analysis (stage d2): symbol (the default) or individual, which also writes derived/reachability_individual.csv and the depth by individual (WM.111)
