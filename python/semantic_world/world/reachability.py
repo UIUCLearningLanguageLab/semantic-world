@@ -172,8 +172,15 @@ def _effect_spec(
     thresholds: Mapping[str, Sequence[float]],
     statics: Mapping,
 ) -> EffectSpec:
-    if effect.pair:
-        produces: tuple[tuple[str, bool], ...] = ((effect.fluent, bool(effect.value)),)
+    if effect.ending:
+        # an automatic ending (stage d3a) makes pairs of its pair fluent, and of those
+        # included in it, absent
+        produces: tuple[tuple[str, bool], ...] = tuple(
+            (fluent, False)
+            for fluent in (effect.fluent, *definition.links.included_in(effect.fluent))
+        )
+    elif effect.pair:
+        produces = ((effect.fluent, bool(effect.value)),)
     elif effect.numeric:
         up = float(effect.value) > 0
         produces = tuple(
@@ -791,6 +798,18 @@ class _Individuals:
         }
 
     def _produce(self, effect: Effect, roles: Mapping[str, np.ndarray]) -> bool:
+        if effect.ending:
+            # an automatic ending (stage d3a): every pair of the role's entity, as first and
+            # as second argument, on its pair fluent and on those included in it, can be absent
+            changed = False
+            rows = roles[effect.role]
+            for fluent in (effect.fluent, *self.definition.links.included_in(effect.fluent)):
+                array = self.pair[(fluent, False)]
+                before = bool(array[rows, :].all() and array[:, rows].all())
+                array[rows, :] = True
+                array[:, rows] = True
+                changed |= not before
+            return changed
         if effect.pair:
             assert effect.second is not None
             array = self.pair[(effect.fluent, bool(effect.value))]

@@ -276,6 +276,32 @@ class PairFluentSetting:
 
 
 @dataclass(frozen=True)
+class LinksConfig:
+    """The ``pair_fluents.links`` block (stage d3a of ``docs/specs/WORLD_PHASE_D.md``, "Links
+    between pair fluents", WM.82): the probability that a pair fluent between entities is
+    scoped (``scope_share``), and the numbers of inclusions and exclusions drawn among the pair
+    fluents between entities. The specification's defaults are 0.5, 1, and 1; the code's
+    defaults are 0 until stage d7 (WM.63's pattern), under which nothing is drawn from
+    ``world:links`` and the world is byte-identical to the world before the stage.
+    ``tiny_full.yaml`` and ``default_full.yaml`` carry the specification's values."""
+
+    scope_share: float = 0.0
+    inclusions: int = 0
+    exclusions: int = 0
+
+    @property
+    def on(self) -> bool:
+        return self.scope_share > 0 or self.inclusions > 0 or self.exclusions > 0
+
+    def resolved(self) -> dict[str, Any]:
+        return {
+            "scope_share": self.scope_share,
+            "inclusions": self.inclusions,
+            "exclusions": self.exclusions,
+        }
+
+
+@dataclass(frozen=True)
 class PairFluentsConfig:
     """The ``pair_fluents`` block (stage c2b of ``docs/specs/WORLD_PHASE_C.md``,
     "Configuration"): how many pair fluents between entities (``count``) and location fluents
@@ -309,6 +335,8 @@ class PairFluentsConfig:
     ``world:with_rules``, after the effects are drawn, over the pair fluents that can hold
     (WM.110), which leaves every other rule as drawn. The code's default is 0 until stage d7;
     ``tiny_full.yaml`` and ``default_full.yaml`` carry 1.0."""
+    links: LinksConfig = LinksConfig()
+    """The links between pair fluents (stage d3a, WM.82): see :class:`LinksConfig`."""
 
     @property
     def labels(self) -> tuple[str, ...]:
@@ -337,6 +365,7 @@ class PairFluentsConfig:
             "fluents": {label: setting.resolved() for label, setting in self.fluents.items()},
             "backward_functional_rate": self.backward_functional_rate,
             "with_share": self.with_share,
+            "links": self.links.resolved(),
         }
 
 
@@ -824,6 +853,13 @@ def _read_pair_fluents(
     rule_weight = float(node.number("rule_weight", 1.0, min=0))
     backward_functional_rate = node.probability("backward_functional_rate", 0.0)
     with_share = node.probability("with_share", 0.0)
+    links_node = node.mapping("links")
+    links = LinksConfig(
+        links_node.probability("scope_share", 0.0),
+        links_node.int("inclusions", 0, min=0),
+        links_node.int("exclusions", 0, min=0),
+    )
+    links_node.finish()
     overrides: dict[str, PairFluentSetting] = {}
     entries = node.mapping("fluents")
     for label in list(entries.data):
@@ -863,6 +899,7 @@ def _read_pair_fluents(
         dict(sorted(overrides.items(), key=lambda item: int(item[0].split(".")[1]))),
         backward_functional_rate,
         with_share,
+        links,
     )
 
 

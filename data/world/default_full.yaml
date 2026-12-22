@@ -7,7 +7,8 @@
 # form-2 computed literals (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F) in a share of the derived
 # fluents' rules at pair_fluents.with_share, by a second draw from world:with_rules after the
 # effects (the stage's follow-up, WM.109 and WM.110); and the reachability analysis by individual
-# (analysis.reachability), with the depth by individual (WM.111).
+# (analysis.reachability), with the depth by individual (WM.111). Stage d3a adds the links
+# between pair fluents (pair_fluents.links, WM.82), drawn from world:links.
 
 name: default_full
 seed: 1
@@ -81,6 +82,7 @@ pair_fluents:
   derived_rules: 1
   rule_weight: 1.0
   with_share: 1.0                             # the share of derived rules one input of which is replaced by a form-2 computed literal (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F), by a second draw from world:with_rules after the effects, over pair fluents that can hold (stage d2 follow-up, WM.109 and WM.110)
+  links: {scope_share: 0.5, inclusions: 1, exclusions: 1}   # the links between pair fluents (stage d3a, WM.82): each pair fluent between entities is scoped with probability scope_share, then one inclusion and one exclusion are drawn among them, from world:links
   fluents: {}
 
 analysis:

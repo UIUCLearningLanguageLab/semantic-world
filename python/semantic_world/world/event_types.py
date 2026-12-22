@@ -73,6 +73,7 @@ from semantic_world.world.constraints import Constraint
 from semantic_world.world.dynamics import (
     COMPUTED_PARTNERS,
     COMPUTED_VIA,
+    LINK_ORIGIN,
     MOVE_ORIGIN,
     PAIR_KIND,
     PAIR_SAME,
@@ -80,16 +81,20 @@ from semantic_world.world.dynamics import (
     PAIR_SOMEOF,
     PROFILE_ORIGIN,
     ROLES,
+    SCOPE_ORIGIN,
     AnyLiteral,
     ConditionLiteral,
     Effect,
     Literal,
     PairLiteral,
+    deleted_pair_fluents,
     precondition_text,
 )
 from semantic_world.world.errors import WorldError
 from semantic_world.world.event_file import EventFile, ExplicitEventType
 from semantic_world.world.fluents import Fluents
+from semantic_world.world.links import EMPTY as NO_LINKS
+from semantic_world.world.links import Links, ending_effects, link_effects, link_literals
 from semantic_world.world.numeric import NumericFluents, drawn, empty_numeric
 from semantic_world.world.pair_fluents import PairFluent, PairFluents, empty_pair_fluents
 from semantic_world.world.places import Places
@@ -430,7 +435,12 @@ def pair_effect_key(effect: Effect, fluent: PairFluent) -> tuple:
     return ("pair", fluent.label, _ordered(fluent, effect.role, effect.second))
 
 
-def compiled_literals(effect: Effect, fluent: PairFluent) -> list[PairLiteral]:
+def compiled_literals(
+    effect: Effect,
+    fluent: PairFluent,
+    links: Links | None = None,
+    facts: Mapping[str, ComputedFact] | None = None,
+) -> list[PairLiteral]:
     """The compiled precondition literals (F4) of an add effect: ``NOT PAIRFL.k(second,
     first)`` for an asymmetric pair fluent, ``NOT SOME.PAIRFL.k(first)`` for a functional one,
     and ``NOT SOME.PAIRFL.k(second)`` too for a symmetric functional one, and (stage d2, WM.80)
@@ -438,15 +448,24 @@ def compiled_literals(effect: Effect, fluent: PairFluent) -> list[PairLiteral]:
     for a general pair fluent that is not functional. Each carries the origin ``profile``. An
     add on a location fluent (a move, stage c3a) gets ``NOT PAIRFL.k(first, second)`` with the
     origin ``move`` instead (WM.53): an entity never moves to where it is, and the total
-    functional replacement keeps the profile without a ``SOME`` literal."""
+    functional replacement keeps the profile without a ``SOME`` literal. With ``links`` (stage
+    d3a, WM.82) the literals the links compile follow, in link order (``link_literals``): they
+    name other pair fluents, so a caller keys each literal by the literal's own pair fluent."""
     if not effect.pair or not effect.value:
         return []
     assert effect.second is not None
-    found: list[PairLiteral] = []
     if fluent.location:
         return [
             PairLiteral(PAIR_KIND, fluent.label, effect.role, effect.second, False, MOVE_ORIGIN)
         ]
+    if links:
+        return _profile_literals(effect, fluent) + link_literals(effect, fluent, links, facts)
+    return _profile_literals(effect, fluent)
+
+
+def _profile_literals(effect: Effect, fluent: PairFluent) -> list[PairLiteral]:
+    assert effect.second is not None
+    found: list[PairLiteral] = []
     if fluent.asymmetric:
         found.append(
             PairLiteral(PAIR_KIND, fluent.label, effect.second, effect.role, False, PROFILE_ORIGIN)
@@ -525,10 +544,15 @@ def dead_boolean_values(fluents: Fluents, effects: Iterable[Effect]) -> set[tupl
 
 
 def add_compiled_literals(
-    precondition: Sequence[AnyLiteral], effects: Sequence[Effect], pair_fluents: PairFluents
+    precondition: Sequence[AnyLiteral],
+    effects: Sequence[Effect],
+    pair_fluents: PairFluents,
+    links: Links | None = None,
+    facts: Mapping[str, ComputedFact] | None = None,
 ) -> tuple[AnyLiteral, ...]:
     """The precondition with the compiled literals of every add effect appended, in effect
-    order, a literal already present (by what it names, whatever its origin) not added twice."""
+    order, a literal already present (by what it names, whatever its origin) not added twice.
+    With ``links`` (stage d3a) the links' literals too."""
     present = {
         pair_literal_key(lit, pair_fluents[lit.pair_fluent]): lit.value
         for lit in precondition
@@ -539,8 +563,8 @@ def add_compiled_literals(
         if not effect.pair or effect.condition:
             continue
         fluent = pair_fluents[effect.fluent]
-        for literal in compiled_literals(effect, fluent):
-            key = pair_literal_key(literal, fluent)
+        for literal in compiled_literals(effect, fluent, links, facts):
+            key = pair_literal_key(literal, pair_fluents[literal.pair_fluent])
             if key in present:
                 continue
             present[key] = literal.value
@@ -868,13 +892,18 @@ def _effect_slot(effect: Effect, pair_fluents: PairFluents | None = None) -> tup
     return (effect.role, effect.fluent)
 
 
-def keeps_no_condition(effect: Effect, pair_fluents: PairFluents) -> bool:
+def keeps_no_condition(
+    effect: Effect, pair_fluents: PairFluents, links: Links | None = None
+) -> bool:
     """An add on an asymmetric, functional, or backward functional pair fluent keeps no
     condition (F4): its compiled literals would not be a plain precondition, so the generator
-    never draws one for it."""
+    never draws one for it. Since stage d3a an add on a linked pair fluent (either side of a
+    link) keeps none either, for the same reason."""
     if not effect.pair or not effect.value or effect.fluent not in pair_fluents:
         return False
     fluent = pair_fluents[effect.fluent]
+    if links and links.of_fluent(fluent.label):
+        return True
     return fluent.asymmetric or fluent.functional or fluent.backward_functional
 
 
@@ -923,6 +952,7 @@ class _Dynamics:
         extra_effects: Sequence[Effect] = (),
         places: Places | None = None,
         rule_replacement: RuleReplacement | None = None,
+        links: Links = NO_LINKS,
     ) -> None:
         self.static = event_types
         self.statics = statics
@@ -934,6 +964,10 @@ class _Dynamics:
         replaced and the derived fluents' new initial values, or None."""
         self.pool: ComputedPool | None = computed_pool(statics, places, pair_fluents)
         """What a computed literal can be drawn from (stage d2); None without pair fluents."""
+        self.links = links
+        """The links between pair fluents (stage d3a, WM.82), whose literals and effects the
+        generator compiles into the event types as it compiles the profiles'."""
+        self.link_facts = link_facts(links, self.pool)
         self.rng_computed = streams.computed
         self.extra_effects: tuple[Effect, ...] = tuple(extra_effects)
         """Effects of the world that are not the entity event types' (stage c3b, WM.66: the
@@ -1394,7 +1428,7 @@ class _Dynamics:
         """The pair fluents some effect adds a pair of, and those some effect deletes one of."""
         effects = self.all_effects()
         adds = {e.fluent for e in effects if e.pair and e.value}
-        deletes = {e.fluent for e in effects if e.pair and not e.value}
+        deletes = deleted_pair_fluents(effects)
         return adds, deletes
 
     def literal_achievable(self, literal: AnyLiteral, achievable: set[tuple[str, bool]]) -> bool:
@@ -1476,7 +1510,7 @@ class _Dynamics:
     def produced(self) -> list[tuple[str, bool]]:
         """``(fluent, value)`` for every Boolean effect of every event type (and of the extra
         effects, WM.66)."""
-        values = {(e.fluent, e.value) for e in self.all_effects() if not e.numeric and not e.pair}
+        values = {(e.fluent, e.value) for e in self.all_effects() if e.boolean}
         return sorted(values)
 
     def achievable(self) -> set[tuple[str, bool]]:
@@ -1617,10 +1651,17 @@ class _Dynamics:
             draft.effects = tuple(kept.values())
         return changed
 
+    def compiled(self, effect: Effect, fluent: PairFluent) -> list[PairLiteral]:
+        """The compiled literals of an add, the profiles' and the links' (stage d3a)."""
+        return compiled_literals(effect, fluent, self.links, self.link_facts)
+
     def fix_compiled_contradictions(self, draft: _Draft) -> bool:
         """A pair add whose compiled literals (F4) contradict the precondition could never
         happen (stage c2b): an own add is redrawn, an inherited one dropped. Returns whether
-        anything changed."""
+        anything changed. Since stage d3a an add whose link literal names a pair one of the
+        draft's own pair effects writes (an add of ``A`` with a delete of its including ``B``,
+        or with an add of its excluded ``B``, which the compiled literal would make a no-op or
+        a contradiction) is treated the same way."""
         if not any(e.pair for e in draft.effects):
             return False
         present = {
@@ -1628,6 +1669,7 @@ class _Dynamics:
             for lit in draft.precondition
             if isinstance(lit, PairLiteral)
         }
+        written = link_written_keys(draft.effects, self.pair_fluents)
         changed = False
         kept: dict[tuple, Effect] = {_effect_slot(e, self.pair_fluents): e for e in draft.effects}
         for effect in list(draft.effects):
@@ -1635,8 +1677,15 @@ class _Dynamics:
                 continue
             fluent = self.pair_fluents[effect.fluent]
             contradicted = any(
-                present.get(pair_literal_key(lit, fluent)) == (not lit.value)
-                for lit in compiled_literals(effect, fluent)
+                present.get(pair_literal_key(lit, self.pair_fluents[lit.pair_fluent]))
+                == (not lit.value)
+                or (
+                    lit.origin in (LINK_ORIGIN, SCOPE_ORIGIN)
+                    and lit.pair_fluent in written
+                    and pair_literal_key(lit, self.pair_fluents[lit.pair_fluent])
+                    in written[lit.pair_fluent]
+                )
+                for lit in self.compiled(effect, fluent)
             )
             if not contradicted:
                 continue
@@ -1710,8 +1759,8 @@ class _Dynamics:
             if not effect.pair or effect.condition or not effect.value:
                 continue
             fluent = self.pair_fluents[effect.fluent]
-            for literal in compiled_literals(effect, fluent):
-                key = pair_literal_key(literal, fluent)
+            for literal in self.compiled(effect, fluent):
+                key = pair_literal_key(literal, self.pair_fluents[literal.pair_fluent])
                 if key not in present:
                     present.add(key)
                     found.append(literal)
@@ -1824,7 +1873,7 @@ class _Dynamics:
         inherited one dropped, as ``fix_dead_deletes`` treats a delete on a pair fluent that
         can never hold. Run in the fix-up rounds until stable, because a redrawn effect can set
         the other value and bring the fluent to life."""
-        if not any(not e.numeric and not e.pair for e in draft.effects):
+        if not any(e.boolean for e in draft.effects):
             return False
         dead = dead_boolean_values(self.fluents, self.all_effects())
         if not dead:
@@ -2095,7 +2144,11 @@ class _Dynamics:
                     else ""
                 ),
             )
-        if effect.condition and effect.value and keeps_no_condition(effect, self.pair_fluents):
+        if (
+            effect.condition
+            and effect.value
+            and keeps_no_condition(effect, self.pair_fluents, self.links)
+        ):
             raise ConfigError(
                 source,
                 where,
@@ -2171,8 +2224,10 @@ class _Dynamics:
                 if not effect.pair or effect.condition or not effect.value:
                     continue
                 fluent = self.pair_fluents[effect.fluent]
-                for literal in compiled_literals(effect, fluent):
-                    other = keys.get(pair_literal_key(literal, fluent))
+                for literal in self.compiled(effect, fluent):
+                    other = keys.get(
+                        pair_literal_key(literal, self.pair_fluents[literal.pair_fluent])
+                    )
                     if other is not None and other.value != literal.value:
                         if self.event_file is None or draft.explicit is None:
                             raise WorldError(
@@ -2188,7 +2243,9 @@ class _Dynamics:
                             f"precondition literal {other.text}: the event type could never "
                             f"happen",
                         )
-            draft.precondition = add_compiled_literals(before, draft.effects, self.pair_fluents)
+            draft.precondition = add_compiled_literals(
+                before, draft.effects, self.pair_fluents, self.links, self.link_facts
+            )
             if draft.explicit is not None and draft.explicit.effects is not None:
                 for effect in draft.effects:
                     for lit in effect.condition:
@@ -2221,6 +2278,30 @@ class _Dynamics:
                 where,
                 f"{key} names the role {role}, but {et.label} has roles {', '.join(et.roles)}",
             )
+
+    def compile_link_effects(self) -> None:
+        """Append the compiled effects of the links (stage d3a, WM.82) to every event type, the
+        event file's included, after the conditions are drawn: for every delete of an including
+        pair fluent, the delete of each pair fluent included in it, with the same condition
+        (``link_effects``), then the automatic endings of the scoped pair fluents and of those
+        included in a computed fact, for every effect that writes what the fact reads
+        (``ending_effects``)."""
+        if not self.links:
+            return
+        for draft in self.drafts.values():
+            extra = link_effects(draft.effects, draft.precondition, self.pair_fluents, self.links)
+            effects = tuple(draft.effects) + tuple(extra)
+            endings = ending_effects(
+                effects, self.links, self.link_facts, draft.event_type.role_sorts
+            )
+            if extra or endings:
+                draft.effects = effects + tuple(endings)
+                self.pair_stats["link_effects_compiled"] = self.pair_stats.get(
+                    "link_effects_compiled", 0
+                ) + len(extra)
+                self.pair_stats["endings_compiled"] = self.pair_stats.get(
+                    "endings_compiled", 0
+                ) + len(endings)
 
     def check_explicit_achievable(self) -> None:
         if self.event_file is None:
@@ -2502,27 +2583,27 @@ class _Dynamics:
         self.condition_draws["drawn"] = sum(
             1
             for effect in self.feature_effects.values()
-            if effect is not None and not keeps_no_condition(effect, self.pair_fluents)
+            if effect is not None and not keeps_no_condition(effect, self.pair_fluents, self.links)
         ) + sum(
             1
             for draft in self.drafts.values()
             if draft.explicit is None or draft.explicit.effects is None
             for effect in draft.effects
             if _effect_slot(effect, self.pair_fluents) in draft.own_effect_keys
-            and not keeps_no_condition(effect, self.pair_fluents)
+            and not keeps_no_condition(effect, self.pair_fluents, self.links)
         )
         if self.pair_stats:
             self.pair_stats["adds_kept_unconditional"] = sum(
                 1
                 for effect in self.feature_effects.values()
-                if effect is not None and keeps_no_condition(effect, self.pair_fluents)
+                if effect is not None and keeps_no_condition(effect, self.pair_fluents, self.links)
             ) + sum(
                 1
                 for draft in self.drafts.values()
                 if draft.explicit is None or draft.explicit.effects is None
                 for effect in draft.effects
                 if _effect_slot(effect, self.pair_fluents) in draft.own_effect_keys
-                and keeps_no_condition(effect, self.pair_fluents)
+                and keeps_no_condition(effect, self.pair_fluents, self.links)
             )
         if cfg.conditional_share <= 0 or not (self.base_labels or self.numeric_labels):
             return
@@ -2530,7 +2611,7 @@ class _Dynamics:
         achievable = self.achievable()
         for feature in self.static.features:
             effect = self.feature_effects.get(feature)
-            if effect is None or keeps_no_condition(effect, self.pair_fluents):
+            if effect is None or keeps_no_condition(effect, self.pair_fluents, self.links):
                 continue
             if rng.random() >= cfg.conditional_share:
                 continue
@@ -2557,7 +2638,7 @@ class _Dynamics:
             for i, effect in enumerate(effects):
                 if _effect_slot(effect, self.pair_fluents) not in draft.own_effect_keys:
                     continue
-                if keeps_no_condition(effect, self.pair_fluents):
+                if keeps_no_condition(effect, self.pair_fluents, self.links):
                     continue
                 if rng.random() >= cfg.conditional_share:
                     continue
@@ -2668,6 +2749,7 @@ class _Dynamics:
                 break
         self.compile_profile_literals()
         self.draw_conditions()
+        self.compile_link_effects()
         self.check_explicit_achievable()
         event_types = tuple(
             EventType(
@@ -2712,13 +2794,16 @@ def generate_event_types(
     extra_effects: Sequence[Effect] = (),
     places: Places | None = None,
     rule_replacement: RuleReplacement | None = None,
+    links: Links = NO_LINKS,
 ) -> EventTypes:
     """Event types with their requirements, preconditions, and effects. ``extra_effects`` are
     effects of the world that are not the entity event types' (stage c3b, WM.66: the event
     file's place entries'), which the pools of achievable values count. ``places`` (stage d2)
     gives the place features and scalars a computed literal can read. ``rule_replacement``
     (the stage's follow-up, WM.109 and WM.110) is the second draw of the form-2 rule inputs,
-    run between the effects and the preconditions; see :class:`_Dynamics`."""
+    run between the effects and the preconditions; see :class:`_Dynamics`. ``links`` (stage
+    d3a, WM.82) are the links between pair fluents, whose literals and effects are compiled
+    into the event types."""
     static = build_event_types(statics)
     return _Dynamics(
         static,
@@ -2733,7 +2818,42 @@ def generate_event_types(
         extra_effects,
         places,
         rule_replacement,
+        links,
     ).run()
+
+
+def link_facts(links: Links, pool: ComputedPool | None) -> dict[str, ComputedFact]:
+    """The computed facts the links include pair fluents in (stage d3a), by label, resolved
+    through the pool; a scope's ``SAME`` needs none. A fact the pool cannot resolve is a
+    :class:`WorldError` naming the link."""
+    found: dict[str, ComputedFact] = {}
+    for link in links:
+        if not link.computed or link.kind == "scope" or link.second in found:
+            continue
+        if pool is None:
+            raise WorldError(
+                f"{link.label} includes {link.first} in {link.second}, but the world has no "
+                f"pair fluents to compute it from"
+            )
+        try:
+            found[link.second] = pool.fact(link.second)
+        except WorldError as error:
+            raise WorldError(f"{link.label}: {error}") from None
+    return found
+
+
+def link_written_keys(
+    effects: Sequence[Effect], pair_fluents: PairFluents
+) -> dict[str, set[tuple]]:
+    """The pairs the pair effects write, as ``pair_literal_key`` keys by pair fluent (stage
+    d3a): what a link literal of an add must not name."""
+    found: dict[str, set[tuple]] = {}
+    for effect in effects:
+        if effect.pair and effect.fluent in pair_fluents:
+            found.setdefault(effect.fluent, set()).add(
+                pair_literal_key(effect.literal, pair_fluents[effect.fluent])
+            )
+    return found
 
 
 def _literal_slot(literal: AnyLiteral, pair_fluents: PairFluents | None = None) -> tuple:
@@ -2806,7 +2926,7 @@ def redraw_preconditions(
     pair_fluents = pair_fluents if pair_fluents is not None else empty_pair_fluents()
     all_effects = [e for et in event_types.event_types for e in et.effects] + list(extra_effects)
     adds = {e.fluent for e in all_effects if e.pair and e.value}
-    deletes = {e.fluent for e in all_effects if e.pair and not e.value}
+    deletes = deleted_pair_fluents(all_effects)
     achievable: set[tuple[str, bool]] = set()
     for i, fluent in enumerate(fluents.base):
         for value in np.unique(fluents.initial_values[:, i]):
@@ -2815,7 +2935,7 @@ def redraw_preconditions(
         for value in np.unique(column):
             achievable.add((label, bool(value)))
     # the Boolean values effects produce; a pair effect produces no fluent value (stage c2b)
-    produced = sorted({(e.fluent, e.value) for e in all_effects if not e.numeric and not e.pair})
+    produced = sorted({(e.fluent, e.value) for e in all_effects if e.boolean})
     achievable |= set(produced)
     signs = {(e.fluent, 1 if e.amount > 0 else -1) for e in all_effects if e.numeric}
 
@@ -2844,7 +2964,7 @@ def redraw_preconditions(
                     inherited.setdefault(_literal_slot(literal, pair_fluents), literal)
             elif ok(literal):
                 inherited.setdefault((literal.role, literal.fluent), literal)
-        empty = {(e.role, e.fluent, e.value) for e in et.effects if not e.numeric and not e.pair}
+        empty = {(e.role, e.fluent, e.value) for e in et.effects if e.boolean}
         empty_pairs = {(_effect_slot(e, pair_fluents), e.value) for e in et.effects if e.pair}
         read = condition_keys(et.effects)
         kept: dict[tuple, AnyLiteral] = dict(inherited)
@@ -3026,6 +3146,7 @@ def check_dynamics(
     pair_fluents: PairFluents | None = None,
     extra_effects: Sequence[Effect] = (),
     pool: ComputedPool | None = None,
+    links: Links = NO_LINKS,
 ) -> None:
     """The invariants of "Preconditions", "Effects", and "Conditional effects": no effect on a
     derived fluent, no contradiction (whatever the conditions), no empty effect, every literal
@@ -3042,15 +3163,20 @@ def check_dynamics(
     achievability counts every effect of the world (stage c3b, WM.66): ``extra_effects`` are
     the effects of event types outside ``event_types``, the place event types'. A computed
     literal (stage d2) names a fact the world can compute, checked through ``pool`` when one
-    is given, and fills the fact's arguments with roles of the right sorts."""
+    is given, and fills the fact's arguments with roles of the right sorts. With ``links``
+    (stage d3a, WM.82): every add carries the links' compiled literals, none of which names a
+    pair the event type writes; every delete of an including pair fluent carries the deletes
+    of the pair fluents included in it; every event type that writes what a scope or a
+    computed inclusion reads carries the automatic endings, and every ending is one of those."""
     all_effects = [e for et in event_types.event_types for e in et.effects] + list(extra_effects)
-    produced = {(e.fluent, e.value) for e in all_effects if not e.numeric and not e.pair}
+    facts = link_facts(links, pool) if links else {}
+    produced = {(e.fluent, e.value) for e in all_effects if e.boolean}
     achievable = produced | initial_present
     signs = {(e.fluent, 1 if e.amount > 0 else -1) for e in all_effects if e.numeric}
     numeric = numeric if numeric is not None else empty_numeric(0)
     pair_fluents = pair_fluents if pair_fluents is not None else empty_pair_fluents()
     adds = {e.fluent for e in all_effects if e.pair and e.value}
-    deletes = {e.fluent for e in all_effects if e.pair and not e.value}
+    deletes = deleted_pair_fluents(all_effects)
     dead = dead_boolean_values(fluents, all_effects)
 
     def numeric_ok(fluent: str, above: bool, threshold: float | None) -> bool:
@@ -3111,12 +3237,34 @@ def check_dynamics(
             pair_names |= pair_literal_names(lit, fluent)
             if not pair_ok(lit):
                 raise ValueError(f"{et.label}: the literal {lit.text} is not achievable")
+        written = link_written_keys(et.effects, pair_fluents) if links else {}
+        if links:
+            missing = link_effects(et.effects, et.precondition, pair_fluents, links)
+            if missing:
+                raise ValueError(
+                    f"{et.label}: lacks the compiled effect {missing[0].text} of the links"
+                )
+            endings = ending_effects(et.effects, links, facts, et.role_sorts)
+            if endings:
+                raise ValueError(f"{et.label}: lacks the automatic ending {endings[0].text}")
         for effect in et.effects:
             if effect.role not in et.roles:
                 raise ValueError(f"{et.label}: the effect {effect.text} uses a role it has not")
+            if effect.ending:
+                _check_ending(et, effect, pair_fluents, links, facts)
+                continue
             if effect.pair:
                 _check_pair_effect(
-                    et, effect, pair_fluents, effect_keys, pair_precondition, pair_names, pair_ok
+                    et,
+                    effect,
+                    pair_fluents,
+                    effect_keys,
+                    pair_precondition,
+                    pair_names,
+                    pair_ok,
+                    links,
+                    facts,
+                    written,
                 )
                 continue
             if effect.numeric:
@@ -3226,13 +3374,18 @@ def _check_pair_effect(
     pair_precondition: Mapping[tuple, PairLiteral],
     pair_names: set[tuple],
     pair_ok,
+    links: Links | None = None,
+    facts: Mapping[str, ComputedFact] | None = None,
+    written: Mapping[str, set[tuple]] | None = None,
 ) -> None:
     """The invariants of a pair effect (stage c2a): a known pair fluent, roles of the event
     type, no delete on a total pair fluent, no second effect on the same pair (both directions
     of a symmetric one), no add whose precondition requires the pair and no delete whose
     precondition requires its absence, no conditional add on an asymmetric or functional pair
     fluent, the compiled literals of an add present in the precondition, and every pair
-    condition literal well formed."""
+    condition literal well formed. With ``links`` (stage d3a) the links' compiled literals
+    too, none naming a pair the event type writes (``written``)."""
+    links = links if links is not None else NO_LINKS
     if effect.fluent not in pair_fluents:
         raise ValueError(f"{et.label}: the effect {effect.text} writes an unknown pair fluent")
     fluent = pair_fluents[effect.fluent]
@@ -3257,18 +3410,27 @@ def _check_pair_effect(
     required = pair_precondition.get(key)
     if required is not None and required.value == effect.value:
         raise ValueError(f"{et.label}: the effect {effect.text} changes nothing")
-    if effect.condition and effect.value and keeps_no_condition(effect, pair_fluents):
+    if effect.condition and effect.value and keeps_no_condition(effect, pair_fluents, links):
         raise ValueError(
             f"{et.label}: the effect {effect.text} is a conditional add on an asymmetric, "
-            f"functional, or backward functional pair fluent"
+            f"functional, backward functional, or linked pair fluent"
         )
     if not effect.condition:
-        for literal in compiled_literals(effect, fluent):
-            present = pair_precondition.get(pair_literal_key(literal, fluent))
+        for literal in compiled_literals(effect, fluent, links, facts):
+            literal_fluent = pair_fluents[literal.pair_fluent]
+            literal_key = pair_literal_key(literal, literal_fluent)
+            present = pair_precondition.get(literal_key)
             if present is None or present.value != literal.value:
                 raise ValueError(
                     f"{et.label}: the effect {effect.text} lacks its compiled literal "
                     f"{literal.text}"
+                )
+            if literal.origin in (LINK_ORIGIN, SCOPE_ORIGIN) and literal_key in (written or {}).get(
+                literal.pair_fluent, set()
+            ):
+                raise ValueError(
+                    f"{et.label}: the effect {effect.text} needs the compiled literal "
+                    f"{literal.text}, but the event type writes that pair"
                 )
     seen: set[tuple] = set()
     for lit in effect.condition:
@@ -3276,6 +3438,39 @@ def _check_pair_effect(
             _check_pair_condition_literal(et, effect, lit, pair_fluents, pair_names, seen, pair_ok)
         elif lit.role not in et.roles:
             raise ValueError(f"{et.label}: the condition of {effect.text} uses a role it has not")
+
+
+def _check_ending(
+    et: EventType,
+    effect: Effect,
+    pair_fluents: PairFluents,
+    links: Links,
+    facts: Mapping[str, ComputedFact],
+) -> None:
+    """The invariants of an automatic ending (stage d3a, WM.82): a pair fluent between
+    entities, an entity role, a link of the world that compiles endings (a scope or an
+    inclusion in a computed fact) whose included pair fluent is the ending's, and an effect of
+    the event type that writes what the link's fact reads."""
+    if effect.fluent not in pair_fluents or pair_fluents[effect.fluent].location:
+        raise ValueError(
+            f"{et.label}: the ending {effect.text} is not on a pair fluent between entities"
+        )
+    if et.role_sorts.get(effect.role) != ENTITY_SORT:
+        raise ValueError(f"{et.label}: the ending {effect.text} names a role that is not an entity")
+    if effect.link is None or effect.link not in links:
+        raise ValueError(f"{et.label}: the ending {effect.text} keeps an unknown link")
+    link = links[effect.link]
+    if link.first != effect.fluent or not (link.inclusion and link.computed):
+        raise ValueError(
+            f"{et.label}: the ending {effect.text} keeps {link.label} ({link.text}), which "
+            f"compiles no ending of {effect.fluent}"
+        )
+    read = links.reads(link, facts)
+    if not any(e.pair and e.fluent == read and effect.role in e.roles for e in et.effects):
+        raise ValueError(
+            f"{et.label}: the ending {effect.text} is not needed: no effect writes {read} about "
+            f"the {effect.role}"
+        )
 
 
 def _check_pair_condition_literal(

@@ -68,9 +68,11 @@ from semantic_world.world.dynamics import (
 from semantic_world.world.errors import (
     IllegalEventError,
     InterferenceError,
+    LinkViolationError,
     ProfileViolationError,
     WorldError,
 )
+from semantic_world.world.links import link_violations
 from semantic_world.world.matrices import AgreementReport, check_agreement
 from semantic_world.world.numeric import clamp
 from semantic_world.world.pair_fluents import matrices_from_rows, pair_rows, profile_violations
@@ -1281,16 +1283,30 @@ def _writes(
 ) -> dict[Key, bool | float]:
     """The facts the event may write, ``{key: value}`` (a numeric effect's signed constant for a
     numeric fluent; an ordered pair, and its reverse for a symmetric pair fluent, for a pair
-    effect): every effect counts, whether or not its condition holds in the state."""
+    effect): every effect counts, whether or not its condition holds in the state. An automatic
+    ending (stage d3a) writes the row and the column of its role's entity on its pair fluent
+    and on every pair fluent included in it."""
     found: dict[Key, bool | float] = {}
     for effect in et.effects:
-        if effect.pair:
+        if effect.ending:
+            assert definition is not None
+            entity = event.binding[et.roles.index(effect.role)]
+            for fluent in _ended_fluents(definition, effect):
+                found[(ROW, fluent, entity)] = False
+                found[(COLUMN, fluent, entity)] = False
+        elif effect.pair:
             assert definition is not None
             for key in _pair_keys(definition, effect, event, et, for_interference=True):
                 found[key] = effect.value
         else:
             found[(event.binding[et.roles.index(effect.role)], effect.fluent)] = effect.value
     return found
+
+
+def _ended_fluents(definition: RuntimeDefinition, effect: Effect) -> list[str]:
+    """The pair fluents an automatic ending writes (stage d3a): its own, and every base pair
+    fluent included in it, transitively, whose pairs end with the including pairs."""
+    return [effect.fluent, *definition.links.included_in(effect.fluent)]
 
 
 def _pair_reads(
@@ -1480,6 +1496,8 @@ def _fired(
         facts = derive(definition, state, _entities_of(et, event.binding))
     found: dict[Key, bool | float] = {}
     for effect in et.effects:
+        if effect.ending:
+            continue  # applied by ``apply_step`` after every named effect (stage d3a)
         if not _condition_holds(definition, state, event, et, effect, facts):
             continue
         if effect.pair:
@@ -1580,6 +1598,15 @@ def apply_step(
     # an unwritten matrix is shared with the state before the step, read-only as every state's.
     fired = [_fired(definition, state, event, et) for event, et in zip(events, types, strict=True)]
     written = {definition.pair_index(key[0]) for found in fired for key in found if len(key) == 3}
+    # the automatic endings (stage d3a): the entity whose role an ending names, and the pair
+    # fluents it ends, applied after every named effect of the step
+    endings = [
+        (event.binding[et.roles.index(effect.role)], _ended_fluents(definition, effect))
+        for event, et in zip(events, types, strict=True)
+        for effect in et.effects
+        if effect.ending
+    ]
+    written |= {definition.pair_index(f) for _, fluents in endings for f in fluents}
     pairs = [
         np.array(matrix, dtype=bool, copy=True) if k in written else matrix
         for k, matrix in enumerate(state.pairs)
@@ -1603,11 +1630,77 @@ def apply_step(
                 )
             else:
                 values[entity, definition.base_fluent_index(fluent)] = int(value)
+    for entity, fluents in endings:
+        for fluent in fluents:
+            k = definition.pair_index(fluent)
+            pairs[k][entity, :] = False
+            pairs[k][:, entity] = False
     after_effects = np.array(numeric, copy=True)
     if numeric.shape[1] and drift:
         numeric = np.minimum(np.maximum(numeric + definition.drift_vector[None, :], low), high)
     _check_profiles(definition, pairs, events, written)
+    _check_links(definition, pairs, events, written)
     return StepResult(State(values, numeric, tuple(pairs)), after_effects)
+
+
+def link_relations(definition: RuntimeDefinition) -> dict[str, np.ndarray]:
+    """The matrices of the static relations the links' computed facts read (stage d3a), by
+    relation label, computed once per definition."""
+    cache = definition.cache.get("link_relations")
+    if cache is not None:
+        return cache
+    found: dict[str, np.ndarray] = {}
+    for link in definition.links:
+        if link.computed and link.kind != "scope":
+            relation = definition.computed_fact(link.second).relation
+            if relation is not None and relation not in found:
+                found[relation] = relation_matrix(definition, relation)
+    definition.cache["link_relations"] = found
+    return found
+
+
+def link_violations_of(
+    definition: RuntimeDefinition, pairs: Sequence[np.ndarray], only: Iterable[str] | None = None
+):
+    """The links that do not hold in the pair matrices, with the pairs that break each (stage
+    d3a); with ``only`` the pair fluents a step wrote, the links no written pair fluent touches
+    are skipped."""
+    if not definition.links:
+        return []
+    matrices = {f.label: m for f, m in zip(definition.pair_fluents, pairs, strict=True)}
+    return link_violations(
+        definition.links,
+        matrices,
+        definition.computed_by_label,
+        link_relations(definition),
+        only,
+    )
+
+
+def _check_links(
+    definition: RuntimeDefinition,
+    pairs: Sequence[np.ndarray],
+    events: Sequence[Event],
+    written: set[int],
+) -> None:
+    """Every link holds after the step (stage d3a); otherwise :class:`LinkViolationError` names
+    the link, the pairs that break it, and the events. The compiled literals and effects and the
+    automatic endings make a violation impossible for a correct definition."""
+    if not definition.links:
+        return
+    only = [definition.pair_fluents[k].label for k in sorted(written)]
+    violations = link_violations_of(definition, pairs, only)
+    if violations:
+        link, bad = violations[0]
+        labels = definition.entity_labels
+        held = ", ".join(
+            f"({labels[int(i)]}, {labels[int(j)]})" for i, j in zip(*np.nonzero(bad), strict=True)
+        )
+        raise LinkViolationError(
+            f"after the step the link {link.label} ({link.text}) does not hold: the pairs "
+            f"{held} of {link.first} break it; the events were "
+            f"{', '.join(e.describe(definition) for e in events) or 'none'}"
+        )
 
 
 def _check_profiles(

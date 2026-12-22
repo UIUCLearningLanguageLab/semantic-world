@@ -106,8 +106,17 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
     "backward_functional_off": {"pair_fluents": {"backward_functional_rate": 0}},
     "computed_literals_off": {"event_types": {"preconditions": {"computed_share": 0}}},
     "with_rules_off": {"pair_fluents": {"with_share": 0}},
+    # stage d3a: the links between pair fluents, on in tiny_full and default_full alone until
+    # stage d7; they draw from world:links, created after every existing stream
+    "links_off": {
+        "pair_fluents": {"links": {"scope_share": 0, "inclusions": 0, "exclusions": 0}},
+    },
     "phase_d_off": {
-        "pair_fluents": {"backward_functional_rate": 0, "with_share": 0},
+        "pair_fluents": {
+            "backward_functional_rate": 0,
+            "with_share": 0,
+            "links": {"scope_share": 0, "inclusions": 0, "exclusions": 0},
+        },
         "event_types": {"preconditions": {"computed_share": 0}},
     },
 }
@@ -133,7 +142,10 @@ is the earlier world with its dead Boolean effects redrawn where it had any. Sta
 preconditions (``computed_literals_off``), the form-2 rule inputs (``with_rules_off``), and the
 three together (``phase_d_off``, under which ``tiny_full`` and ``default_full`` are the ``tiny``
 and ``default`` worlds of stage d1, identity for identity); in ``tiny`` and ``default`` the three
-are off already, so their baselines there are the worlds themselves."""
+are off already, so their baselines there are the worlds themselves. Stage d3a adds the links
+between pair fluents (``links_off``: with the scope share and both counts at 0 nothing is drawn
+from ``world:links``, so ``tiny_full`` and ``default_full`` are the worlds of stage d2) and puts
+them in ``phase_d_off`` too."""
 
 _MARKER = re.compile(
     r"<!--figure:(?P<key>[A-Za-z0-9_.]+)(?:\|(?P<format>[^>]*?))?-->(?P<text>.*?)<!--/figure-->",
@@ -349,6 +361,12 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
                     if "move_share" in episodes
                     else ()
                 ),
+                # the endings of stage d3a, only with links
+                *(
+                    ("ending_changes_per_move", "caused_pair_changes")
+                    if "ending_changes_per_move" in episodes
+                    else ()
+                ),
             )
         },
     }
@@ -392,6 +410,11 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
     if stats.get("computed"):
         # the computed facts of stage d2, only in a world with pair fluents
         figures["computed"] = json.loads(json.dumps(stats["computed"]))
+    if stats.get("links"):
+        # the links of stage d3a, only in a world with links: the summary numbers, not the list
+        figures["links"] = json.loads(
+            json.dumps({k: v for k, v in stats["links"].items() if k != "links"})
+        )
     # the reachability, dependency, and role analyses of stage d2 run in every world
     figures["reachability"] = json.loads(json.dumps(stats["reachability"]))
     figures["dependencies"] = json.loads(json.dumps(stats["dependencies"]))

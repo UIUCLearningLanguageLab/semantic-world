@@ -70,6 +70,11 @@ HAND_CASES = (
     "backward_functional_add_blocked_by_full_column",
     "up_move_toward_higher_place_only",
     "partners_lower_holds_and_fails_after_move",
+    # stage d3a: links between pair fluents
+    "inclusion_blocks_add_without_including_pair",
+    "exclusion_blocks_add_when_excluded_pair_holds",
+    "move_ends_scoped_pairs_as_first_and_second_argument",
+    "inclusions_ending",
 )
 
 

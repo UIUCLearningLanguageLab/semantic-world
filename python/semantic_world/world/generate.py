@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,7 +23,7 @@ from semantic_world.world.capacities import (
     capacity_roles_frame,
 )
 from semantic_world.world.comparisons import COMPARISON_CLASSES_FILE, comparison_classes_frame
-from semantic_world.world.computed import ComputedFact
+from semantic_world.world.computed import ComputedFact, parse_relation
 from semantic_world.world.computed_literals import ComputedPool, computed_pool
 from semantic_world.world.config import Config
 from semantic_world.world.definition import (
@@ -43,6 +43,7 @@ from semantic_world.world.event_types import (
     RuleReplacement,
     check_dynamics,
     generate_event_types,
+    link_facts,
     produced_numeric,
     redraw_preconditions,
 )
@@ -53,6 +54,17 @@ from semantic_world.world.fluents import (
     pair_rule_inputs,
     replace_rule_inputs,
 )
+from semantic_world.world.links import (
+    EMPTY as NO_LINKS,
+)
+from semantic_world.world.links import (
+    INITIAL_PAIRS_PART,
+    LINKS_STREAM,
+    Links,
+    constrain_initial_pairs,
+    draw_links,
+    resolve_event_file_links,
+)
 from semantic_world.world.locations import with_location_fluents
 from semantic_world.world.numeric import NumericFluents, generate_numeric_fluents
 from semantic_world.world.pair_fluents import PairFluents, generate_pair_fluents
@@ -62,6 +74,7 @@ from semantic_world.world.place_dynamics import (
     draw_place_dynamics,
     place_signs,
     redraw_place_preconditions,
+    with_endings,
 )
 from semantic_world.world.places import (
     PLACE_CAPACITIES_FILE,
@@ -84,6 +97,7 @@ from semantic_world.world.relation_stats import (
     proportion_schema,
 )
 from semantic_world.world.roles import ROLES_FILE, role_rows, roles_frame
+from semantic_world.world.sorts import ENTITY_SORT
 from semantic_world.world.statics import StaticWorld, build_statics
 from semantic_world.world.stats import episode_stats, world_stats
 from semantic_world.world.streams import WorldStreams
@@ -233,6 +247,25 @@ def define(config: Config) -> WorldResult:
             config.places.habitat_strength,
             streams.habitats,
         )
+    # the links between pair fluents (stage d3a, WM.82): the event file's first, then the
+    # drawn ones from world:links, created after every existing stream; the initial pairs of
+    # the linked pair fluents are drawn again under the links, from the part
+    # world:links:initial_pairs, before the fluents, whose derived initial values read them
+    pool = computed_pool(statics, places, pair_fluents)
+    explicit_links = _event_file_links(event_file, pair_fluents, pool)
+    links, link_draws = draw_links(
+        pair_fluents, config.pair_fluents.links, streams.links, explicit_links
+    )
+    facts = link_facts(links, pool)
+    if links:
+        pair_fluents = constrain_initial_pairs(
+            pair_fluents,
+            links,
+            facts,
+            _link_relations(facts, taxonomy),
+            streams.part(LINKS_STREAM, INITIAL_PAIRS_PART),
+        )
+        pool = computed_pool(statics, places, pair_fluents)
     spatial = event_file.spatial if event_file is not None else None
     numeric = generate_numeric_fluents(
         config,
@@ -252,7 +285,6 @@ def define(config: Config) -> WorldResult:
     )
     derived_initial = derived_initial_values(fluents, taxonomy, numeric, pair_fluents, places)
     # what a computed literal can be drawn from, and what resolves an event file's (stage d2)
-    pool = computed_pool(statics, places, pair_fluents)
     explicit_facts = _explicit_computed_facts(event_file, pool)
     # the effects of the event file's place entries are fixed before any draw, so the entity
     # event types' pools of achievable values count them (stage c3b, WM.66)
@@ -299,6 +331,7 @@ def define(config: Config) -> WorldResult:
         explicit_place_effects,
         places,
         rule_replacement,
+        links,
     )
     if replaced:
         fluents = replaced["fluents"]
@@ -314,6 +347,7 @@ def define(config: Config) -> WorldResult:
         pair_fluents,
         explicit_place_effects,
         pool,
+        links,
     )
     # the moves and acts of the event file's place_event_types entries (stage c3a)
     places = apply_place_dynamics(
@@ -341,6 +375,9 @@ def define(config: Config) -> WorldResult:
         [e for et in event_types.event_types for e in et.effects],
         pool,
     )
+    # the automatic endings of the moves (stage d3a, WM.82): a move ends the mover's pairs of
+    # every pair fluent scoped on its location fluent
+    places = with_endings(places, links, facts)
     _check(
         event_types,
         fluents,
@@ -350,10 +387,11 @@ def define(config: Config) -> WorldResult:
         pair_fluents,
         _place_effects(places),
         pool,
+        links,
     )
-    _check_places(places, event_types, fluents, initial_present, numeric, pair_fluents, pool)
+    _check_places(places, event_types, fluents, initial_present, numeric, pair_fluents, pool, links)
     definition = build_definition(
-        statics, fluents, event_types, numeric, places, pair_fluents, spatial, explicit_facts
+        statics, fluents, event_types, numeric, places, pair_fluents, spatial, explicit_facts, links
     )
     fixed = set()
     if event_file is not None:
@@ -434,10 +472,21 @@ def define(config: Config) -> WorldResult:
             pair_fluents,
             _place_effects(places),
             pool,
+            links,
         )
-        _check_places(places, event_types, fluents, initial_present, numeric, pair_fluents, pool)
+        _check_places(
+            places, event_types, fluents, initial_present, numeric, pair_fluents, pool, links
+        )
         definition = build_definition(
-            statics, fluents, event_types, numeric, places, pair_fluents, spatial, explicit_facts
+            statics,
+            fluents,
+            event_types,
+            numeric,
+            places,
+            pair_fluents,
+            spatial,
+            explicit_facts,
+            links,
         )
         episodes = statistics_episodes(definition, statics, config, redraws)
     report = check_definition(definition)
@@ -458,6 +507,8 @@ def define(config: Config) -> WorldResult:
         reachability,
         roles,
         replaced.get("stats"),
+        links,
+        link_draws,
     )
     seeds = {**TaxonomyStreams(taxonomy.config.seed).seeds(), **streams.seeds()}
     warnings = tuple(taxonomy.warnings) + tuple(statics.warnings)
@@ -489,6 +540,51 @@ def _place_effects(places: Places | None) -> list:
     if places is None:
         return []
     return [e for et in places.event_types for e in et.effects]
+
+
+def _event_file_links(
+    event_file: EventFile | None, pair_fluents: PairFluents, pool: ComputedPool | None
+) -> Links:
+    """The links an event file's ``links`` block gives (stage d3a), checked against the pair
+    fluents and, for an inclusion in a computed fact, the fact resolved through the pool; an
+    error names the file and the entry."""
+    if event_file is None or not event_file.links:
+        return NO_LINKS
+    facts: dict[str, ComputedFact] = {}
+    for label, entry in event_file.links.items():
+        second = str(entry["second"])
+        if entry["kind"] == "inclusion" and not second.startswith("PAIRFL."):
+            if pool is None:
+                raise ConfigError(
+                    event_file.source,
+                    f"links.{label}",
+                    f"{second} reads a pair fluent, but the world has none",
+                )
+            try:
+                fact = pool.fact(second)
+                problem = pool.static_problem(fact)
+            except WorldError as error:
+                raise ConfigError(event_file.source, f"links.{label}", str(error)) from None
+            if problem is not None:
+                raise ConfigError(event_file.source, f"links.{label}", problem)
+            facts[second] = fact
+    return resolve_event_file_links(event_file.links, event_file.source, pair_fluents, facts)
+
+
+def _link_relations(
+    facts: Mapping[str, ComputedFact], taxonomy: TaxonomyResult
+) -> dict[str, np.ndarray]:
+    """The matrices of the static relations the links' computed facts read (stage d3a), by
+    relation label, from the entities' scalar values."""
+    found: dict[str, np.ndarray] = {}
+    labels = list(taxonomy.features.scalar_labels)
+    for fact in facts.values():
+        if fact.relation is None or fact.relation in found:
+            continue
+        spec = parse_relation(fact.relation, dict.fromkeys(labels, ENTITY_SORT))
+        assert spec.scalar is not None
+        found[fact.relation] = spec.matrix(taxonomy.instances.scalars[:, labels.index(spec.scalar)])
+    return found
 
 
 def _explicit_computed_facts(
@@ -526,6 +622,7 @@ def _check(
     pair_fluents: PairFluents | None = None,
     extra_effects=(),
     pool: ComputedPool | None = None,
+    links: Links = NO_LINKS,
 ) -> None:
     try:
         check_dynamics(
@@ -537,6 +634,7 @@ def _check(
             pair_fluents,
             extra_effects,
             pool,
+            links,
         )
     except ValueError as error:
         raise WorldError(f"the event types break a rule of the dynamics: {error}") from None
@@ -550,6 +648,7 @@ def _check_places(
     numeric: NumericFluents | None,
     pair_fluents: PairFluents | None,
     pool: ComputedPool | None = None,
+    links: Links = NO_LINKS,
 ) -> None:
     try:
         check_place_dynamics(
@@ -561,6 +660,7 @@ def _check_places(
             numeric,
             pair_fluents,
             pool,
+            links,
         )
     except ValueError as error:
         raise WorldError(f"the place event types break a rule of the dynamics: {error}") from None
@@ -600,7 +700,9 @@ def statistics_episodes(
         if runtime.has_location_fluents
         else None
     )
-    return episode_stats(histories, generator.performable, redraws, never_able, place_kinds)
+    return episode_stats(
+        histories, generator.performable, redraws, never_able, place_kinds, bool(definition.links)
+    )
 
 
 def _yaml(data: Any) -> str:

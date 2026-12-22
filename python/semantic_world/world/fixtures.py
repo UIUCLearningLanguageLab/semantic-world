@@ -47,6 +47,7 @@ from semantic_world.world.definition import (
 )
 from semantic_world.world.errors import StepError, WorldError
 from semantic_world.world.identity import read_json, rule_set_id, to_json, write_json
+from semantic_world.world.links import Link, links_from_symbols
 from semantic_world.world.locations import location_columns
 from semantic_world.world.numeric import clamp
 from semantic_world.world.pair_fluents import initial_pairs_frame
@@ -161,6 +162,9 @@ class BruteForce:
         self.location_fluents = [
             f for f in self.pair_fluents if self.signatures[f][1] == PLACE_SORT
         ]
+        self.links = links_from_symbols(record["symbols"])
+        """The links between pair fluents (stage d3a), read off the symbol table; every step
+        checks them after the profiles."""
         self.individuals = {ENTITY_SORT: self.entity_labels, PLACE_SORT: self.place_labels}
         """The individuals of each sort, in table order."""
         self._numeric: BruteNumeric | None = None
@@ -504,6 +508,14 @@ class BruteForce:
         et = self.event_types[event.event_type]
         found: dict[tuple, bool | float] = {}
         for e in et["effects"]:
+            if e.get("kind") == "ending":
+                # an automatic ending (stage d3a) writes the row and the column of its role's
+                # entity on its pair fluent and on every pair fluent included in it
+                entity = event.binding[e["role"]]
+                for fluent in self._ended_fluents(e):
+                    for key in self._row_pairs(fluent, entity) | self._column_pairs(fluent, entity):
+                        found[key] = False
+                continue
             if e.get("kind") == "pair":
                 if self.total(e["pair_fluent"]):
                     for key in self._row_pairs(e["pair_fluent"], event.binding[e["first"]]):
@@ -514,6 +526,11 @@ class BruteForce:
             else:
                 found[(event.binding[e["role"]], e["fluent"])] = self._effect_value(e)
         return found
+
+    def _ended_fluents(self, effect: Mapping[str, Any]) -> list[str]:
+        """The pair fluents an automatic ending writes: its own and those included in it."""
+        fluent = str(effect["pair_fluent"])
+        return [fluent, *self.links.included_in(fluent)]
 
     def condition_holds(
         self,
@@ -558,6 +575,8 @@ class BruteForce:
         et = self.event_types[event.event_type]
         found: dict[tuple, bool | float] = {}
         for e in et["effects"]:
+            if e.get("kind") == "ending":
+                continue  # applied by ``step`` after every named effect (stage d3a)
             if not self.condition_holds(e, event.binding, state):
                 continue
             if e.get("kind") == "pair":
@@ -566,6 +585,17 @@ class BruteForce:
             else:
                 found[(event.binding[e["role"]], e["fluent"])] = self._effect_value(e)
         return found
+
+    def endings(self, event: BruteEvent) -> list[tuple[str, str]]:
+        """The automatic endings of the event (stage d3a): ``(entity, pair fluent)`` for every
+        pair fluent each ending writes, in effect order."""
+        et = self.event_types[event.event_type]
+        return [
+            (event.binding[e["role"]], fluent)
+            for e in et["effects"]
+            if e.get("kind") == "ending"
+            for fluent in self._ended_fluents(e)
+        ]
 
     def _row_pairs(self, fluent: str, entity: str) -> set[tuple[str, str, str]]:
         """Every pair of the entity's row: to every other entity, or (a location fluent) to
@@ -744,6 +774,11 @@ class BruteForce:
                     new[entity].add(fluent)
                 else:
                     new[entity].discard(fluent)
+        # the automatic endings (stage d3a), after every named effect of the step: every pair
+        # of the entity, as first and as second argument
+        for event in events:
+            for entity, fluent in self.endings(event):
+                new_pairs[fluent] = {p for p in new_pairs[fluent] if entity not in p}
         final = {
             e: {
                 f: clamp(v + self.numeric_drift[f], *self.numeric_range[f])
@@ -755,7 +790,53 @@ class BruteForce:
         violation = self.check_profiles(self._pairs_after)
         if violation is not None:
             raise WorldError(f"after the step a profile does not hold: {violation}")
+        violation = self.check_links(self._pairs_after)
+        if violation is not None:
+            raise WorldError(f"after the step a link does not hold: {violation}")
         return {e: frozenset(v) for e, v in new.items()}, final, after_effects
+
+    def check_links(self, pairs: BrutePairs) -> str | None:
+        """Why the pair sets break a link (stage d3a), or None: an included pair whose
+        including pair, ``SAME`` on the location fluent (a scope), or computed fact does not
+        hold, or a pair of both sides of an exclusion."""
+        for link in self.links:
+            for x, y in sorted(pairs[link.first]):
+                holds = self.link_holds(link, x, y, pairs)
+                if link.kind == "exclusion" and holds:
+                    return (
+                        f"{link.label} ({link.text}): {link.first} and {link.second} both hold "
+                        f"between {x} and {y}"
+                    )
+                if link.kind != "exclusion" and not holds:
+                    return (
+                        f"{link.label} ({link.text}): {link.first} holds between {x} and {y} "
+                        f"without {link.second}"
+                    )
+        return None
+
+    def link_holds(self, link: Link, x: str, y: str, pairs: BrutePairs) -> bool:
+        """Whether the second symbol of a link holds between two entities in the pair sets: a
+        base pair fluent by its pair, a scope by a shared place on the location fluent, a
+        computed fact by its rule over the pair sets and the static facts."""
+        if not link.computed:
+            return (x, y) in pairs[link.second]
+        if link.kind == "scope":
+            assert link.location is not None
+            at = {q for a, q in pairs[link.location] if a == x}
+            return any(q in at for a, q in pairs[link.location] if a == y)
+        fact = self.computed_fact(link.second)
+        rule = fact["rule"]
+        fluent = str(rule["pair_fluent"])
+        self.with_pairs(pairs)
+        if link.second.startswith("SAME."):
+            return bool(self.partners(fluent, x, True) & self.partners(fluent, y, True))
+        forward = rule.get("direction") != "backward"
+        partners = self.partners(fluent, x, forward)
+        relation = str(rule["relation"])
+        if rule["form"] == "partner_related_to":
+            return any(self.relation_holds(relation, z, y) for z in partners)
+        others = self.partners(fluent, y, True)
+        return any(self.relation_holds(relation, z1, z2) for z1 in partners for z2 in others)
 
     @property
     def pairs_after(self) -> BrutePairs:

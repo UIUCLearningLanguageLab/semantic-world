@@ -480,6 +480,8 @@ def dead_values_of_effects(
 
 
 def effect_text(effect: Effect) -> str:
+    if effect.ending:
+        return effect.text
     if effect.pair:
         return f"{effect.fluent}({effect.role}, {effect.second}) := {1 if effect.value else 0}"
     if effect.numeric:

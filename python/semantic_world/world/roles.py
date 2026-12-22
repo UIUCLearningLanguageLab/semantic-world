@@ -31,6 +31,8 @@ CHARACTERS = (PATIENT, THEME, BOTH, NEITHER)
 
 
 def _effect_text(effect: Effect) -> str:
+    if effect.ending:
+        return effect.text
     if effect.pair:
         return f"{effect.fluent}({effect.role}, {effect.second}) := {1 if effect.value else 0}"
     if effect.numeric:
@@ -86,7 +88,8 @@ def _event_kind(et: EventTypeRecord) -> str:
 
 def _changes_state(effect: Effect, role: str, locations: set[str]) -> bool:
     """Whether the effect changes a fluent of the role's individual: a Boolean or numeric
-    effect on the role, or a pair effect between entities with the role as an argument."""
+    effect on the role, a pair effect between entities with the role as an argument, or an
+    automatic ending (stage d3a) of the role's pairs."""
     if effect.pair:
         return effect.fluent not in locations and role in effect.roles
     return effect.role == role
