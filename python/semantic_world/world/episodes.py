@@ -59,6 +59,7 @@ from semantic_world.world.history import (
     pair_changes_of,
     write_histories,
 )
+from semantic_world.world.links import draw_pairs_under_links
 from semantic_world.world.locations import DEFAULT_HABITAT_STRENGTH, draw_places, habitat_weights
 from semantic_world.world.pair_fluents import draw_initial_pairs, pair_rows
 from semantic_world.world.policies import DEFAULT_POLICY, StepContext, policy
@@ -68,6 +69,7 @@ from semantic_world.world.runtime import (
     apply_step,
     initial_state,
     legal_bindings,
+    link_relations,
     place_able_table,
 )
 from semantic_world.world.sorts import ENTITY_SORT
@@ -530,7 +532,9 @@ class EpisodeGenerator:
             for j, fluent in enumerate(definition.numeric_fluents):
                 low, high = definition.numeric_ranges[fluent]
                 numeric[entity, j] = definition.numeric_initial[fluent].draw(rng, low, high, 1)[0]
-        if definition.pair_fluents:
+        if definition.pair_fluents and definition.links:
+            pairs = self._redraw_pairs_under_links(rng, participants, pairs)
+        elif definition.pair_fluents:
             rows = np.array(sorted(participants), dtype=np.intp)
             redrawn = []
             for fluent, matrix in zip(definition.pair_fluents, pairs, strict=True):
@@ -547,6 +551,42 @@ class EpisodeGenerator:
                     self._seed_places(participants, redrawn)
             pairs = tuple(redrawn)
         return State(values, numeric, pairs)
+
+    def _redraw_pairs_under_links(
+        self, rng: np.random.Generator, participants: tuple[int, ...], pairs: Sequence[np.ndarray]
+    ) -> tuple[np.ndarray, ...]:
+        """The redraw of the pairs in a world with links (stage d3a, WM.82): the places first
+        (a scope reads them), then the unlinked pair fluents between entities as before, in
+        label order, then the linked ones under the links in dependency order, by the
+        procedure of the initial pairs over the allowed pairs alone."""
+        definition = self.definition
+        rows = np.array(sorted(participants), dtype=np.intp)
+        redrawn = list(pairs)
+        if definition.has_location_fluents:
+            self._redraw_places(rng, participants, redrawn)
+            if self.settings.initial_location == "seed":
+                self._seed_places(participants, redrawn)
+        for k, fluent in enumerate(definition.pair_fluents):
+            if fluent.location or definition.links.of_fluent(fluent.label):
+                continue
+            local = draw_initial_pairs(fluent, rows.size, rng)
+            matrix = np.zeros((definition.entity_count, definition.entity_count), dtype=bool)
+            matrix[np.ix_(rows, rows)] = local
+            redrawn[k] = matrix
+        matrices = {f.label: m for f, m in zip(definition.pair_fluents, redrawn, strict=True)}
+        linked = draw_pairs_under_links(
+            definition.pair_fluents,
+            matrices,
+            definition.links,
+            definition.computed_by_label,
+            link_relations(definition),
+            rng,
+            rows,
+        )
+        for k, fluent in enumerate(definition.pair_fluents):
+            if fluent.label in linked:
+                redrawn[k] = linked[fluent.label]
+        return tuple(redrawn)
 
     def _participant_pairs(self, participants: tuple[int, ...]) -> tuple[np.ndarray, ...]:
         """The definition's initial pairs restricted to the participants; a location fluent's

@@ -507,13 +507,28 @@ def test_quiescence_ends_an_episode() -> None:
         "PLACEEVENTTYPE.1",
         "PLACEEVENTTYPE.2",
         "PLACEEVENTTYPE.3",
-        "PAIRFL.5",
+        "PAIRFL.8",
         # stage d2: EVENTTYPE2.8 adds to the backward functional PAIRFL.4, legal for every
         # ordered pair when no pair holds; EVENTTYPE2.9 and PLACEEVENTTYPE.4 read the location
         # fluent through computed facts, which go with it
         "EVENTTYPE2.8",
         "EVENTTYPE2.9",
         "PLACEEVENTTYPE.4",
+        # stage d3a: talk (EVENTTYPE2.10) is legal for every ordered pair at one place and shout
+        # (EVENTTYPE2.12) for every ordered pair when no pair holds; the scoped PAIRFL.5 and its
+        # links go with the location fluent, and so do the pair fluents linked to it (PAIRFL.6
+        # and PAIRFL.7, so that the pair fluents stay numbered without a gap) with their event
+        # types (whisper, EVENTTYPE2.11, and hush, EVENTTYPE2.13)
+        "EVENTTYPE2.10",
+        "EVENTTYPE2.11",
+        "EVENTTYPE2.12",
+        "EVENTTYPE2.13",
+        "PAIRFL.5",
+        "PAIRFL.6",
+        "PAIRFL.7",
+        "LINK.1",
+        "LINK.2",
+        "LINK.3",
     }
     record["symbols"] = [
         s
@@ -522,6 +537,12 @@ def test_quiescence_ends_an_episode() -> None:
         # stage d1: the computed SAME fact of a removed pair fluent goes with it
         and (s["kind"] != "computed" or s["rule"]["pair_fluent"] not in always)
     ]
+    # stage d3a: a compiled literal or effect of a removed link goes with it
+    for et in record["event_types"]:
+        et["precondition"]["literals"] = [
+            lit for lit in et["precondition"]["literals"] if lit.get("origin") != "link"
+        ]
+        et["effects"] = [e for e in et["effects"] if e.get("link") is None]
     record["event_types"] = [e for e in record["event_types"] if e["label"] not in always]
     entities = [{**row, "PROPERTY.1": 1} for row in fixture["entities"]]
     rehashed = fixture_record("quiet", "", record, entities, {}, [], None)["definition"]

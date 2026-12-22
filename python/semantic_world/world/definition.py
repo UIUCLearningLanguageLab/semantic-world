@@ -70,6 +70,8 @@ from semantic_world.world.dynamics import (
     COMPUTED_PARTNERS,
     COMPUTED_VIA,
     COMPUTED_WITH,
+    ENDING_KIND,
+    LINK_ORIGIN,
     PAIR_KIND,
     PAIR_KINDS,
     PAIR_SAME,
@@ -93,6 +95,8 @@ from semantic_world.world.identity import (
     to_json,
     write_json,
 )
+from semantic_world.world.links import EMPTY as NO_LINKS
+from semantic_world.world.links import LINK_KIND, Link, Links, check_links
 from semantic_world.world.locations import location_columns, location_matrices_from_columns
 from semantic_world.world.matrices import (
     AgreementReport,
@@ -464,9 +468,14 @@ class Definition:
     """The computed facts the definition declares (stage d1: ``SAME`` on every functional pair
     fluent; stage d2: and every fact of forms 1 to 3 that a rule, a precondition, a condition,
     or an event file declares), in symbol order."""
+    links: Links = None  # type: ignore[assignment]
+    """The links between pair fluents (stage d3a, WM.82), in label order; none when the world
+    has none."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "_index", {lit.key: i for i, lit in enumerate(self.literals)})
+        if self.links is None:
+            object.__setattr__(self, "links", NO_LINKS)
         if self.numeric is None:
             object.__setattr__(self, "numeric", empty_numeric(len(self.statics.instances)))
         if self.pair_fluents is None:
@@ -830,11 +839,13 @@ def _symbols(
     numeric: NumericFluents,
     pair_fluents: PairFluents | None = None,
     computed: Sequence[ComputedFact] = (),
+    links: Links = NO_LINKS,
 ) -> list[dict[str, Any]]:
     """The entity symbols, each with its signature (stage d1): the static features, the
     scalars, the Boolean fluents, the numeric fluents, the pair fluents, the computed facts
     (``SAME`` on every functional pair fluent, WM.79, and since stage d2 the declared facts of
-    forms 1 to 3), and the event types."""
+    forms 1 to 3), the links (stage d3a, after the computed facts, hashed with the rest), and
+    the event types."""
     taxonomy = statics.taxonomy
     symbols: list[dict[str, Any]] = []
     for feature in taxonomy.features.features:
@@ -877,6 +888,7 @@ def _symbols(
         symbols.append(pair_fluent.symbol_record())
     for fact in computed:
         symbols.append(fact.symbol_record())
+    symbols.extend(links.symbol_records())
     for et in event_types.event_types:
         symbols.append(
             {
@@ -900,13 +912,16 @@ def build_definition(
     pair_fluents: PairFluents | None = None,
     spatial: Mapping[str, Mapping[str, Any]] | None = None,
     computed: Sequence[ComputedFact] = (),
+    links: Links = NO_LINKS,
 ) -> Definition:
     """Assemble the definition: the literal table, the rule scopes (entity and binding, and
     with places the place and place-binding scopes), the matrices, and the identity. With pair
     fluents (stage c2a), their symbols, the entity-scope pair literals the derived rules read,
     and, when given, the ``spatial`` block. ``computed`` (stage d2) gives the computed facts
     the preconditions, the conditions, and an event file declare; the facts the derived
-    rules read, and ``SAME`` on every functional pair fluent, are added here."""
+    rules read, and ``SAME`` on every functional pair fluent, are added here. ``links`` (stage
+    d3a) are the links between pair fluents, checked against the pair fluents and the facts,
+    and written as symbols after the computed facts."""
     taxonomy = statics.taxonomy
     if numeric is None:
         numeric = empty_numeric(len(taxonomy.instances))
@@ -1055,9 +1070,23 @@ def build_definition(
                     )
                 except WorldError as error:
                     raise WorldError(f"{et.label} reads {lit.key}: {error}") from None
-    facts = tuple(declared_facts(pair_fluents, list(computed) + rule_facts + literal_facts))
+    link_facts: list[ComputedFact] = []
+    for link in links:
+        if link.computed and link.kind != "scope":
+            try:
+                link_facts.append(
+                    fact_from_label(link.second, by_pair_label, scalar_sorts, feature_sorts)
+                )
+            except WorldError as error:
+                raise WorldError(
+                    f"{link.label} includes {link.first} in {link.second}: {error}"
+                ) from None
+    facts = tuple(
+        declared_facts(pair_fluents, list(computed) + rule_facts + literal_facts + link_facts)
+    )
+    check_links(links, by_pair_label, {f.label: f for f in facts})
     symbols = tuple(
-        _symbols(statics, fluents, event_types, numeric, pair_fluents, facts)
+        _symbols(statics, fluents, event_types, numeric, pair_fluents, facts, links)
         + (_place_symbols(places) if places is not None else [])
     )
     signature_of = {str(sym["label"]): tuple(sym[SIGNATURE_KEY]) for sym in symbols}
@@ -1100,6 +1129,7 @@ def build_definition(
             None if spatial is None else dict(spatial),
             sorts,
             facts,
+            links,
         )
 
     draft = assemble("")
@@ -1312,6 +1342,7 @@ SYMBOL_KINDS = STATIC_KINDS + (
     PLACE_EVENT_TYPE_KIND,
     PAIR_FLUENT_KIND,
     COMPUTED_KIND,
+    LINK_KIND,
 )
 EVENT_TYPE_KINDS = ("event_type", "event_type_category", PLACE_EVENT_TYPE_KIND)
 WHAT_OF_KIND = {
@@ -1515,8 +1546,13 @@ class RuntimeDefinition:
     computed: tuple[ComputedFact, ...] = ()
     """The computed facts (stage d1: ``SAME`` on every functional pair fluent), in symbol
     order."""
+    links: Links = None  # type: ignore[assignment]
+    """The links between pair fluents (stage d3a, WM.82), in symbol order; the runtime checks
+    them after every step."""
 
     def __post_init__(self) -> None:
+        if self.links is None:
+            object.__setattr__(self, "links", NO_LINKS)
         if self.sorts is None:
             object.__setattr__(self, "sorts", world_sorts(bool(self.place_labels)))
         if self.signatures is None:
@@ -1612,6 +1648,17 @@ class RuntimeDefinition:
             return self._computed_index[label]  # type: ignore[attr-defined]
         except KeyError:
             raise WorldError(f"{label} is not a computed fact of the definition") from None
+
+    def link(self, label: str) -> Link:
+        """A link by its label (stage d3a)."""
+        try:
+            return self.links[label]
+        except KeyError:
+            raise WorldError(f"{label} is not a link of the definition") from None
+
+    @property
+    def computed_by_label(self) -> dict[str, ComputedFact]:
+        return dict(self._computed_index)  # type: ignore[attr-defined]
 
     def declared_symmetry(self, label: str) -> str:
         """The declared symmetry of a pair symbol, base or computed (WM.79): the one place the
@@ -1893,6 +1940,7 @@ def _runtime_definition(
     place_scalars: list[str] = []
     place_event_types: list[str] = []
     pair_fluents: list[PairFluent] = []
+    link_symbols: list[Link] = []
     free_by_sort = {ENTITY_SORT: free_features, PLACE_SORT: place_free}
     derived_by_sort = {ENTITY_SORT: derived_features, PLACE_SORT: place_derived}
     scalars_by_sort = {ENTITY_SORT: scalars, PLACE_SORT: place_scalars}
@@ -1959,6 +2007,19 @@ def _runtime_definition(
                 f"the computed fact {label} is a derived fluent symbol",
             )
             computed.append(fact)
+        elif kind == LINK_KIND:
+            # a link between pair fluents (stage d3a): neither a fluent nor derived, over two
+            # entities; the structural rules are checked once every symbol is read
+            try:
+                link_symbols.append(Link.from_record(symbol))
+            except (KeyError, TypeError, ValueError, WorldError) as error:
+                raise DefinitionError(f"the link {label} is malformed: {error}") from None
+            _expect(
+                symbol.get("fluent") is False
+                and symbol.get("derived") is False
+                and tuple(signature) == (ENTITY_SORT, ENTITY_SORT),
+                f"the link {label} is a symbol over two entities, neither a fluent nor derived",
+            )
         elif kind == "fluent":
             _expect(
                 sorts[signature[0]].fluents,
@@ -2067,6 +2128,11 @@ def _runtime_definition(
             f"the functional pair fluent {fluent_spec.label} has no computed fact "
             f"{same_label(fluent_spec.label)}",
         )
+    links = Links(link_symbols)
+    try:
+        check_links(links, by_pair_label, by_fact_label)
+    except WorldError as error:
+        raise DefinitionError(f"the links are malformed: {error}") from None
     for sort_name, labels_of_sort in (
         (PLACE_SORT, [*place_free, *place_derived, *place_scalars, *place_event_types]),
     ):
@@ -2450,6 +2516,11 @@ def _runtime_definition(
         effects = []
         for effect in entry["effects"]:
             second: str | None = None
+            if effect.get("kind") == ENDING_KIND:
+                effects.append(
+                    _ending_effect(label, effect, arity, role_sorts, by_pair_label, links)
+                )
+                continue
             if effect.get("kind") == PAIR_KIND:
                 _expect(
                     effect.get("pair_fluent") in pair_labels,
@@ -2570,8 +2641,33 @@ def _runtime_definition(
                 == sum(1 for c in condition if not c.pair),
                 f"the condition of an effect of {label} reads a symbol twice",
             )
+            origin = effect.get("origin")
+            if origin is not None:
+                # a compiled effect of a link (stage d3a) keeps its origin and its link, which
+                # the histories' causes and the statistics read
+                _expect(
+                    second is not None and origin == LINK_ORIGIN,
+                    f"an effect of {label} has the origin {origin!r}, which only a compiled "
+                    f"pair effect of a link carries",
+                )
+                _expect(
+                    str(effect.get("link")) in links
+                    and links[str(effect.get("link"))].first == fluent_of_effect
+                    and not value,
+                    f"the effect {effect.get('expression')!r} of {label} is compiled for "
+                    f"{effect.get('link')!r}, which is not an inclusion of {fluent_of_effect}",
+                )
             effects.append(
-                Effect(role_of_effect, fluent_of_effect, value, tuple(condition), second)
+                Effect(
+                    role_of_effect,
+                    fluent_of_effect,
+                    value,
+                    tuple(condition),
+                    second,
+                    False,
+                    None if origin is None else str(origin),
+                    None if origin is None else str(effect.get("link")),
+                )
             )
         record_item = EventTypeRecord(
             label,
@@ -2810,8 +2906,68 @@ def _runtime_definition(
         sorts=sorts,
         signatures=signatures,
         computed=tuple(computed),
+        links=links,
     )
+    if links and pair_fluents and definition.initial_pairs is not None:
+        # the initial pairs obey the links (stage d3a, WM.82)
+        from semantic_world.world.runtime import link_violations_of
+
+        broken = link_violations_of(definition, definition.initial_pairs)
+        if broken:
+            link, bad = broken[0]
+            i, j = next(zip(*np.nonzero(bad), strict=True))
+            raise DefinitionError(
+                f"the initial pairs break the link {link.label} ({link.text}): "
+                f"({definition.entity_labels[int(i)]}, {definition.entity_labels[int(j)]}) "
+                f"of {link.first}"
+            )
     return definition
+
+
+def _ending_effect(
+    label: str,
+    effect: Mapping[str, Any],
+    arity: int,
+    role_sorts: Mapping[str, str],
+    by_pair_label: Mapping[str, PairFluent],
+    links: Links,
+) -> Effect:
+    """An automatic ending's record (stage d3a), checked: a role of the event type whose sort
+    is the entity sort, a pair fluent between entities, and a link of the definition that the
+    ending keeps, whose first pair fluent is the ending's and whose second symbol is computed
+    (a scope or an inclusion in a computed fact)."""
+    role = str(effect.get("role"))
+    _expect(
+        role in ROLES[:arity] and role_sorts.get(role) == ENTITY_SORT,
+        f"an automatic ending of {label} names the role {effect.get('role')!r}, which is not an "
+        f"entity role of the event type",
+    )
+    fluent = by_pair_label.get(str(effect.get("pair_fluent")))
+    _expect(
+        fluent is not None and not fluent.location,
+        f"an automatic ending of {label} ends {effect.get('pair_fluent')}, which is not a pair "
+        f"fluent between entities",
+    )
+    assert fluent is not None
+    link_label = str(effect.get("link"))
+    _expect(
+        link_label in links,
+        f"an automatic ending of {label} keeps {effect.get('link')!r}, which is not a link",
+    )
+    link = links[link_label]
+    _expect(
+        link.inclusion and link.computed and link.first == fluent.label,
+        f"an automatic ending of {label} ends {fluent.label} for {link.label} ({link.text}), "
+        f"which is not a scope or an inclusion in a computed fact of {fluent.label}",
+    )
+    _expect(
+        effect.get("origin") in (None, link.origin),
+        f"an automatic ending of {label} has the origin {effect.get('origin')!r}; {link.label} "
+        f"compiles the origin {link.origin!r}",
+    )
+    parsed = Effect.from_record(effect)
+    assert parsed is not None
+    return Effect(role, fluent.label, False, (), None, True, link.origin, link.label)
 
 
 def _pair_literal(

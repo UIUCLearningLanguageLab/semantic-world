@@ -82,6 +82,7 @@ STREAM_NAMES = (
     "pair_fluents_d",
     "computed",
     "with_rules",
+    "links",
 )
 """The order is the order of creation: the two place streams of stage c1 (``world:places``, the
 place taxonomy's seed, and ``world:place_event_types``, the requirements of the place event types
@@ -130,6 +131,7 @@ class WorldStreams:
     pair_fluents_d: np.random.Generator
     computed: np.random.Generator
     with_rules: np.random.Generator
+    links: np.random.Generator
 
     def __init__(self, master_seed: int) -> None:
         self.master_seed = master_seed

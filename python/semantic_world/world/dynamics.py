@@ -28,7 +28,7 @@ functional pair fluent), each positive or negated; a compiled literal (F4) carri
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -94,7 +94,19 @@ an entity never moves to where it is."""
 ACT_ORIGIN = "act"
 """The origin of an act's precondition literal ``PAIRFL.k(agent, patient)`` (stage c3a): an act
 happens at the agent's place."""
-ORIGINS = (PROFILE_ORIGIN, MOVE_ORIGIN, ACT_ORIGIN)
+LINK_ORIGIN = "link"
+"""The origin of a literal or an effect an inclusion or an exclusion compiles (stage d3, WM.82):
+an add of the included pair fluent requires the including pair, an add of either side of an
+exclusion requires the other's absence, and an effect that ends the including pair ends the
+included one."""
+SCOPE_ORIGIN = "scope"
+"""The origin of what a scope compiles (stage d3, WM.82): an add of a scoped pair fluent
+requires ``SAME`` on the location fluent, and a move carries the automatic ending of the
+mover's pairs of every scoped pair fluent."""
+ORIGINS = (PROFILE_ORIGIN, MOVE_ORIGIN, ACT_ORIGIN, LINK_ORIGIN, SCOPE_ORIGIN)
+ENDING_KIND = "ending"
+"""The kind of an automatic ending in an effect record (stage d3): an effect that ends pairs
+the event does not name."""
 
 
 def _operator(above: bool) -> str:
@@ -499,8 +511,29 @@ class Effect:
     value: bool | float
     condition: tuple[AnyConditionLiteral, ...] = ()
     second: str | None = None
+    ending: bool = False
+    """An automatic ending (stage d3, WM.82): the effect ends every pair of the role's
+    individual on the pair fluent, as first and as second argument, whose link no longer holds
+    after the step's named effects; a move carries one for every scoped pair fluent. It names
+    no second role and its value is False."""
+    origin: str | None = None
+    """None for an effect the generator drew or a file gave; ``link`` or ``scope`` for a
+    compiled effect (stage d3): the ending of an included pair that goes with the ending of its
+    including pair, or an automatic ending."""
+    link: str | None = None
+    """The link a compiled effect keeps (``LINK.<n>``), or None."""
 
     def __post_init__(self) -> None:
+        if self.ending:
+            if not self.fluent.startswith(PAIR_PREFIX):
+                raise ValueError(f"an automatic ending is on a pair fluent, not {self.fluent}")
+            if self.second is not None:
+                raise ValueError(f"an automatic ending on {self.fluent} names one role")
+            if self.value is not False or self.condition:
+                raise ValueError(f"an automatic ending on {self.fluent} is unconditional")
+            if self.link is None:
+                raise ValueError(f"an automatic ending on {self.fluent} names its link")
+            return
         if self.pair and self.second is None:
             raise ValueError(f"a pair effect on {self.fluent} names a second role")
         if self.pair and self.second == self.role:
@@ -514,8 +547,20 @@ class Effect:
 
     @property
     def pair(self) -> bool:
-        """A pair effect (stage c2a): an add or a delete of a pair between the roles."""
-        return self.fluent.startswith(PAIR_PREFIX)
+        """A pair effect (stage c2a): an add or a delete of a pair between the roles. An
+        automatic ending (stage d3) is not one: it names no pair."""
+        return self.fluent.startswith(PAIR_PREFIX) and not self.ending
+
+    @property
+    def compiled(self) -> bool:
+        """Whether a link compiled the effect (stage d3)."""
+        return self.origin is not None
+
+    @property
+    def boolean(self) -> bool:
+        """Whether the effect sets a Boolean fluent of its role: neither numeric, nor a pair
+        effect, nor an automatic ending (stage d3)."""
+        return not self.numeric and not self.pair and not self.ending
 
     @property
     def roles(self) -> tuple[str, ...]:
@@ -539,6 +584,8 @@ class Effect:
 
     @property
     def key(self) -> str:
+        if self.ending:
+            return f"END {self.fluent}({self.role})"
         if self.pair:
             return f"{self.fluent}({self.role}, {self.second})"
         return f"{self.role}.{self.fluent}"
@@ -550,10 +597,14 @@ class Effect:
     @property
     def unconditional(self) -> Effect:
         """The same effect without its condition."""
-        return Effect(self.role, self.fluent, self.value, (), self.second)
+        return Effect(
+            self.role, self.fluent, self.value, (), self.second, self.ending, self.origin, self.link
+        )
 
     @property
     def assignment(self) -> str:
+        if self.ending:
+            return self.key
         if self.numeric:
             return f"{self.key} {self.operator} {abs(self.amount)!r}"
         return f"{self.key} := {int(self.value)}"
@@ -570,6 +621,16 @@ class Effect:
         conditions is unchanged; a numeric effect writes its ``operator`` and its ``amount`` in
         place of a ``value``."""
         entry: dict[str, Any]
+        if self.ending:
+            entry = {
+                "kind": ENDING_KIND,
+                "pair_fluent": self.fluent,
+                "role": self.role,
+                "link": self.link,
+                "origin": self.origin,
+                "expression": self.text,
+            }
+            return entry
         if self.pair:
             entry = {
                 "kind": PAIR_KIND,
@@ -579,6 +640,11 @@ class Effect:
                 "value": bool(self.value),
                 "expression": self.text,
             }
+            if self.origin is not None:
+                # a compiled effect (stage d3) carries its origin and its link; an effect
+                # without one is written as before
+                entry["origin"] = self.origin
+                entry["link"] = self.link
         elif self.numeric:
             entry = {
                 "role": self.role,
@@ -600,6 +666,24 @@ class Effect:
                 "expression": condition_text(self.condition),
             }
         return entry
+
+    @classmethod
+    def from_record(cls, data: Mapping[str, Any]) -> Effect | None:
+        """A pair effect or an automatic ending from its record (stage d3), or None for a
+        Boolean or numeric effect, which the loader parses itself."""
+        kind = data.get("kind")
+        if kind == ENDING_KIND:
+            return cls(
+                str(data["role"]),
+                str(data["pair_fluent"]),
+                False,
+                (),
+                None,
+                True,
+                str(data.get("origin") or SCOPE_ORIGIN),
+                str(data["link"]),
+            )
+        return None
 
     @classmethod
     def parse(cls, text: str) -> Effect:
@@ -630,6 +714,13 @@ class Effect:
             f"+= 0.3 or -= 0.3, PAIRFL.<n>(agent, patient) := 0 or := 1, or when <condition> "
             f"then <effect>)"
         )
+
+
+def deleted_pair_fluents(effects: Iterable[Effect]) -> set[str]:
+    """The pair fluents some effect deletes a pair of: a delete, or an automatic ending (stage
+    d3a), which deletes pairs of its own pair fluent (and of those included in it, which the
+    runtime knows; here the ending's own counts)."""
+    return {e.fluent for e in effects if (e.pair and not e.value) or e.ending}
 
 
 def precondition_text(literals: tuple[AnyLiteral, ...]) -> str:

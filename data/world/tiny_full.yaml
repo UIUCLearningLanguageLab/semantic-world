@@ -7,7 +7,8 @@
 # literals (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F) in a share of the derived fluents' rules
 # at pair_fluents.with_share, by a second draw from world:with_rules after the effects (the
 # stage's follow-up, WM.109 and WM.110); and the reachability analysis by individual
-# (analysis.reachability), with the depth by individual (WM.111).
+# (analysis.reachability), with the depth by individual (WM.111). Stage d3a adds the links
+# between pair fluents (pair_fluents.links, WM.82), drawn from world:links.
 
 name: tiny_full
 seed: 1
@@ -31,6 +32,7 @@ pair_fluents:
   locations: 1
   backward_functional_rate: 0.25              # the probability that a pair fluent that is not symmetric is backward functional (stage d2, WM.80)
   with_share: 1.0                             # the share of derived rules one input of which is replaced by a form-2 computed literal (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F), by a second draw from world:with_rules after the effects, over pair fluents that can hold (stage d2 follow-up, WM.109 and WM.110)
+  links: {scope_share: 0.5, inclusions: 1, exclusions: 0}   # the links between pair fluents (stage d3a, WM.82): each pair fluent between entities is scoped with probability scope_share, then one inclusion is drawn among them, from world:links
 
 analysis:
   reachability: individual                    # the level of the reachability analysis (stage d2): symbol (the default) or individual, which also writes derived/reachability_individual.csv and the depth by individual (WM.111)

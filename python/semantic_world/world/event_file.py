@@ -114,6 +114,11 @@ class EventFile:
     """The ``computed`` block (stage d2): the labels of computed facts the file declares, read
     or not (a computed literal in a precondition or a condition declares its fact by itself).
     The generator checks them against the world when the pair fluents are known."""
+    links: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """The ``links`` block (stage d3a, WM.82): ``LINK.<n>: {kind: inclusion | exclusion |
+    scope, first: PAIRFL.<a>, second: ...}``, in label order; ``second`` is a pair fluent
+    between entities, a computed fact's label, or, for a scope, the location fluent or ``SAME``
+    on it. The generator checks them against the world when the pair fluents are known."""
 
 
 def load_event_file(path: str | Path) -> EventFile:
@@ -176,10 +181,54 @@ def event_file_from_mapping(data: Any, *, source: str = "<mapping>") -> EventFil
     types_node.finish()
     place_event_types = _read_place_event_types(root)
     computed = _read_computed(root)
+    links = _read_links(root)
     root.finish()
     return EventFile(
-        fluents, event_types, source, numeric, pair_fluents, spatial, place_event_types, computed
+        fluents,
+        event_types,
+        source,
+        numeric,
+        pair_fluents,
+        spatial,
+        place_event_types,
+        computed,
+        links,
     )
+
+
+def _read_links(root: _Node) -> dict[str, dict[str, Any]]:
+    """The ``links`` block (stage d3a): ``LINK.<n>: {kind, first, second}``, the labels
+    ``LINK.1`` and on in order. Whether each fits the world is checked by the generator, which
+    knows the pair fluents and the computed facts."""
+    from semantic_world.world.links import LINK_KINDS, is_link_label, link_label
+
+    if "links" not in root.data:
+        return {}
+    value = root.get("links", None, nullable=True)
+    if value is None:
+        return {}
+    node = _Node(root.source, root.field("links"), value)
+    if not isinstance(value, dict):
+        raise root.error("links", f"expected a mapping of links, found {_describe(value)}")
+    found: dict[str, dict[str, Any]] = {}
+    for label in list(value):
+        if not isinstance(label, str) or not is_link_label(label):
+            raise node.error(label, "expected a link label LINK.<n>")
+        entry = node.mapping(label)
+        kind = entry.choice("kind", _MISSING, LINK_KINDS)
+        first = entry.string("first", _MISSING)
+        second = entry.string("second", _MISSING)
+        if not _PAIR.match(first):
+            raise entry.error("first", "expected a pair fluent label PAIRFL.<n>")
+        entry.finish()
+        found[label] = {"kind": kind, "first": first, "second": second}
+    ordered = dict(sorted(found.items(), key=lambda item: int(item[0].split(".")[1])))
+    expected = [link_label(i) for i in range(1, len(ordered) + 1)]
+    if list(ordered) != expected:
+        raise root.error(
+            "links", f"expected the labels LINK.1 to LINK.{len(ordered)}, found {list(ordered)}"
+        )
+    return ordered
 
 
 def _read_computed(root: _Node) -> tuple[str, ...]:

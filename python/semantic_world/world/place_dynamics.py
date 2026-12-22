@@ -78,6 +78,7 @@ from semantic_world.world.dynamics import (
     Effect,
     Literal,
     PairLiteral,
+    deleted_pair_fluents,
 )
 from semantic_world.world.errors import WorldError
 from semantic_world.world.event_file import EventFile, ExplicitPlaceEventType
@@ -88,6 +89,7 @@ from semantic_world.world.event_types import (
     fixed_condition_problem,
     fixed_pair_literals,
     implied_conflict,
+    link_facts,
     pair_effect_key,
     pair_literal_achievable,
     pair_literal_key,
@@ -95,6 +97,8 @@ from semantic_world.world.event_types import (
     precondition_literal_fits_conditions,
 )
 from semantic_world.world.fluents import Fluents
+from semantic_world.world.links import EMPTY as NO_LINKS
+from semantic_world.world.links import Links, ending_effects
 from semantic_world.world.numeric import NumericFluents, drawn, empty_numeric
 from semantic_world.world.pair_fluents import PairFluents, empty_pair_fluents
 from semantic_world.world.places import PLACE_EVENT_ROLE_SORTS, PlaceEventType, Places
@@ -125,8 +129,12 @@ class _Checker:
         deletes: set[str],
         dead: set[tuple[str, bool]] = frozenset(),  # type: ignore[assignment]
         pool: ComputedPool | None = None,
+        links: Links = NO_LINKS,
     ) -> None:
         self.pool = pool
+        self.links = links
+        """The links between pair fluents (stage d3a): what an automatic ending of a move must
+        keep."""
         """What resolves a computed literal's fact (stage d2); without it the fact is not
         checked, only the literal's roles against the pair fluent's signature."""
         self.fluents = fluents
@@ -211,6 +219,26 @@ class _Checker:
     ) -> None:
         if effect.role != "agent":
             fail(f"{effect.text} writes a fact about the patient, which is a place")
+        if effect.ending:
+            # an automatic ending of a move (stage d3a): on a pair fluent between entities,
+            # for a scope on the move's location fluent or an inclusion in a computed fact
+            between = (
+                effect.fluent in self.pair_fluents and not self.pair_fluents[effect.fluent].location
+            )
+            if not between:
+                fail(f"{effect.text} ends pairs of {effect.fluent}, which is not between entities")
+            if effect.link not in self.links:
+                fail(f"{effect.text} keeps {effect.link}, which is not a link of the world")
+            link = self.links[effect.link]  # type: ignore[index]
+            if link.first != effect.fluent or not (link.inclusion and link.computed):
+                fail(f"{effect.text} keeps {link.label} ({link.text}), which compiles no ending")
+            if link.kind == "scope" and location is not None and link.location != location:
+                fail(
+                    f"{effect.text} keeps a scope on {link.location}, but the move uses {location}"
+                )
+            if kind == "act":
+                fail(f"{effect.text} is an automatic ending, but the entry is an act")
+            return
         if effect.pair:
             if effect.fluent not in self.pair_fluents:
                 fail(f"{effect.text} writes unknown pair fluent {effect.fluent}")
@@ -292,7 +320,7 @@ def _achievable(
     effects: Sequence[Effect],
 ) -> set[tuple[str, bool]]:
     found = set(initial_present)
-    found |= {(e.fluent, e.value) for e in effects if not e.numeric and not e.pair}
+    found |= {(e.fluent, e.value) for e in effects if e.boolean}
     return found
 
 
@@ -325,7 +353,7 @@ def apply_place_dynamics(
     ]
     achievable = _achievable(fluents, initial_present, all_effects)
     adds = {e.fluent for e in all_effects if e.pair and e.value} | set(locations)
-    deletes = {e.fluent for e in all_effects if e.pair and not e.value}
+    deletes = deleted_pair_fluents(all_effects)
     checker = _Checker(fluents, numeric, pair_fluents, achievable, signs, adds, deletes, pool=pool)
     by_label = {et.label: et for et in places.event_types}
     updated = dict(by_label)
@@ -456,6 +484,7 @@ def check_place_dynamics(
     numeric: NumericFluents | None = None,
     pair_fluents: PairFluents | None = None,
     pool: ComputedPool | None = None,
+    links: Links = NO_LINKS,
 ) -> None:
     """The invariants of the place event types' dynamics (stage c3a), raising
     :class:`ValueError` naming the place event type: a performable place event type is a move
@@ -465,7 +494,8 @@ def check_place_dynamics(
     achievable; every effect writes the agent's base fluents, and (WM.70, stage c4a) no drawn
     Boolean effect can never change the state; no literal twice; no condition whose value the
     precondition fixes under ``fixed_pair_literals`` (WM.68); and a place event type without
-    dynamics has an empty precondition and no effects."""
+    dynamics has an empty precondition and no effects. With ``links`` (stage d3a, WM.82) every
+    move carries the automatic endings of the scoped pair fluents, and no other ending."""
     if places is None:
         return
     numeric = numeric if numeric is not None else empty_numeric(0)
@@ -474,12 +504,19 @@ def check_place_dynamics(
     all_effects = list(entity_effects) + [e for et in places.event_types for e in et.effects]
     achievable = _achievable(fluents, initial_present, all_effects)
     adds = {e.fluent for e in all_effects if e.pair and e.value} | set(locations)
-    deletes = {e.fluent for e in all_effects if e.pair and not e.value}
+    deletes = deleted_pair_fluents(all_effects)
     dead = dead_boolean_values(fluents, all_effects)
-    checker = _Checker(fluents, numeric, pair_fluents, achievable, signs, adds, deletes, pool=pool)
+    checker = _Checker(
+        fluents, numeric, pair_fluents, achievable, signs, adds, deletes, pool=pool, links=links
+    )
+    facts = link_facts(links, pool) if links else {}
     for et in places.event_types:
         if not et.performable:
             continue
+        if links:
+            missing = ending_effects(et.effects, links, facts, PLACE_EVENT_ROLE_SORTS)
+            if missing:
+                raise ValueError(f"{et.label}: lacks the automatic ending {missing[0].text}")
         # an event file's effects are what the file says (the dead-delete rule leaves them too)
         checker.dead = frozenset() if et.explicit else dead  # type: ignore[assignment]
 
@@ -537,16 +574,33 @@ def check_place_dynamics(
             fail("a move has exactly one add on its location fluent")
 
 
+def with_endings(
+    places: Places | None, links: Links, facts: Mapping[str, ComputedFact]
+) -> Places | None:
+    """The places with the automatic endings (stage d3a, WM.82) appended to the effects of
+    every performable place event type that writes what a scope or a computed inclusion
+    reads: a move ends the mover's pairs of every pair fluent scoped on its location fluent,
+    as first and as second argument, in link order."""
+    if places is None or not links.computed_inclusions:
+        return places
+    event_types = tuple(
+        dataclasses.replace(
+            et,
+            effects=tuple(et.effects)
+            + tuple(ending_effects(et.effects, links, facts, PLACE_EVENT_ROLE_SORTS)),
+        )
+        if et.performable
+        else et
+        for et in places.event_types
+    )
+    return dataclasses.replace(places, event_types=event_types)
+
+
 def place_produced(places: Places | None) -> set[tuple[str, bool]]:
     """The Boolean values the place event types' effects produce (stage c3a)."""
     if places is None:
         return set()
-    return {
-        (e.fluent, bool(e.value))
-        for et in places.event_types
-        for e in et.effects
-        if not e.numeric and not e.pair
-    }
+    return {(e.fluent, bool(e.value)) for et in places.event_types for e in et.effects if e.boolean}
 
 
 def place_signs(places: Places | None) -> set[tuple[str, int]]:
@@ -673,7 +727,7 @@ class _PlaceDrawer:
     # Pools ----------------------------------------------------------------------------------
 
     def produced(self) -> list[tuple[str, bool]]:
-        return sorted({(e.fluent, e.value) for e in self.effects if not e.numeric and not e.pair})
+        return sorted({(e.fluent, e.value) for e in self.effects if e.boolean})
 
     def achievable(self) -> set[tuple[str, bool]]:
         return set(self.produced()) | self.initial_present
@@ -683,7 +737,7 @@ class _PlaceDrawer:
 
     def adds_and_deletes(self) -> tuple[set[str], set[str]]:
         adds = {e.fluent for e in self.effects if e.pair and e.value} | set(self.locations)
-        deletes = {e.fluent for e in self.effects if e.pair and not e.value}
+        deletes = deleted_pair_fluents(self.effects)
         return adds, deletes
 
     # Effects ---------------------------------------------------------------------------------
@@ -788,7 +842,7 @@ class _PlaceDrawer:
         if not achievable and not self.numeric_labels:
             return None
         forbidden = set(kept) | condition_keys(effects)
-        empty = {(e.role, e.fluent, e.value) for e in effects if not e.numeric and not e.pair}
+        empty = {(e.role, e.fluent, e.value) for e in effects if e.boolean}
         for _ in range(MAX_TRIES):
             if not self.all_labels:
                 literal = self._numeric_literal(rng, forbidden, signs)
@@ -1225,4 +1279,5 @@ __all__ = [
     "place_signs",
     "random_place_pair_literal",
     "redraw_place_preconditions",
+    "with_endings",
 ]

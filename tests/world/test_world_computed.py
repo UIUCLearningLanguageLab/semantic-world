@@ -104,9 +104,13 @@ SEARCH_STATES = 3000
 every state of a layer, for this many layers or until this many states are known."""
 PHASE_D_OFF = {
     "event_types": {"preconditions": {"computed_share": 0}},
-    "pair_fluents": {"backward_functional_rate": 0, "with_share": 0},
+    "pair_fluents": {
+        "backward_functional_rate": 0,
+        "with_share": 0,
+        "links": {"scope_share": 0, "inclusions": 0, "exclusions": 0},
+    },
 }
-"""The three settings of stage d2 off: the world of stage d1."""
+"""The three settings of stage d2 off, and stage d3a's links: the world of stage d1."""
 HEAVY_SETTINGS: dict[str, Any] = {
     "event_types": {"preconditions": {"computed_share": 1.0}},
     "pair_fluents": {
@@ -253,11 +257,13 @@ def _brute_pairs(definition: RuntimeDefinition, state: State) -> dict[str, froze
 
 
 def test_the_two_streams_come_after_every_existing_stream(tiny_full: WorldResult) -> None:
-    assert STREAM_NAMES[-3:] == ("pair_fluents_d", "computed", "with_rules")
-    assert list(WorldStreams(1).seeds())[-3:] == [
+    # stage d3a added world:links after them
+    assert STREAM_NAMES[-4:] == ("pair_fluents_d", "computed", "with_rules", "links")
+    assert list(WorldStreams(1).seeds())[-4:] == [
         "world:pair_fluents_d",
         "world:computed",
         "world:with_rules",
+        "world:links",
     ]
     assert "world:pair_fluents_d" in tiny_full.stream_seeds
     assert "world:computed" in tiny_full.stream_seeds
@@ -557,6 +563,8 @@ def _file_world(tmp_path: Path, data: dict[str, Any], **pair_fluents: Any) -> Wo
     world = _mapping("tiny_full")
     world["event_types"]["event_file"] = str(path)
     world["pair_fluents"]["count"] = len(data["pair_fluents"])
+    # the stage d2 tests read the compiled literals of the profiles alone: no links (d3a)
+    world["pair_fluents"]["links"] = {"scope_share": 0, "inclusions": 0, "exclusions": 0}
     world["pair_fluents"].update(pair_fluents)
     return define(config_from_mapping(world, source=str(DATA / "tiny_full.yaml")))
 
@@ -921,8 +929,8 @@ def test_the_hand_world_search_agrees_with_the_analysis() -> None:
         layer = following
     assert len(seen) > 100
     # the climb and the look-up read the place scalar through computed facts
-    assert reach.can_true("VIA.PAIRFL.5.LOWER.PLACESCALARDIM.1")
-    assert reach.can_true("PARTNERS.PAIRFL.5.LOWER.PLACESCALARDIM.1")
+    assert reach.can_true("VIA.PAIRFL.8.LOWER.PLACESCALARDIM.1")
+    assert reach.can_true("PARTNERS.PAIRFL.8.LOWER.PLACESCALARDIM.1")
     assert reach.can_true("SOME.PAIRFL.1.WITH.PROPERTY.1") and reach.can_true("BOOLFL.5")
 
 
@@ -1118,10 +1126,15 @@ def test_the_role_analysis_reads_the_effects(
             if et.arity == 1
             else "two_place"
         )
+        # a compiled effect of a link (an ending or the delete of an included pair, stage
+        # d3a) makes no patient (Jon's ruling WM.119)
         changes = [
             e for e in et.effects
-            if (not e.pair and e.role == row["role"])
-            or (e.pair and e.fluent not in locations and row["role"] in e.roles)
+            if not e.compiled
+            and (
+                (not e.pair and e.role == row["role"])
+                or (e.pair and e.fluent not in locations and row["role"] in e.roles)
+            )
         ]  # fmt: skip
         moves = [
             e for e in et.effects if e.pair and e.fluent in locations and e.role == row["role"]

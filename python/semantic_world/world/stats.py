@@ -41,6 +41,7 @@ from semantic_world.world.dynamics import COMPUTED_KINDS
 from semantic_world.world.event_types import EventTypes
 from semantic_world.world.fluents import Fluents
 from semantic_world.world.history import History
+from semantic_world.world.links import Links
 from semantic_world.world.numeric import NumericFluents
 from semantic_world.world.pair_fluents import PairFluents
 from semantic_world.world.place_dynamics import PLACE_COMPUTED_STATS
@@ -130,7 +131,7 @@ def absorbing_fluents(event_types: EventTypes, fluents: Fluents) -> list[str]:
     set_to: dict[str, set[bool]] = {f.label: set() for f in fluents.base}
     for et in event_types.leaves:
         for effect in et.effects:
-            if not effect.numeric and not effect.pair:
+            if effect.boolean:
                 set_to[effect.fluent].add(effect.value)
     return [label for label, values in set_to.items() if len(values) == 1]
 
@@ -141,6 +142,7 @@ def episode_stats(
     redraws: Mapping[str, int] | None = None,
     never_able: Sequence[str] = (),
     place_kinds: Mapping[str, str | None] | None = None,
+    links_present: bool = False,
 ) -> dict[str, Any]:
     """The statistics of a set of histories with legal counts recorded: per event type, the share
     of steps with a legal binding and the share at which it occurred; the mean number of changes
@@ -150,7 +152,9 @@ def episode_stats(
     fluents) also the share of events that are moves (``move_share``), the share that are acts
     (``act_share``), and the two-place share counting the place event types apart
     (``two_place_share_entities``: the share of events of two-place event types between
-    entities), beside ``two_place_share``, which counts every event with a patient."""
+    entities), beside ``two_place_share``, which counts every event with a patient. With
+    ``links_present`` (stage d3a) also the pairs the automatic endings of the moves ended per
+    move (``ending_changes_per_move``) and the pair changes by cause."""
     steps = [step for history in histories for step in history.steps]
     total = len(steps)
     legal_steps = dict.fromkeys(event_types, 0)
@@ -176,6 +180,21 @@ def episode_stats(
         if any(h.initial_pairs is not None for h in histories)
         else {}
     )
+    # the automatic endings and the compiled deletes (stage d3a), by their cause, per event,
+    # written only in a world with links (where some change carries a cause)
+    caused: dict[str, int] = {}
+    for e in events:
+        for c in e.changes:
+            if c.pair and c.cause is not None:
+                caused[c.cause] = caused.get(c.cause, 0) + 1
+    if links_present:
+        moves = sum(
+            1 for e in events if place_kinds is not None and place_kinds.get(e.type) == "move"
+        )
+        pairs["ending_changes_per_move"] = (
+            round(caused.get("scope", 0) / moves, 6) if moves else 0.0
+        )
+        pairs["caused_pair_changes"] = dict(sorted(caused.items()))
     shares: dict[str, float] = {}
     if place_kinds is not None:
         moves = sum(1 for e in events if place_kinds.get(e.type) == "move")
@@ -370,9 +389,17 @@ def _place_dynamics_stats(places: Places, pair_fluents: PairFluents) -> dict[str
             literals["by_polarity"]["positive" if lit.value else "negative"] += 1
         for effect in et.effects:
             effects["total"] += 1
-            effects["by_kind"][
-                "location" if effect.pair else "numeric" if effect.numeric else "boolean"
-            ] += 1
+            # an automatic ending (stage d3a) counts under ending, listed only when one occurs
+            kind = (
+                "ending"
+                if effect.ending
+                else "location"
+                if effect.pair
+                else "numeric"
+                if effect.numeric
+                else "boolean"
+            )
+            effects["by_kind"][kind] = effects["by_kind"].get(kind, 0) + 1
             if effect.condition:
                 effects["conditional"] += 1
             for lit in effect.condition:
@@ -585,11 +612,14 @@ def world_stats(
     reachability: Reachability | None = None,
     roles: Sequence[dict[str, Any]] | None = None,
     rule_replacements: Mapping[str, int] | None = None,
+    links: Links | None = None,
+    link_draws: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     """The statistics of a world (``world_stats.yaml``). Since stage d2 also the ``computed``
     block (in a world with pair fluents; ``rule_replacements`` are the counts of the form-2
     rule inputs' second draw, when the share is positive), and with the analysis given the
-    ``reachability``, ``dependencies``, and ``roles`` blocks."""
+    ``reachability``, ``dependencies``, and ``roles`` blocks. Since stage d3a the ``links``
+    block (``link_stats``) in a world with links."""
     leaves = event_types.leaves
     by_kind = {
         "one_place": sum(1 for et in leaves if et.arity == 1),
@@ -723,5 +753,64 @@ def world_stats(
             else {}
         ),
         **({"roles": roles_summary(roles)} if roles is not None else {}),
+        **(
+            {"links": link_stats(links, event_types, places, link_draws)}
+            if links is not None and len(links)
+            else {}
+        ),
         "episodes": episodes,
+    }
+
+
+def link_stats(
+    links: Links,
+    event_types: EventTypes,
+    places: Places | None,
+    draws: Mapping[str, int] | None,
+) -> dict[str, Any]:
+    """The ``links`` block of ``world_stats.yaml`` (stage d3a, WM.82): the links by kind and
+    each with its pair fluents, the compiled literals by origin (``link``, ``scope``) over the
+    entity event types and the place event types, the compiled effects by origin (the deletes
+    of included pairs, origin ``link``; the automatic endings, origin ``scope`` or ``link``),
+    the endings per move, and the counts of the draws from ``world:links``."""
+    by_kind = {"inclusion": 0, "exclusion": 0, "scope": 0}
+    for link in links:
+        by_kind[link.kind] += 1
+    all_event_types = list(event_types.leaves) + (
+        [et for et in places.performable] if places is not None else []
+    )
+    literals: dict[str, int] = {}
+    effects: dict[str, int] = {}
+    endings = 0
+    for et in all_event_types:
+        for lit in et.precondition:
+            if lit.pair and lit.compiled and lit.origin in ("link", "scope"):
+                literals[lit.origin] = literals.get(lit.origin, 0) + 1
+        for effect in et.effects:
+            if effect.ending:
+                endings += 1
+                key = f"ending_{effect.origin}"
+                effects[key] = effects.get(key, 0) + 1
+            elif effect.compiled:
+                effects[effect.origin or "link"] = effects.get(effect.origin or "link", 0) + 1
+    moves = (
+        [et for et in places.performable if et.dynamics_kind == "move"]
+        if places is not None
+        else []
+    )
+    move_endings = sum(1 for et in moves for e in et.effects if e.ending)
+    return {
+        "count": len(links),
+        "by_kind": by_kind,
+        "links": links.record(),
+        "compiled_literals": {
+            "total": sum(literals.values()),
+            "by_origin": dict(sorted(literals.items())),
+        },
+        "compiled_effects": {
+            "total": sum(effects.values()),
+            "by_origin": dict(sorted(effects.items())),
+        },
+        "endings_per_move": round(move_endings / len(moves), 6) if moves else 0.0,
+        "draws": dict(draws or {}),
     }

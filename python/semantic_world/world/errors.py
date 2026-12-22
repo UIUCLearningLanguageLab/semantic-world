@@ -51,3 +51,13 @@ class ProfileViolationError(StepError):
     definition, so the error marks a broken definition, never a broken step."""
 
     kind = "profile"
+
+
+class LinkViolationError(StepError):
+    """After a step, a link between two pair fluents does not hold (stage d3, WM.82): an
+    included pair without its including pair, a pair of each side of an exclusion, or a scoped
+    pair between entities at different places. The compiled literals and effects make this
+    impossible for a correct definition, so the error marks a broken definition, never a broken
+    step."""
+
+    kind = "link"

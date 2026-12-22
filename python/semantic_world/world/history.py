@@ -42,7 +42,7 @@ import numpy as np
 from semantic_world.world.definition import RuntimeDefinition
 from semantic_world.world.errors import WorldError
 from semantic_world.world.pair_fluents import profile_violations
-from semantic_world.world.runtime import Event, State, apply_step
+from semantic_world.world.runtime import Event, State, apply_step, link_violations_of
 
 EPISODES_FILE = "episodes.jsonl"
 DRIFT = "drift"
@@ -108,6 +108,10 @@ class PairChange:
     first: str
     second: str
     to: bool
+    cause: str | None = None
+    """None for a pair the event's own effect wrote; ``scope`` for a pair an automatic ending
+    of a scope ended, ``link`` for one a compiled effect of an inclusion ended (stage d3a,
+    WM.82): the origin of the effect that wrote it."""
 
     @property
     def numeric(self) -> bool:
@@ -118,16 +122,26 @@ class PairChange:
         return True
 
     def to_json(self) -> dict[str, Any]:
-        return {
+        found = {
             "pair": self.pair_fluent,
             "first": self.first,
             "second": self.second,
             "to": bool(self.to),
         }
+        if self.cause is not None:
+            found["cause"] = self.cause
+        return found
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> PairChange:
-        return cls(str(data["pair"]), str(data["first"]), str(data["second"]), bool(data["to"]))
+        cause = data.get("cause")
+        return cls(
+            str(data["pair"]),
+            str(data["first"]),
+            str(data["second"]),
+            bool(data["to"]),
+            None if cause is None else str(cause),
+        )
 
 
 AnyChange = Change | PairChange
@@ -438,11 +452,29 @@ def pair_changes_of(
     """The pairs the event's pair effects changed between two states, each in the direction the
     effect names (a symmetric pair once), in effect order. A move (stage c3a) records the
     deletion of the agent's old place and the add of the new one, the second argument a
-    place."""
+    place. A compiled effect (stage d3a) records its pair with the link's origin as the cause,
+    and an automatic ending records every pair it ended, on its pair fluent and on the pair
+    fluents included in it, the ended entity first and then its former partners in entity
+    order (a symmetric pair once, by the direction with the ended entity first; a pair of a
+    general or an asymmetric pair fluent in each direction it held)."""
     et = definition.event_type(event.event_type)
     found: list[PairChange] = []
     labels = definition.entity_labels
     for effect in et.effects:
+        if effect.ending:
+            i = event.binding[et.roles.index(effect.role)]
+            for label in (effect.fluent, *definition.links.included_in(effect.fluent)):
+                k = definition.pair_index(label)
+                fluent = definition.pair_fluents[k]
+                gone_row = before.pairs[k][i] & ~after.pairs[k][i]
+                gone_column = before.pairs[k][:, i] & ~after.pairs[k][:, i]
+                for j in np.flatnonzero(gone_row):
+                    found.append(PairChange(label, labels[i], labels[int(j)], False, effect.origin))
+                if fluent.symmetric:
+                    continue
+                for j in np.flatnonzero(gone_column):
+                    found.append(PairChange(label, labels[int(j)], labels[i], False, effect.origin))
+            continue
         if not effect.pair:
             continue
         assert effect.second is not None
@@ -461,7 +493,9 @@ def pair_changes_of(
             continue
         if before.pairs[k][i, j] != after.pairs[k][i, j]:
             found.append(
-                PairChange(effect.fluent, labels[i], targets[j], bool(after.pairs[k][i, j]))
+                PairChange(
+                    effect.fluent, labels[i], targets[j], bool(after.pairs[k][i, j]), effect.origin
+                )
             )
     return found
 
@@ -488,6 +522,11 @@ def replay(definition: RuntimeDefinition, history: History) -> list[State]:
             f"is {definition.rule_set_id}"
         )
     state = initial_state_of(definition, history)
+    if link_violations_of(definition, state.pairs):
+        link, _ = link_violations_of(definition, state.pairs)[0]
+        raise HistoryError(
+            f"{history.label}: the initial pairs break the link {link.label} ({link.text})"
+        )
     states = [state]
     participants = sorted(definition.entity_index(p) for p in history.participants)
     for step in history.steps:
@@ -560,6 +599,12 @@ def replay(definition: RuntimeDefinition, history: History) -> list[State]:
                 raise HistoryError(
                     f"{history.label}, step {step.step}: a profile is broken: {violations[0]}"
                 )
+        # every link at every time point (stage d3a)
+        for link, bad in link_violations_of(definition, after.pairs):
+            raise HistoryError(
+                f"{history.label}, step {step.step}: the link {link.label} ({link.text}) is "
+                f"broken by {int(bad.sum())} pair(s) of {link.first}"
+            )
         state = after
         states.append(state)
     if history.final != f"TIME.{len(history.steps) + 1}":
@@ -573,8 +618,8 @@ def _change_key(change: Change) -> tuple[str, str, bool]:
     return (change.entity, change.fluent, bool(change.to))
 
 
-def _pair_key(change: PairChange) -> tuple[str, str, str, bool]:
-    return (change.pair_fluent, change.first, change.second, bool(change.to))
+def _pair_key(change: PairChange) -> tuple[str, str, str, bool, str]:
+    return (change.pair_fluent, change.first, change.second, bool(change.to), change.cause or "")
 
 
 def _numeric_key(change: Change) -> tuple[str, str, float, float, str]:

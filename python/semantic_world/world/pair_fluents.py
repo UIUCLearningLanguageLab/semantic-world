@@ -332,7 +332,9 @@ def profile_violations(fluent: PairFluent, matrix: np.ndarray) -> list[str]:
 # ---------------------------------------------------------------------------------------------
 
 
-def draw_initial_pairs(fluent: PairFluent, n: int, rng: np.random.Generator) -> np.ndarray:
+def draw_initial_pairs(
+    fluent: PairFluent, n: int, rng: np.random.Generator, allowed: np.ndarray | None = None
+) -> np.ndarray:
     """The initial pairs of a pair fluent between ``n`` entities, drawn from ``rng`` at the
     fluent's initial rate by the procedure of "Initial pairs between entities", as a Boolean
     matrix. The draws are made in a fixed order: for a functional pair fluent one draw against
@@ -340,13 +342,22 @@ def draw_initial_pairs(fluent: PairFluent, n: int, rng: np.random.Generator) -> 
     keep the profile (none when no entity does); otherwise one draw per unordered pair (``i <
     j``, row by row) for a symmetric or an asymmetric pair fluent, with one more draw for the
     direction of an asymmetric pair, and one draw per ordered pair (row by row) for a general
-    one. A rate of 0 draws as the others do and selects nothing."""
+    one. A rate of 0 draws as the others do and selects nothing. With ``allowed`` (stage d3a,
+    the ordered pairs the links permit, WM.82) the draw runs over the allowed pairs alone: a
+    candidate partner outside them is left out, an ordered pair outside them gets no draw, a
+    symmetric pair needs both directions allowed, and an asymmetric pair with one direction
+    allowed takes that direction without the direction draw."""
     if fluent.total:
         raise WorldError(
             f"{fluent.label} is a location fluent; its initial pairs are the initial places"
         )
     matrix = np.zeros((n, n), dtype=bool)
     rate = fluent.rate
+    ok = None if allowed is None else np.asarray(allowed, dtype=bool)
+
+    def permitted(x: int, y: int) -> bool:
+        return ok is None or bool(ok[x, y])
+
     if fluent.backward_functional and not fluent.functional:
         # stage d2: the mirror of the functional procedure over the columns, in entity order
         # (one draw against the rate per entity, then the first argument uniformly among the
@@ -354,7 +365,7 @@ def draw_initial_pairs(fluent: PairFluent, n: int, rng: np.random.Generator) -> 
         for y in range(n):
             if rng.random() >= rate:
                 continue
-            candidates = _firsts_keeping_profile(fluent, matrix, y)
+            candidates = [x for x in _firsts_keeping_profile(fluent, matrix, y) if permitted(x, y)]
             if not candidates:
                 continue
             x = candidates[int(rng.integers(len(candidates)))]
@@ -364,7 +375,11 @@ def draw_initial_pairs(fluent: PairFluent, n: int, rng: np.random.Generator) -> 
         for x in range(n):
             if rng.random() >= rate:
                 continue
-            candidates = _partners_keeping_profile(fluent, matrix, x)
+            candidates = [
+                y
+                for y in _partners_keeping_profile(fluent, matrix, x)
+                if permitted(x, y) and (not fluent.symmetric or permitted(y, x))
+            ]
             if not candidates:
                 continue
             y = candidates[int(rng.integers(len(candidates)))]
@@ -375,15 +390,25 @@ def draw_initial_pairs(fluent: PairFluent, n: int, rng: np.random.Generator) -> 
     if fluent.symmetry == "general":
         for x in range(n):
             for y in range(n):
-                if x != y and rng.random() < rate:
+                if x != y and permitted(x, y) and rng.random() < rate:
                     matrix[x, y] = True
         return matrix
     for x in range(n):
         for y in range(x + 1, n):
-            if rng.random() < rate:
-                if fluent.symmetric:
+            forward, backward = permitted(x, y), permitted(y, x)
+            if fluent.symmetric:
+                if forward and backward and rng.random() < rate:
                     matrix[x, y] = matrix[y, x] = True
-                elif rng.integers(2) == 0:
+                continue
+            if not forward and not backward:
+                continue
+            if rng.random() < rate:
+                if forward and backward:
+                    if rng.integers(2) == 0:
+                        matrix[x, y] = True
+                    else:
+                        matrix[y, x] = True
+                elif forward:
                     matrix[x, y] = True
                 else:
                     matrix[y, x] = True
