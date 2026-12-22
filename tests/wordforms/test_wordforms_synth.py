@@ -75,7 +75,7 @@ def espeak_only(tmp_path, **wordforms):
     return parse_config(
         {
             "name": "synth_test",
-            "wordforms": {"count": 6, **wordforms},
+            "wordforms": {"pool": 6, **wordforms},
             "synthesis": {
                 "cache_dir": str(tmp_path / "cache"),
                 "tokens_per_speaker": 2,
@@ -431,7 +431,7 @@ def test_second_run_reads_the_cache_without_synthesizing(tmp_path):
     assert second.synthesized == 0 and second.cached == 36
     assert second.tokens == first.tokens
     # more words reuse the clips of the words already synthesized
-    bigger = espeak_only(tmp_path, count=8)
+    bigger = espeak_only(tmp_path, pool=8)
     bigger_run = run_forms(bigger)
     assert [w.arpabet for w in bigger_run.lexicon.words[:6]] == [
         w.arpabet for w in run.lexicon.words
@@ -564,7 +564,7 @@ def test_long_synthesis_flags_words_that_piper_stretches(tmp_path):
 
     from semantic_world.wordforms.synth import Token, flag_long_synthesis
 
-    config = espeak_only(tmp_path, count=12, syllables={2: 1})
+    config = espeak_only(tmp_path, pool=12, syllables={2: 1})
     words = run_forms(config).lexicon.words
     assert all(w.long_synthesis is None for w in words)
 
@@ -723,7 +723,7 @@ def piper_only(tmp_path):
     return parse_config(
         {
             "name": "piper_test",
-            "wordforms": {"count": 5},
+            "wordforms": {"pool": 5},
             "synthesis": {
                 "cache_dir": str(tmp_path / "cache"),
                 "tokens_per_speaker": 2,

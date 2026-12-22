@@ -5,8 +5,8 @@ from 1:
 
 - a content word ``WORD.<n>``, a speaker ``SPEAKER.<n>``, and a token (one recording)
   ``WORD.<n>.SPEAKER.<m>.TOKEN.<k>``;
-- a function word ``FUNCWORD.<n>``, an affix ``AFFIX.<n>``, and an inflected form
-  ``WORD.<n>.AFFIX.<m>``;
+- a function word ``FUNCWORD.<n>``, an affix ``AFFIX.<n>`` (a suffix) or ``PREFIX.<n>`` (a
+  prefix, stage wb), and an inflected form ``WORD.<n>.AFFIX.<m>``;
 - a branch marker ``MARKER.<k>``, a marked form ``WORD.<n>.MARKER.<k>``, and an inflected marked
   form ``WORD.<n>.MARKER.<k>.AFFIX.<m>``;
 - an augmented token ``<source token>.AUGMENTED.<recipe number>``, and a token changed by
@@ -24,6 +24,7 @@ SPEAKER_PREFIX = "SPEAKER"
 TOKEN_PREFIX = "TOKEN"
 FUNCTION_WORD_PREFIX = "FUNCWORD"
 AFFIX_PREFIX = "AFFIX"
+PREFIX_PREFIX = "PREFIX"
 MARKER_PREFIX = "MARKER"
 AUGMENTED_PREFIX = "AUGMENTED"
 MAPPED_SUFFIX = ".MAPPED"
@@ -52,8 +53,15 @@ def function_word_label(number: int) -> str:
 
 
 def affix_label(number: int) -> str:
-    """``AFFIX.<n>``."""
+    """``AFFIX.<n>``: the label of a suffix, and of any affix before the word bank."""
     return f"{AFFIX_PREFIX}.{number}"
+
+
+def prefix_label(number: int) -> str:
+    """``PREFIX.<n>``: the label of a prefix of the word bank (stage wb). The affixes of each
+    position are numbered from 1, so that the labels of one position never move when the
+    bank gets more affixes of the other."""
+    return f"{PREFIX_PREFIX}.{number}"
 
 
 def marker_label(number: int) -> str:

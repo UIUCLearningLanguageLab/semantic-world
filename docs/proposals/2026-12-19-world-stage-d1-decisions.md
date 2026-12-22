@@ -130,6 +130,10 @@ Neither time grew by more than half against the same-day reference run, so no gr
 2. **The `event_types` records carry no signature.** Their symbol entries do, and the loader reads them from there. If a reader of `definition.json` that reads the event-type records alone (a model's input) should see the sorts of the roles, the signature could be repeated there, at the cost of the identity moving once more.
 3. **The uncommitted word-bank changes in the working folder.** They are a copy of stage wb's work, carried along by the branch change, and stand also in the worktree of `wordforms-wb`. They were left out of this stage's commit and left in the folder. Whether to discard the copy here, or to commit it on `wordforms-wb`, is for the word-bank stage.
 
+## Rulings
+
+Jon ruled on questions 1 and 2 on December 20, 2026, and the rulings are logged as WM.105 and WM.106 in `docs/DECISIONS.md`: the `sorts` block stays outside the rule-set identity, because everything in it that could change the world is hashed through the symbols and their signatures and the rest is naming, as the `spatial` block stays outside (WM.48); and the event-type records do not repeat the signatures, so that the symbol entries stay the one source of truth, and a model that is given the action model gets it through a view or an export (REL.16). Neither ruling changes the code. Question 3 was settled by stage wb's commit, which took the word-bank changes onto `wordforms-wb`.
+
 ## Notes for stage d2
 
 - `ComputedFact` already carries `form`, `pair_fluent`, and `relation`, and `Sorts.check_signature` and the loader's table of kind by sort are where the other forms, the computed literal kinds of the literal table, and `backward_functional` plug in.

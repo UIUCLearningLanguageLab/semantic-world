@@ -1,10 +1,10 @@
-# A small configuration for fast tests: 20 words, 3 speakers per engine, 1 token per speaker,
-# fixed embeddings only. Every word is inflected with every affix.
+# A small configuration for fast tests: the first 20 words of the default word bank, 3 speakers
+# per engine, 1 token per speaker, fixed embeddings only. Every word is inflected with every affix.
 name: tiny
 seed: 1
 
 wordforms:
-  count: 20
+  pool: 20
 
 synthesis:
   tokens_per_speaker: 1

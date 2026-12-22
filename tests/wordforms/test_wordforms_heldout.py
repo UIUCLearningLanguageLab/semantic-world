@@ -42,7 +42,7 @@ def held_config(tmp_path, embeddings, count: int = 20, **extra):
     return parse_config(
         {
             "name": "held_test",
-            "wordforms": {"count": count},
+            "wordforms": {"pool": count},
             "synthesis": {
                 "cache_dir": str(tmp_path / "cache"),
                 "tokens_per_speaker": 2,
@@ -106,7 +106,7 @@ def test_training_and_normalization_settings():
 
 
 def test_a_seeded_share_of_the_content_words_is_held_out():
-    config = parse_config({"wordforms": {"count": 40}, "closed_class": None}, "x")
+    config = parse_config({"wordforms": {"pool": 40}, "closed_class": None}, "x")
     words = run_forms(config).lexicon.words
     held = [w.label for w in words if w.held_out]
     assert len(held) == 8  # 20% of 40
@@ -114,12 +114,12 @@ def test_a_seeded_share_of_the_content_words_is_held_out():
     assert held != [w.label for w in run_forms(config.with_seed(2)).lexicon.words if w.held_out]
     assert all(w.record()["split"] == ("held_out" if w.held_out else "train") for w in words)
     for proportion, expected in ((0, 0), (0.5, 20), (1.0, 39)):
-        data = {"wordforms": {"count": 40}, "closed_class": None, "training": {"held_out_word_proportion": proportion}}  # fmt: skip
+        data = {"wordforms": {"pool": 40}, "closed_class": None, "training": {"held_out_word_proportion": proportion}}  # fmt: skip
         assert sum(w.held_out for w in run_forms(parse_config(data, "x")).lexicon.words) == expected
     # closed-class forms never change which content words are held out; an inflected form
     # follows its stem, and a function word is never held out
     inflect = [{"words": "all", "affixes": ["PLURAL", "PAST", "PROGRESSIVE"]}]
-    closed = run_forms(parse_config({"wordforms": {"count": 40}, "closed_class": {"inflect": inflect}}, "x")).lexicon.words  # fmt: skip
+    closed = run_forms(parse_config({"wordforms": {"pool": 40}, "closed_class": {"inflect": inflect}}, "x")).lexicon.words  # fmt: skip
     assert [w.label for w in closed if w.held_out and w.kind == "content"] == held
     assert not any(w.held_out for w in closed if w.kind == "function")
     inflected = [w for w in closed if w.kind == "inflected"]

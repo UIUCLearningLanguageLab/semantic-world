@@ -9,8 +9,12 @@ Real words (``source: english`` or ``mixed``) are drawn uniformly, by syllable c
 plain alphabetic pattern words (the common words, by default), using each word's first
 pronunciation.
 
-All draws come from the ``wordforms:generate`` stream, in a fixed order, so the same seed gives
-the same word table.
+Since stage wb of phase (d) (the word bank, ``docs/specs/WORD_BANK.md``), the forms are made
+once per sound system, into a bank that every corpus draws from (:mod:`semantic_world.wordforms.
+bank`). The generator here is the bank's: all draws come from one stream, in a fixed order, and
+a candidate is checked against the forms accepted before it only, so the first ``n`` forms of a
+bank of any larger count are the bank of count ``n`` (prefix stability). The slots of the real
+words of a ``mixed`` or ``english`` bank are fixed by the share alone, for the same reason.
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ from typing import Any
 
 import numpy as np
 
-from semantic_world.wordforms.config import Config, WordformsConfig
+from semantic_world.wordforms.config import Config, WordformsConfig, real_word_slot
 from semantic_world.wordforms.english import (
     English,
     Syllable,
@@ -64,7 +68,8 @@ class WordForm:
     """Whether the word's Piper tokens are unusually long for its syllable count. None until the
     word has been synthesized by Piper."""
     kind: str = "content"
-    """``content``, ``function``, ``inflected``, or ``marked`` (a word with a branch marker)."""
+    """``content``, ``function``, ``inflected``, ``marked`` (a word with a branch marker), or,
+    in a bank, ``short`` (a short form for function words)."""
     gloss: str | None = None
     """The gloss of a function word."""
     stem: str | None = None
@@ -81,6 +86,11 @@ class WordForm:
     pos: str | None = None
     """The part of speech of the lexeme that the form was assigned to, when the run assigns the
     lexemes of a request. A form that homonyms of two parts of speech share lists both."""
+    bank_form: str | None = None
+    """The label of the bank form that the run's form came from: the form's own label for a
+    content word, ``SHORTFORM.<n>`` for a function word, and the derived entry's label for an
+    inflected form (:mod:`semantic_world.wordforms.bank`). None for a form the bank does not
+    hold (an English function word, a marked form)."""
 
     @property
     def phones(self) -> tuple[str, ...]:
@@ -125,6 +135,7 @@ class WordForm:
             "join": self.join,
             "weak_forms": "; ".join(self.weak_forms) if self.weak_forms else None,
             "split": "held_out" if self.held_out else "train",
+            "bank_form": self.bank_form,
             "pos": self.pos,
         }
 
@@ -273,22 +284,28 @@ def lexicon_distance(stripped: tuple[str, ...], accepted: list[tuple[str, ...]],
     return best
 
 
-def generate_lexicon(
-    config: Config, rng: np.random.Generator, english: English | None = None
+def generate_forms(
+    settings: WordformsConfig,
+    count: int,
+    rng: np.random.Generator,
+    english: English | None = None,
+    progress=None,
+    statistics: bool = True,
 ) -> Lexicon:
-    """Generate the word table of a configuration from the ``wordforms:generate`` stream.
-    ``english`` defaults to the dictionary with the configuration's ``english_min_zipf``."""
-    settings = config.wordforms
+    """Generate ``count`` content forms with the sound settings ``settings`` from the stream
+    ``rng``, in the fixed order that makes the forms prefix-stable (the module's description).
+    ``english`` defaults to the dictionary with the settings' ``english_min_zipf``.
+    ``progress(done, count)`` is called after every 500 forms. Without ``statistics``, the
+    forms get no spelling, transcription, or neighbor counts (the affix stems of a bank)."""
     english = english or load_english(settings.english_min_zipf, settings.exclude_inflections)
     sampler = _Sampler(english)
     ipa_table, espeak_table = load_tables()
     speller = Speller.load()
 
-    real_slots = _real_word_slots(rng, settings)
     words: list[WordForm] = []
-    accepted: list[tuple[str, ...]] = []
+    accepted = FormIndex()
     rejections = Rejections()
-    for index in range(settings.count):
+    for index in range(count):
         label = word_label(index + 1)
         # The syllable count and the stress pattern are drawn once per word, so that rejections
         # do not skew their distributions.
@@ -303,12 +320,10 @@ def generate_lexicon(
                     f"min_lexicon_distance or min_english_distance, give longer words more "
                     f"weight in syllables, or reduce count"
                 )
-            if index in real_slots:
+            if real_word_slot(index, settings.english_share):
                 english_word, syllables = draw_english_word(rng, english, count)
                 stripped = strip_stress(tuple(p for s in syllables for p in s.phones))
-                if lexicon_distance(stripped, accepted, settings.min_lexicon_distance) < (
-                    settings.min_lexicon_distance
-                ):
+                if not accepted.at_least(stripped, settings.min_lexicon_distance):
                     rejections.duplicate_real += 1
                     consecutive += 1
                     continue
@@ -327,29 +342,79 @@ def generate_lexicon(
                     rejections.english += 1
                     consecutive += 1
                     continue
-                if lexicon_distance(stripped, accepted, settings.min_lexicon_distance) < (
-                    settings.min_lexicon_distance
-                ):
+                if not accepted.at_least(stripped, settings.min_lexicon_distance):
                     rejections.lexicon += 1
                     consecutive += 1
                     continue
                 form = WordForm(label, syllables, real_word=False)
             break
         words.append(form)
-        accepted.append(stripped)
+        accepted.add(stripped)
+        if progress is not None and (index + 1) % 500 == 0:
+            progress(index + 1, count)
 
-    _add_statistics(words, english, ipa_table, espeak_table, speller)
+    if statistics:
+        _add_statistics(words, english, ipa_table, espeak_table, speller)
     return Lexicon(words, rejections, english.summary())
 
 
-def _real_word_slots(rng: np.random.Generator, settings: WordformsConfig) -> set[int]:
-    """Which word indices are real English words: a seeded choice of ``english_count`` slots."""
-    n = settings.english_count
-    if n == 0:
-        return set()
-    if n >= settings.count:
-        return set(range(settings.count))
-    return {int(i) for i in rng.choice(settings.count, size=n, replace=False)}
+class FormIndex:
+    """The forms accepted so far, without stress, indexed for the distance checks: whether a
+    candidate lies at least ``limit`` phonemes from every form (``at_least``), and how many forms
+    lie at edit distance exactly 1 from a form (``neighbors``). The index answers limits 1 and 2
+    by signatures (a form with one position masked, and a form with one phoneme deleted), in
+    time that does not grow with the number of forms; a larger limit falls back to the edit
+    distance over the forms of a near length. The answers equal :func:`lexicon_distance`'s."""
+
+    def __init__(self, forms=()) -> None:
+        self.forms: list[tuple[str, ...]] = []
+        self.exact: set[tuple[str, ...]] = set()
+        self.masked: dict[tuple, int] = {}
+        self.deletions: dict[tuple[str, ...], int] = {}
+        for form in forms:
+            self.add(form)
+
+    @staticmethod
+    def _masks(form: tuple[str, ...]):
+        for i in range(len(form)):
+            yield form[:i] + (None,) + form[i + 1 :]
+
+    @staticmethod
+    def _deleted(form: tuple[str, ...]) -> set[tuple[str, ...]]:
+        return {form[:i] + form[i + 1 :] for i in range(len(form))} if len(form) > 1 else set()
+
+    def add(self, form: tuple[str, ...]) -> None:
+        self.forms.append(form)
+        self.exact.add(form)
+        for key in self._masks(form):
+            self.masked[key] = self.masked.get(key, 0) + 1
+        for shorter in self._deleted(form):
+            self.deletions[shorter] = self.deletions.get(shorter, 0) + 1
+
+    def __len__(self) -> int:
+        return len(self.forms)
+
+    def __contains__(self, form: tuple[str, ...]) -> bool:
+        return form in self.exact
+
+    def distance_one(self, form: tuple[str, ...]) -> int:
+        """How many indexed forms other than ``form`` lie at edit distance exactly 1: by one
+        substitution (they share a masked signature), one deletion (a deletion of ``form`` is a
+        form), or one insertion (``form`` is a deletion of theirs)."""
+        own = 1 if form in self.exact else 0
+        by_substitution = sum(self.masked.get(key, 0) - own for key in self._masks(form))
+        by_deletion = sum(1 for shorter in self._deleted(form) if shorter in self.exact)
+        return by_substitution + by_deletion + self.deletions.get(form, 0)
+
+    def at_least(self, form: tuple[str, ...], limit: int) -> bool:
+        """Whether every indexed form lies at least ``limit`` phonemes from ``form``."""
+        if form in self.exact:
+            return False
+        if limit <= 1:
+            return True
+        if limit == 2:
+            return self.distance_one(form) == 0
+        return lexicon_distance(form, self.forms, limit) >= limit
 
 
 def _too_close_to_english(english: English, stripped: tuple[str, ...], min_distance: int) -> bool:
@@ -370,8 +435,8 @@ def _add_statistics(
     speller: Speller,
 ) -> None:
     spellings: dict[str, int] = {}
-    stripped = [w.stripped for w in words]
-    for i, word in enumerate(words):
+    index = FormIndex(w.stripped for w in words)
+    for word in words:
         word.ipa = ipa_table.render(word.syllables)
         word.espeak = espeak_table.render(word.syllables)
         # a pseudoword never takes the spelling of a word the patterns were learned from
@@ -383,13 +448,7 @@ def _add_statistics(
         neighbors = english.neighbors(word.phones)
         word.english_neighbors = neighbors.at_one
         word.nearest_english = neighbors.nearest
-        word.lexicon_neighbors = sum(
-            1
-            for j, other in enumerate(stripped)
-            if j != i
-            and abs(len(other) - len(stripped[i])) <= 1
-            and edit_distance(stripped[i], other) == 1
-        )
+        word.lexicon_neighbors = index.distance_one(word.stripped)
 
 
 def word_form_from_arpabet(
@@ -416,6 +475,17 @@ def word_form_from_arpabet(
     return form
 
 
+def count_neighbors(words: list[WordForm]) -> None:
+    """Set each word's ``lexicon_neighbors`` to the number of the other ``words`` at edit
+    distance 1 from it, without stress: the minimal pairs among a run's content words, which
+    the bank's counts over all its forms do not give."""
+    index = FormIndex()
+    for word in words:
+        index.add(word.stripped)
+    for word in words:
+        word.lexicon_neighbors = index.distance_one(word.stripped)
+
+
 def assign_word_splits(config: Config, streams, lexicon: Lexicon) -> None:
     """Mark the words that no trained encoder sees: a seeded share of the content words
     (``training.held_out_word_proportion``, drawn from the ``wordforms:train`` stream), and
@@ -428,5 +498,9 @@ def assign_word_splits(config: Config, streams, lexicon: Lexicon) -> None:
     if count > 0:
         rng = streams.substream("train", "held_out_words")
         held = {content[int(i)].label for i in rng.choice(len(content), size=count, replace=False)}
+    # a derived form follows its stem, through a chain of stems (a marked form's inflected form
+    # follows the marked form, which follows its base word); stems come before their forms
+    held_out: dict[str, bool] = {}
     for word in lexicon.words:
-        word.held_out = word.label in held or (word.stem in held if word.stem else False)
+        word.held_out = word.label in held or bool(word.stem and held_out.get(word.stem, False))
+        held_out[word.label] = word.held_out

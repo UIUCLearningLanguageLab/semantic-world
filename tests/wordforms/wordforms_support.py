@@ -98,7 +98,13 @@ needs_whisper = pytest.mark.skipif(
 
 def plain_rows(table):
     """The rows of an evaluation table for all words, without talker normalization: the rows
-    that the table had before held-out words and talker normalization were added."""
+    that the table had before held-out words, talker normalization, and the word set without
+    the words flagged for a long synthesis were added (that set has rows only when a run has
+    such a word, which depends on its forms)."""
     import polars as pl
 
-    return table.filter(~pl.col("talker_normalized") & (pl.col("word_split") == "all"))
+    return table.filter(
+        ~pl.col("talker_normalized")
+        & (pl.col("word_split") == "all")
+        & (pl.col("word_set") == "all")
+    )

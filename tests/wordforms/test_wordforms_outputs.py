@@ -35,12 +35,15 @@ def test_forms_writes_the_run_folder(tmp_path):
     assert words["long_synthesis"].null_count() == words.height  # unknown until Piper has run
     config = yaml.safe_load((out / "config.yaml").read_text())
     assert config["name"] == "tiny" and config["seed"] == 1
-    assert config["wordforms"]["count"] == 20
+    assert config["wordforms"]["pool"] == 20 and config["bank"]["count"] == 200
+    assert (
+        config["provenance"]["bank"]["count"] == 200
+        and len(config["provenance"]["bank"]["id"]) == 64
+    )
     assert config["synthesis"]["engines"]["piper"]["speakers"] == 3
     assert list(config["provenance"]["stream_seeds"]) == [
         f"wordforms:{n}"
         for n in (
-            "generate",
             "speakers",
             "synthesis",
             "augment",
@@ -92,11 +95,11 @@ def test_all_runs_the_built_layers(tmp_path):
     check_labels(out)
 
 
-FORM = r"(WORD\.\d+(\.MARKER\.\d+)?|FUNCWORD\.\d+)(\.AFFIX\.\d+)?"
+FORM = r"(WORD\.\d+(\.MARKER\.\d+)?|FUNCWORD\.\d+)(\.(AFFIX|PREFIX)\.\d+)?"
 TOKEN = FORM + r"\.SPEAKER\.\d+\.TOKEN\.\d+(\.MAPPED)?(\.AUGMENTED\.\d+)?"
 LABEL_GRAMMAR = {
-    "words.csv": {"label": FORM, "stem": FORM, "affix": r"AFFIX\.\d+"},
-    "affixes.csv": {"label": r"AFFIX\.\d+"},
+    "words.csv": {"label": FORM, "stem": FORM, "affix": r"(AFFIX|PREFIX)\.\d+"},
+    "affixes.csv": {"label": r"(AFFIX|PREFIX)\.\d+"},
     "speakers.csv": {"label": r"SPEAKER\.\d+"},
     "tokens.csv": {"label": TOKEN, "word": FORM, "speaker": r"SPEAKER\.\d+"},
     "index.csv": {"token": TOKEN, "label": TOKEN},
@@ -134,9 +137,10 @@ def test_every_output_file_uses_the_labels_of_the_refactor(tmp_path):
     words = pl.read_csv(out / "words.csv")
     assert words.filter(pl.col("kind") == "function")["label"][0] == "FUNCWORD.1"
     inflected = words.filter(pl.col("kind") == "inflected")
-    assert inflected["label"][0] == "WORD.1.AFFIX.1"
-    assert inflected["stem"][0] == "WORD.1" and inflected["affix"][0] == "AFFIX.1"
-    assert pl.read_csv(out / "affixes.csv")["label"].to_list() == ["AFFIX.1", "AFFIX.2", "AFFIX.3"]
+    affixes = pl.read_csv(out / "affixes.csv")["label"].to_list()  # the bank's labels
+    assert len(set(affixes)) == 3 and all(re.fullmatch(r"AFFIX\.\d+", s) for s in affixes)
+    assert inflected["label"][0] == f"WORD.1.{affixes[0]}"
+    assert inflected["stem"][0] == "WORD.1" and inflected["affix"][0] == affixes[0]
     assert check_labels(out) == words.height + inflected.height * 2 + 3
     old = re.compile(r"(?<![A-Z])(W|S|F|AF|M)\.\d")
     for path in out.rglob("*.csv"):
@@ -145,7 +149,7 @@ def test_every_output_file_uses_the_labels_of_the_refactor(tmp_path):
 
 def test_errors_exit_with_status_1(tmp_path, capsys):
     bad = tmp_path / "bad.yaml"
-    bad.write_text("wordforms: {count: 0}\n")
+    bad.write_text("wordforms: {pool: 0}\n")
     assert main(["forms", str(bad)]) == 1
     err = capsys.readouterr().err
-    assert err.startswith("error: ") and "wordforms.count" in err
+    assert err.startswith("error: ") and "wordforms.pool" in err

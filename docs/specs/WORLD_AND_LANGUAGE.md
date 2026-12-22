@@ -181,6 +181,7 @@ Every label is a word that a human reader can read without a key: a capitalized 
 | Token changed by acoustic mapping (stage a6) | `<token>.MAPPED` | `WORD.12.SPEAKER.3.TOKEN.2.MAPPED` | new |
 | Function word (stage a6) | `FUNCWORD.<n>` | `FUNCWORD.2` | `F.2` |
 | Affix (stage a6) | `AFFIX.<n>` | `AFFIX.1` | `AF.1` |
+| Prefix (stage wb) | `PREFIX.<n>` | `PREFIX.1` | new |
 | Inflected form (stage a6) | `WORD.<n>.AFFIX.<m>` | `WORD.12.AFFIX.1` | `W.12.AF.1` |
 | Branch marker, and marked form (stage a6) | `MARKER.<k>`, `WORD.<n>.MARKER.<k>` | `WORD.12.MARKER.2` | `M.2`, `W.12.M.2` |
 | Utterance (planned in `CONNECTED_SPEECH.md`) | `UTTERANCE.<n>.SPEAKER.<m>`, `DOC.<n>.SENT.<k>.SPEAKER.<m>` | `UTTERANCE.40.SPEAKER.3` | `U.40.S.3`, `D.17.3.S.4` |

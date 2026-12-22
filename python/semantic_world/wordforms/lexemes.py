@@ -3,20 +3,32 @@
 A request (``docs/specs/CORPUS_GENERATOR.md``, "Word forms for the corpus") lists the content
 lexemes of a corpus's language. Every lexeme gets a form:
 
-- a lexeme whose concept is in the meanings table (a category) gets its word by the configured
-  assignment mode: arbitrary, target correlation, branch markers, or acoustic mapping. The
-  synonyms of one category are assigned one by one, each with the category's meaning vector, so
-  they share its sound-meaning structure, including its branch marker;
-- every other lexeme gets a word at random, from the words that are left;
+- in the ``arbitrary`` mode (the default) and in ``acoustic_mapping``, every lexeme's word is
+  drawn from the word bank by a draw keyed to its concept's label (``docs/specs/WORD_BANK.md``,
+  stage wb of phase (d)): the stream ``assign:<concept>`` of the bank's seed draws indices into
+  the bank until it finds a form that no other lexeme of the run holds and that passes the
+  checks below. The k-th synonym of one concept (k from 2) draws from ``assign:<concept>:<k>``.
+  So adding or removing a lexeme changes no other lexeme's word, and two corpora that share a
+  concept give it the same word, unless a collision intervenes: a lexeme whose draws hit a form
+  another lexeme holds moves on to its next candidate;
+- in ``target_correlation`` and ``branch_markers``, a lexeme whose concept is in the meanings
+  table (a category) gets its word by the mode, among the first ``wordforms.pool`` forms of the
+  bank, as the mode chose among the pool before the bank. The synonyms of one category are
+  assigned one by one, each with the category's meaning vector, so they share its sound-meaning
+  structure, including its branch marker. Every other lexeme gets a word by the keyed draw;
 - a homonym (``same_form_as``) gets the form of the lexeme it names.
+
+The run's content words are the forms the lexemes got, in the bank's order, with the bank's
+labels (``WORD.<n>`` by position in the bank).
 
 **Affixes.** The request's ``takes`` lists, for each part of speech, the affixes that a lexeme's
 word must be able to take. A lexeme gets only a word that can take them all, in every mode, so no
 inflected form that the corpus needs is ever skipped. A word can take an affix when the joined
 form passes the phonotactic check (with the glide and the schwa repairs), is not a common English
-word, and is no other form that the run has or could make. The requirement comes from the
-request's ``takes`` alone, never from its inflect entries. So the inflected forms that a corpus
-happens to use never change which word a lexeme gets.
+word, is no form of the bank (a content form or a short form) and no derived entry the bank
+has recorded for another parent or affix, and is no other form that the run has or could make.
+The requirement comes from the request's ``takes`` alone, never from its inflect entries. So
+the inflected forms that a corpus happens to use never change which word a lexeme gets.
 
 **Two passes.** The assignment comes first. The inflect entries that name lexemes are then
 turned into inflected forms of whatever form each lexeme got, a marked form of branch-marker mode
@@ -28,12 +40,13 @@ avoid its forms: a function word is no marked form, no marker, and no form that 
 have with an affix. The words of the lexemes therefore depend on the request's lexemes, its
 ``takes``, its affixes, and its meanings, and on nothing that the documents of a corpus change.
 
-The mode draws from the ``wordforms:assign`` stream, and the lexemes outside the mode draw from
-its part ``wordforms:assign:lexemes``.
+The optimizing modes draw from the run's ``wordforms:assign`` stream; the keyed draws come
+from the bank's seed (:func:`semantic_world.wordforms.bank.keyed_draw`).
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 import numpy as np
@@ -53,7 +66,7 @@ from semantic_world.wordforms.assign import (
     load_meaning_table,
     meaning_distances,
 )
-from semantic_world.wordforms.generate import Lexicon, WordForm
+from semantic_world.wordforms.generate import GenerationError, Lexicon, WordForm, count_neighbors
 
 RANDOM = "random"
 """How a lexeme outside the meanings table got its word."""
@@ -111,7 +124,7 @@ def constrained_order(rng: np.random.Generator, allowed: np.ndarray) -> np.ndarr
         if word is None:
             raise AssignmentError(
                 "too few content words can take the affixes that the lexemes need; raise "
-                "wordforms.count, or lower closed_class.affixes.max_skipped"
+                "wordforms.pool, or lower closed_class.affixes.max_skipped"
             )
         chosen[row] = word
         del free[word]
@@ -176,7 +189,7 @@ def _target_search(
         if settings.strict:
             raise AssignmentError(
                 f"{warning}; change the target, raise target_correlation.max_swaps or "
-                "wordforms.count, or set assignment.strict to false to keep the closest value"
+                "wordforms.pool, or set assignment.strict to false to keep the closest value"
             )
         report["warning"] = warning
     return order[:n], report
@@ -187,15 +200,20 @@ def assign_lexemes(
     lexicon: Lexicon,
     streams,
     *,
+    bank,
     english=None,
     types: np.ndarray | None = None,
 ) -> Assignment:
-    """Assign the lexemes of the configuration's request to the content words of ``lexicon``
-    (see the module's description). ``types`` holds the content words' embeddings when the sound
-    distance is an embedding's. The returned assignment holds the lexemes that the mode assigned
-    (``meanings``, ``words``, ``features``), the form of every lexeme (``forms``), the records of
+    """Assign the lexemes of the configuration's request to forms of the word bank ``bank`` (see
+    the module's description). ``lexicon.content`` holds the first ``wordforms.pool`` forms of
+    the bank, among which the optimizing modes choose, and ``types`` their embeddings when the
+    sound distance is an embedding's. On return, ``lexicon.content`` holds the forms the lexemes
+    got. The returned assignment holds the lexemes that the mode assigned (``meanings``,
+    ``words``, ``features``), the form of every lexeme (``forms``), the records of
     ``assignment/lexicon.csv`` (``lexemes``), and, with branch markers, the marked forms."""
-    from semantic_world.wordforms.english import load_english
+    from semantic_world.wordforms.bank import copy_form, keyed_draw
+    from semantic_world.wordforms.closed_class import repair_join
+    from semantic_world.wordforms.english import load_english, strip_stress
 
     request = config.request
     settings = config.assignment
@@ -215,6 +233,85 @@ def assign_lexemes(
     else:
         can, potential = {w.label: frozenset() for w in content}, set()
 
+    # The forms the run holds or could still make, without stress: the other forms, and every
+    # inflected form that an assigned word could have with the affixes its lexeme needs. A word
+    # is acceptable for a lexeme when it is none of them, can take the lexeme's affixes, and its
+    # inflected forms are none of them, no bank form, and no derived entry of another parent.
+    reserved: set[tuple[str, ...]] = {w.stripped for w in others}
+    used: dict[str, WordForm] = {}
+
+    def inflections(word: WordForm, lexeme) -> list[tuple[Any, tuple[str, ...]]] | None:
+        made = []
+        for gloss in needs[lexeme.label]:
+            affix = affix_of[gloss]
+            joined = repair_join(english, word.phones, affix, closed.epenthesis, closed.glide)
+            if joined is None or english.is_common_pronunciation(joined[0]):
+                return None
+            made.append((affix, strip_stress(joined[0])))
+        return made
+
+    def rejection(word: WordForm, lexeme) -> str | None:
+        """Why a word is not acceptable for a lexeme: ``collision`` when another lexeme of the
+        run holds it or could make it (the one reason that depends on the other lexemes), or
+        ``checks`` when it fails the lexeme's checks; None when it is acceptable."""
+        if word.label in used or word.stripped in reserved:
+            return "collision"
+        made = inflections(word, lexeme)
+        if made is None:
+            return "checks"
+        forms = [form for _, form in made]
+        if len(set(forms)) < len(forms):
+            return "checks"
+        for affix, form in made:
+            if form == word.stripped or bank.collides(word.label, affix.label, form):
+                return "checks"
+            if form in reserved:
+                return "collision"
+        return None
+
+    def acceptable(word: WordForm, lexeme) -> bool:
+        return rejection(word, lexeme) is None
+
+    def take(lexeme, word: WordForm) -> WordForm:
+        word = used.get(word.label) or copy_form(word, "content")
+        used[word.label] = word
+        reserved.add(word.stripped)
+        reserved.update(form for _, form in inflections(word, lexeme) or [])
+        return word
+
+    synonyms: dict[str, int] = {}
+
+    def draw(lexeme) -> WordForm:
+        """The keyed draw of a lexeme: the concept's stream, or its k-th synonym's."""
+        k = synonyms.get(lexeme.concept, 0) + 1
+        synonyms[lexeme.concept] = k
+        key = lexeme.concept if k == 1 else f"{lexeme.concept}:{k}"
+        tried = 0
+        reasons: Counter[str] = Counter()
+
+        def accept(i: int) -> bool:
+            nonlocal tried
+            tried += 1
+            why = rejection(bank.words[i], lexeme)
+            if why is not None:
+                reasons[why] += 1
+            return why is None
+
+        try:
+            chosen = bank.words[keyed_draw(bank, key, bank.count, accept)]
+        except GenerationError as error:
+            wanted = ", ".join(needs[lexeme.label]) or "no affix"
+            raise AssignmentError(
+                f"no form of the bank is left for the lexeme {lexeme.label} ({lexeme.concept}), "
+                f"whose word must take {wanted}: {error}"
+            ) from None
+        draws[lexeme.label] = tried
+        collisions[lexeme.label] = reasons["collision"]
+        return take(lexeme, chosen)
+
+    draws: dict[str, int] = {}
+    collisions: dict[str, int] = {}
+
     leaders = request.leaders
     table = None
     if config.meanings is not None:
@@ -224,10 +321,11 @@ def assign_lexemes(
     at_random = [x for x in leaders if x.concept not in row_of]
 
     def allows(lexeme, word: WordForm) -> bool:
-        return set(needs[lexeme.label]) <= can[word.label]
+        return set(needs[lexeme.label]) <= can[word.label] and acceptable(word, lexeme)
 
     # ---- the lexemes of categories, by the mode ----------------------------------------------
     mode = settings.mode
+    keyed = mode in ("arbitrary", "acoustic_mapping")
     rng = streams.assign
     form_of: dict[str, WordForm] = {}
     base_of: dict[str, WordForm] = {}
@@ -241,8 +339,32 @@ def assign_lexemes(
         )
         for name in [m.feature for m in settings.acoustic]:
             features.feature(name)  # an unknown feature is an error before any audio is made
-        allowed = np.array([[allows(x, w) for w in content] for x in by_mode], dtype=bool)
-        if mode == "branch_markers":
+        if keyed:
+            # every lexeme by its keyed draw, in request order, so that the lexemes of
+            # categories and the others hold the same place in the draws
+            for lexeme in leaders:
+                form_of[lexeme.label] = base_of[lexeme.label] = draw(lexeme)
+            chosen_words = bases = [form_of[x.label] for x in by_mode]
+            meaning = meaning_distances(features.features, settings.meaning_distance)
+            # The summary's sound distance is the edit distance: a keyed word may lie outside
+            # the pool, whose embeddings are the only ones the run has before the assignment.
+            summary = _summary(
+                mode,
+                edit_distances(chosen_words),
+                meaning,
+                features.features,
+                bank.count,
+                rng,
+                settings.null_samples,
+                SOUND_NAMES["edit"],
+                MEANING_NAMES[settings.meaning_distance],
+            )
+            result = Assignment(mode, list(features.ids), chosen_words, summary)
+        else:
+            allowed = np.array([[allows(x, w) for w in content] for x in by_mode], dtype=bool)
+        if keyed:
+            pass
+        elif mode == "branch_markers":
             result = assign_branch_markers(
                 config,
                 content,
@@ -258,6 +380,8 @@ def assign_lexemes(
                 taken_forms=taken,
             )
             chosen_words, bases = result.words, result.base_words
+            for lexeme, base in zip(by_mode, bases, strict=True):
+                take(lexeme, base)
         else:
             meaning = meaning_distances(features.features, settings.meaning_distance)
             sound_name = SOUND_NAMES.get(
@@ -270,18 +394,12 @@ def assign_lexemes(
                         f"the sound distance {settings.sound_distance!r} needs the run's embeddings"
                     )
                 sound = embedding_distances(types)
-            report = None
-            if mode == "target_correlation":
-                sound = edit_distances(content) if sound is None else sound
-                chosen, report = _target_search(rng, allowed, sound, meaning, settings)
-                assigned_sound = sound[np.ix_(chosen, chosen)]
-            else:
-                chosen = constrained_order(rng, allowed)[: len(by_mode)]
-                if sound is None:
-                    assigned_sound = edit_distances([content[int(i)] for i in chosen])
-                else:
-                    assigned_sound = sound[np.ix_(chosen, chosen)]
-            chosen_words = bases = [content[int(i)] for i in chosen]
+            sound = edit_distances(content) if sound is None else sound
+            chosen, report = _target_search(rng, allowed, sound, meaning, settings)
+            assigned_sound = sound[np.ix_(chosen, chosen)]
+            chosen_words = bases = [
+                take(x, content[int(i)]) for x, i in zip(by_mode, chosen, strict=True)
+            ]
             summary = _summary(
                 mode,
                 assigned_sound,
@@ -293,8 +411,7 @@ def assign_lexemes(
                 sound_name,
                 MEANING_NAMES[settings.meaning_distance],
             )
-            if report is not None:
-                summary["target_correlation"] = report
+            summary["target_correlation"] = report
             result = Assignment(mode, list(features.ids), chosen_words, summary)
         for lexeme, word, base in zip(by_mode, chosen_words, bases, strict=True):
             form_of[lexeme.label], base_of[lexeme.label] = word, base
@@ -303,7 +420,7 @@ def assign_lexemes(
         summary = {
             "mode": mode,
             "meanings": 0,
-            "words_available": len(content),
+            "words_available": bank.count if keyed else len(content),
             "correlation": None,
             "null": {"samples": 0, "mean": None, "std": None, "p05": None, "p95": None,
                      "p_value": None},
@@ -314,42 +431,14 @@ def assign_lexemes(
     if table is not None and table.dropped:
         result.summary["dropped_columns"] = table.dropped
 
-    # ---- every other lexeme, at random among the words that are left -------------------------
-    used = {w.label for w in base_of.values()}
-    lexeme_rng = streams.substream("assign", "lexemes")
-    pool = [content[int(i)] for i in lexeme_rng.permutation(len(content))]
-
-    # With branch markers, the marked forms and their inflected forms came after the rule in
-    # takeable, so a word's inflected forms are checked against them here.
-    later = taken - potential if mode == "branch_markers" else set()
-
-    def free_for(lexeme, word: WordForm) -> bool:
-        if word.label in used or not allows(lexeme, word):
-            return False
-        if not later or not needs[lexeme.label]:
-            return True
-        from semantic_world.wordforms.closed_class import repair_join
-        from semantic_world.wordforms.english import strip_stress
-
-        made = [
-            repair_join(english, word.phones, affix_of[g], closed.epenthesis, closed.glide)
-            for g in needs[lexeme.label]
-        ]
-        return all(m is not None and strip_stress(m[0]) not in later for m in made)
-
-    # the lexemes whose words must take the most affixes choose first
-    order = sorted(range(len(at_random)), key=lambda i: (-len(needs[at_random[i].label]), i))
-    for i in order:
-        lexeme = at_random[i]
-        word = next((w for w in pool if free_for(lexeme, w)), None)
-        if word is None:
-            wanted = ", ".join(needs[lexeme.label]) or "no affix"
-            raise AssignmentError(
-                f"no content word is left for the lexeme {lexeme.label} ({lexeme.concept}), "
-                f"whose word must take {wanted}; raise wordforms.count"
-            )
-        used.add(word.label)
-        form_of[lexeme.label] = base_of[lexeme.label] = word
+    # ---- every other lexeme, by its keyed draw -----------------------------------------------
+    if mode == "branch_markers":
+        # the marked forms and their inflected forms came after the rule in takeable, so the
+        # keyed draws check a word's inflected forms against them too
+        reserved |= taken - potential
+    for lexeme in at_random:
+        if lexeme.label not in form_of:
+            form_of[lexeme.label] = base_of[lexeme.label] = draw(lexeme)
 
     # ---- homonyms, the records, and the parts of speech --------------------------------------
     for lexeme in request.lexemes:
@@ -385,19 +474,34 @@ def assign_lexemes(
             form.pos = "; ".join([*parts, lexeme.pos])
     result.lexemes = records
     result.forms = form_of
-    result.reserved = taken | {w.stripped for w in result.marked}
+    result.reserved = reserved | taken | {w.stripped for w in result.marked}
+    # The run's content words are the forms the lexemes got, in the bank's order.
+    position = {w.label: i for i, w in enumerate(bank.words)}
+    content = sorted(used.values(), key=lambda w: position[w.label])
+    count_neighbors(content)
+    lexicon.words = content + others
     followers = [x for x in request.lexemes if x.same_form_as is not None]
     result.summary["lexemes"] = {
         "count": len(request.lexemes),
         "assigned_by_the_mode": len(by_mode),
-        "assigned_at_random": len(at_random),
+        "assigned_by_keyed_draws": len(at_random),
         "sharing_a_form": len(followers),
         "of_categories_sharing_a_form": sum(x.concept in row_of for x in followers),
-        "words_without_a_lexeme": len(content) - len(used),
+        "bank_forms": bank.count,
+        # The draws each keyed lexeme needed. A lexeme that met a collision (a candidate that
+        # another lexeme of the run holds or could make) has a word that depends on that lexeme.
+        "keyed_draws": {
+            "lexemes": len(draws),
+            "at_the_first_draw": sum(n == 1 for n in draws.values()),
+            "most_draws": max(draws.values(), default=0),
+            "with_a_collision": sum(n > 0 for n in collisions.values()),
+            "draws": {label: n for label, n in draws.items() if n > 1},
+            "collisions": {label: n for label, n in collisions.items() if n > 0},
+        },
         "affixes_required": {
             gloss: {
                 "lexemes": sum(gloss in wanted for wanted in needs.values()),
-                "words_that_can_take_it": sum(gloss in glosses for glosses in can.values()),
+                "pool_words_that_can_take_it": sum(gloss in glosses for glosses in can.values()),
             }
             for gloss in affix_of
             if any(gloss in wanted for wanted in needs.values())
@@ -422,27 +526,37 @@ def forms_to_avoid(lexicon: Lexicon, assignment: Assignment) -> set[tuple[str, .
 
 
 def lexeme_inflections(config, lexicon: Lexicon, assignment: Assignment) -> list[tuple[Any, Any]]:
-    """The stem and affix pairs that the inflect entries naming lexemes ask for, each once, in
-    the order of the run's forms and then of the affixes. The stem is the form that the lexeme
-    got: a content word, or a marked form."""
+    """The stem and affix pairs that the inflect entries naming lexemes ask for, and those that
+    the entries naming words ask for (the run's content words are the lexemes' forms), each
+    once, in the order of the run's forms and then of the affixes. The stem is the form that the
+    lexeme got: a content word, or a marked form."""
+    from semantic_world.wordforms.closed_class import inflection_pairs
+
+    closed = config.closed_class
     by_gloss = {affix.gloss: affix for affix in lexicon.affixes}
     wanted: set[tuple[str, str]] = set()
-    for entry in config.closed_class.lexeme_inflect if config.closed_class else ():
+    for entry in closed.lexeme_inflect if closed else ():
         for label in entry.lexemes:
             for gloss in entry.affixes:
                 wanted.add((assignment.forms[label].label, by_gloss[gloss].label))
+    if closed is not None:
+        for word, affix in inflection_pairs(closed, lexicon.content, lexicon.affixes):
+            wanted.add((word.label, affix.label))
     return [(w, a) for w in lexicon.words for a in lexicon.affixes if (w.label, a.label) in wanted]
 
 
-def inflect_lexemes(config, lexicon: Lexicon, assignment: Assignment, english=None) -> None:
+def inflect_lexemes(
+    config, lexicon: Lexicon, assignment: Assignment, english=None, bank=None
+) -> None:
     """Make the inflected forms that the request's lexemes need (the second pass), and add them
-    to the lexicon. Each form takes the part of speech and the training split of its stem."""
+    to the lexicon. Each form takes the part of speech and the training split of its stem. The
+    forms of bank words are recorded as derived entries of ``bank``."""
     from semantic_world.wordforms.closed_class import add_inflected
 
     pairs = lexeme_inflections(config, lexicon, assignment)
     if not pairs:
         return
-    made = add_inflected(config, lexicon, pairs, english)
+    made = add_inflected(config, lexicon, pairs, english, bank)
     stems = {w.label: w for w in lexicon.words}
     for form in made:
         form.pos = stems[form.stem].pos

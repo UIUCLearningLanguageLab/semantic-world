@@ -1,8 +1,8 @@
 """Seeded random streams for the word-form pipeline.
 
 The streams follow the scheme of ``semantic_world.taxonomy.streams``: a stream's seed is SHA-256
-of the master seed and the stream's full name, so changing the speakers never changes the word
-forms, and changing the embeddings never changes the audio.
+of the master seed and the stream's full name, so changing the speakers never changes the
+assignment, and changing the embeddings never changes the audio.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ from semantic_world.taxonomy.streams import stream_seed
 STREAM_PREFIX = "wordforms:"
 
 STREAM_NAMES = (
-    "generate",
     "speakers",
     "synthesis",
     "augment",
@@ -23,13 +22,16 @@ STREAM_NAMES = (
     "eval",
     "closed_class",
 )
-"""The short names of the pipeline's streams. The full name is ``wordforms:<short name>``."""
+"""The short names of a run's streams. The full name is ``wordforms:<short name>``. The word
+forms themselves draw from no stream of the run: since stage wb of phase (d) they come from the
+word bank, whose streams (``bank:<name>``, and ``assign:<label>`` for the keyed draws) are
+seeded from the bank's seed (:mod:`semantic_world.wordforms.bank`). The stream
+``wordforms:generate`` of the earlier stages is gone with the pool it drew."""
 
 
 class Streams:
     """The named streams of one run, each a fresh ``numpy.random.Generator``."""
 
-    generate: np.random.Generator
     speakers: np.random.Generator
     synthesis: np.random.Generator
     augment: np.random.Generator
