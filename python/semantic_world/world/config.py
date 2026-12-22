@@ -302,10 +302,13 @@ class PairFluentsConfig:
     functional (stage d2, WM.80), from ``world:pair_fluents_d``. The specification's default
     is 0.25, as ``functional_rate``; the code's default is 0 until stage d7 (WM.63's
     pattern)."""
-    with_weight: float = 0.0
-    """The weight of the form-2 computed literals (``SOME.PAIRFL.k.WITH.F``,
-    ``SOMEOF.PAIRFL.k.WITH.F``) in the derived fluents' input pool (stage d2). The
-    specification's default is 1; the code's default is 0 until stage d7."""
+    with_share: float = 0.0
+    """The share of the derived fluents' rules one input of which is replaced by a form-2
+    computed literal (``SOME.PAIRFL.k.WITH.F``, ``SOMEOF.PAIRFL.k.WITH.F``) of the entity
+    itself (stage d2, Jon's ruling WM.109 on the stage's question 3): a second draw from
+    ``world:with_rules``, after the effects are drawn, over the pair fluents that can hold
+    (WM.110), which leaves every other rule as drawn. The code's default is 0 until stage d7;
+    ``tiny_full.yaml`` and ``default_full.yaml`` carry 1.0."""
 
     @property
     def labels(self) -> tuple[str, ...]:
@@ -333,7 +336,7 @@ class PairFluentsConfig:
             "rule_weight": self.rule_weight,
             "fluents": {label: setting.resolved() for label, setting in self.fluents.items()},
             "backward_functional_rate": self.backward_functional_rate,
-            "with_weight": self.with_weight,
+            "with_share": self.with_share,
         }
 
 
@@ -820,7 +823,7 @@ def _read_pair_fluents(
     derived_rules = node.int("derived_rules", 1, min=0)
     rule_weight = float(node.number("rule_weight", 1.0, min=0))
     backward_functional_rate = node.probability("backward_functional_rate", 0.0)
-    with_weight = float(node.number("with_weight", 0.0, min=0))
+    with_share = node.probability("with_share", 0.0)
     overrides: dict[str, PairFluentSetting] = {}
     entries = node.mapping("fluents")
     for label in list(entries.data):
@@ -859,7 +862,7 @@ def _read_pair_fluents(
         rule_weight,
         dict(sorted(overrides.items(), key=lambda item: int(item[0].split(".")[1]))),
         backward_functional_rate,
-        with_weight,
+        with_share,
     )
 
 

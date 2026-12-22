@@ -25,7 +25,7 @@ pool and the rules are those of the world without pair fluents (review point 3).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -34,7 +34,7 @@ import numpy as np
 from semantic_world.common.boolean import TruthTable, dnf_literal_count
 from semantic_world.taxonomy.config import Config as TaxonomyConfig
 from semantic_world.taxonomy.config import ConfigError, RuleSampling
-from semantic_world.taxonomy.expressions import Expr, Gt, Var
+from semantic_world.taxonomy.expressions import Expr, Gt, Not, Op, Var, atom_key
 from semantic_world.taxonomy.features import Feature
 from semantic_world.taxonomy.generate import TaxonomyResult
 from semantic_world.taxonomy.rules import MAX_TRIES, _draw, build_function, model_quantile_threshold
@@ -309,14 +309,14 @@ def generate_fluents(
     explicit_source: str | None = None,
     numeric: NumericFluents | None = None,
     pair_fluents: PairFluents | None = None,
-    places: Places | None = None,
 ) -> Fluents:
     """Draw the fluents of a world. ``explicit_rates`` are the initial rates of fluents named
     in an event file; those fluents are base fluents. ``numeric`` gives the numeric fluents,
     whose threshold literals join the input pool of the derived fluents' rules, and
     ``pair_fluents`` the pair fluents, whose ``SOME`` and ``SOMEOF`` literals join it too
-    (stage c2b), and whose form-2 computed literals join it at ``with_weight`` (stage d2,
-    with ``places`` for the place features)."""
+    (stage c2b). The form-2 computed literals of stage d2 never join the pool: a share of the
+    rules gets one by a second draw after the effects, :func:`replace_rule_inputs`, so that
+    the rules are drawn as before (Jon's ruling WM.109)."""
     settings = config.fluents
     explicit_rates = dict(explicit_rates or {})
     count = settings.count
@@ -363,7 +363,7 @@ def generate_fluents(
             rate = float(explicit_rates[label])
         fluents.append(Fluent(label, index, False, 0, float(rate)))
 
-    rules = _draw_rules(fluents, taxonomy, rng, config, numeric, pair_fluents, places)
+    rules = _draw_rules(fluents, taxonomy, rng, config, numeric, pair_fluents)
     base = [f for f in fluents if not f.derived]
     n = len(taxonomy.instances)
     initial = np.zeros((n, len(base)), dtype=np.uint8)
@@ -380,7 +380,6 @@ def _draw_rules(
     world_config: Config | None = None,
     numeric: NumericFluents | None = None,
     pair_fluents: PairFluents | None = None,
-    places: Places | None = None,
 ) -> list[FluentRule]:
     config: TaxonomyConfig = taxonomy.config
     sampling: RuleSampling = config.rules.sampling
@@ -409,12 +408,6 @@ def _draw_rules(
     pair_pool: list[PairRuleInput] = list(pair_literals) if pair_weight > 0 else []
     if not pair_literals:
         quota = 0
-    # The form-2 computed literals (stage d2): in the pool at with_weight when it is above 0,
-    # after the pair literals; left out otherwise, so that the pool reads the stream as before.
-    with_weight = world_config.pair_fluents.with_weight if world_config is not None else 0.0
-    with_pool: list[WithRuleInput] = (
-        with_rule_inputs(pair_fluents, taxonomy, places) if with_weight > 0 else []
-    )
     rules: list[FluentRule] = []
     seen: set[tuple] = set()
     for number, output in enumerate(
@@ -434,7 +427,6 @@ def _draw_rules(
         if quota_rule:
             pool += [entry for entry in pair_literals if entry not in pair_pool]
         pool += list(pair_pool)
-        pool += list(with_pool)
         for _ in range(MAX_TRIES):
             arity = _draw(rng, sampling.arity)
             if quota_rule:
@@ -451,10 +443,7 @@ def _draw_rules(
             rest = [entry for entry in pool if entry not in chosen]
             if arity > len(chosen):
                 weights = np.array(
-                    [
-                        _weight(entry, sampling, numeric_weight, pair_weight, with_weight)
-                        for entry in rest
-                    ],
+                    [_weight(entry, sampling, numeric_weight, pair_weight) for entry in rest],
                     dtype=float,
                 )
                 picks = rng.choice(
@@ -486,6 +475,124 @@ def _draw_rules(
     return rules
 
 
+def replace_rule_inputs(
+    fluents: Fluents,
+    taxonomy: TaxonomyResult,
+    rng: np.random.Generator,
+    share: float,
+    pair_fluents: PairFluents | None,
+    places: Places | None,
+    dead_pair_fluents: Iterable[str] = (),
+    quota: int = 0,
+) -> tuple[Fluents, dict[str, int]]:
+    """The second draw of stage d2's form-2 rule inputs (Jon's rulings WM.109 and WM.110 on
+    the stage's questions 3 and 4), from ``world:with_rules``, after the effects are drawn:
+    for each derived rule in draw order, a draw against ``share`` decides whether one of its
+    inputs is replaced by a form-2 computed literal of the entity itself (``SOME.PAIRFL.k.WITH.F``
+    or ``SOMEOF.PAIRFL.k.WITH.F``); the input uniformly among the rule's inputs except one
+    fluent of the layer below, which keeps the layering, and, in a rule of the quota
+    ``derived_rules``, its pair literals, which keep the quota; the literal uniformly among the
+    candidates of :func:`with_rule_inputs` whose pair fluent is not among
+    ``dead_pair_fluents`` (the effects-only reading of the analysis: a pair fluent that can
+    never hold) and which the rule does not read already. The truth table keeps its bits (the
+    new literal takes the old input's place), the expression is rewritten, and a threshold the
+    old input carried is dropped. A replacement that would duplicate another rule is skipped
+    when the taxonomy forbids duplicates. Returns the fluents with the rules replaced, and the
+    counts ``rules`` (the derived rules), ``drawn`` (the rules the share picked),
+    ``replaced``, ``no_candidate`` (no form-2 literal left to read), ``no_slot`` (no input
+    that may go), and ``duplicate``. With ``share`` 0 nothing is drawn: the caller then
+    leaves the stream unread, so that the world is byte-identical to the world without the
+    feature."""
+    stats = {
+        "rules": 0,
+        "drawn": 0,
+        "replaced": 0,
+        "no_candidate": 0,
+        "no_slot": 0,
+        "duplicate": 0,
+    }
+    dead = set(dead_pair_fluents)
+    candidates_all = [
+        e for e in with_rule_inputs(pair_fluents, taxonomy, places) if e.fluent.label not in dead
+    ]
+    allow_duplicates = taxonomy.config.rules.allow_duplicate_rules
+    rules = list(fluents.rules)
+    order = sorted(
+        range(len(rules)),
+        key=lambda i: (fluents[rules[i].output].layer, fluents[rules[i].output].index),
+    )
+    for number, i in enumerate(order):
+        rule = rules[i]
+        stats["rules"] += 1
+        if share <= 0 or rng.random() >= share:
+            continue
+        stats["drawn"] += 1
+        candidates = [e for e in candidates_all if e.key not in rule.inputs]
+        if not candidates:
+            stats["no_candidate"] += 1
+            continue
+        output = fluents[rule.output]
+        kept = next(
+            (k for k in rule.inputs if k in fluents and fluents[k].layer == output.layer - 1),
+            None,
+        )
+        quota_rule = number < quota
+        slots = [
+            k
+            for k in rule.inputs
+            if k != kept and not (quota_rule and (k.startswith("SOME.") or k.startswith("SOMEOF.")))
+        ]
+        if not slots:
+            stats["no_slot"] += 1
+            continue
+        old = slots[int(rng.integers(len(slots)))]
+        new = candidates[int(rng.integers(len(candidates)))]
+        expression = _substitute(rule.expression, old, Var(new.key))
+        if new.key not in expression.variables() or old in expression.variables():
+            raise WorldError(
+                f"could not replace {old} by {new.key} in the rule for {rule.output}: "
+                f"{rule.expression}"
+            )
+        replaced = FluentRule(
+            rule.output,
+            tuple(new.key if k == old else k for k in rule.inputs),
+            rule.table,
+            expression,
+            rule.family,
+            rule.nesting_depth,
+            tuple(t for t in rule.thresholds if t.key != old),
+            tuple(t for t in rule.numeric_thresholds if t.key != old),
+        )
+        if not allow_duplicates:
+            key = _canonical(replaced)
+            if any(_canonical(r) == key for j, r in enumerate(rules) if j != i):
+                stats["duplicate"] += 1
+                continue
+        rules[i] = replaced
+        stats["replaced"] += 1
+    return Fluents(fluents.fluents, tuple(rules), fluents.initial_values), stats
+
+
+def _canonical(rule: FluentRule) -> tuple:
+    """The key under which two rules are the same function of the same inputs, whatever the
+    order of the inputs (as the draw of the rules keys them)."""
+    return (
+        tuple(sorted(rule.inputs)),
+        rule.table.permute_inputs(_sort_permutation(rule.inputs)).bits,
+    )
+
+
+def _substitute(expr: Expr, key: str, replacement: Expr) -> Expr:
+    """The expression with every atom keyed ``key`` replaced by ``replacement``."""
+    if isinstance(expr, Var | Gt):
+        return replacement if atom_key(expr) == key else expr
+    if isinstance(expr, Not):
+        return Not(_substitute(expr.operand, key, replacement))
+    if isinstance(expr, Op):
+        return Op(expr.operator, tuple(_substitute(o, key, replacement) for o in expr.operands))
+    return expr
+
+
 def _sort_permutation(inputs: Sequence[str]) -> list[int]:
     order = sorted(range(len(inputs)), key=lambda i: inputs[i])
     new_index = {old: new for new, old in enumerate(order)}
@@ -493,18 +600,15 @@ def _sort_permutation(inputs: Sequence[str]) -> list[int]:
 
 
 def _weight(
-    entry: Fluent | Feature | int | NumericFluent | PairRuleInput | WithRuleInput,
+    entry: Fluent | Feature | int | NumericFluent | PairRuleInput,
     sampling: RuleSampling,
     numeric_weight: float,
     pair_weight: float = 0.0,
-    with_weight: float = 0.0,
 ) -> float:
     if isinstance(entry, Fluent):
         return FLUENT_WEIGHT
     if isinstance(entry, NumericFluent):
         return numeric_weight
-    if isinstance(entry, WithRuleInput):
-        return with_weight
     if isinstance(entry, PairRuleInput):
         # a quota rule's pool holds the pair literals even at weight 0; they weigh at least
         # a fluent there, so that the rest of the rule can still draw one
@@ -515,7 +619,7 @@ def _weight(
 
 
 def _inputs(
-    chosen: Sequence[Fluent | Feature | int | NumericFluent | PairRuleInput | WithRuleInput],
+    chosen: Sequence[Fluent | Feature | int | NumericFluent | PairRuleInput],
     config: TaxonomyConfig,
     rng: np.random.Generator,
     fractions: Sequence[float] = (),
@@ -523,14 +627,12 @@ def _inputs(
     """Inputs in a fixed order: static features by position, fluents by index, threshold
     literals by scalar (drawn in that order), numeric threshold literals by fluent (each at a
     point of the range drawn from the fractions, stage b2), then the pair literals, ``SOME``
-    before ``SOMEOF``, by pair fluent (stage c2b), then the form-2 computed literals by pair
-    fluent, direction, and feature (stage d2)."""
+    before ``SOMEOF``, by pair fluent (stage c2b)."""
     features = sorted((e for e in chosen if isinstance(e, Feature)), key=lambda f: f.position)
     fluents = sorted((e for e in chosen if isinstance(e, Fluent)), key=lambda f: f.index)
     scalars = sorted(e for e in chosen if isinstance(e, int))
     numeric = sorted((e for e in chosen if isinstance(e, NumericFluent)), key=lambda f: f.index)
     pairs = sorted((e for e in chosen if isinstance(e, PairRuleInput)), key=lambda e: e.order)
-    withs = sorted((e for e in chosen if isinstance(e, WithRuleInput)), key=lambda e: e.order)
     keys: list[str] = []
     atoms: list[Expr] = []
     thresholds: list[ThresholdLiteral] = []
@@ -559,9 +661,6 @@ def _inputs(
     for pair in pairs:
         keys.append(pair.key)
         atoms.append(Var(pair.key))
-    for entry in withs:
-        keys.append(entry.key)
-        atoms.append(Var(entry.key))
     return keys, atoms, thresholds, numeric_thresholds
 
 

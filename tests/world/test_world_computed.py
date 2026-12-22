@@ -104,9 +104,19 @@ SEARCH_STATES = 3000
 every state of a layer, for this many layers or until this many states are known."""
 PHASE_D_OFF = {
     "event_types": {"preconditions": {"computed_share": 0}},
-    "pair_fluents": {"backward_functional_rate": 0, "with_weight": 0},
+    "pair_fluents": {"backward_functional_rate": 0, "with_share": 0},
 }
 """The three settings of stage d2 off: the world of stage d1."""
+HEAVY_SETTINGS: dict[str, Any] = {
+    "event_types": {"preconditions": {"computed_share": 1.0}},
+    "pair_fluents": {
+        "symmetry": {"symmetric": 0, "asymmetric": 0, "general": 1},
+        "functional_rate": 0,
+        "backward_functional_rate": 1.0,
+        "with_share": 1.0,
+    },
+}
+"""tiny_full with every stage d2 draw forced (the ``heavy`` fixture)."""
 
 
 # ---------------------------------------------------------------------------------------------
@@ -148,20 +158,9 @@ def tiny() -> WorldResult:
 def heavy() -> WorldResult:
     """tiny_full with every stage d2 draw forced: every drawn precondition literal is replaced
     by a computed literal where one can be, every pair fluent between entities is drawn general
-    and not functional, so that each is backward functional at the rate 1.0, and form-2
-    literals weigh ten times a fluent in the derived rules' pool."""
-    return _world(
-        "tiny_full",
-        {
-            "event_types": {"preconditions": {"computed_share": 1.0}},
-            "pair_fluents": {
-                "symmetry": {"symmetric": 0, "asymmetric": 0, "general": 1},
-                "functional_rate": 0,
-                "backward_functional_rate": 1.0,
-                "with_weight": 10.0,
-            },
-        },
-    )
+    and not functional, so that each is backward functional at the rate 1.0, and every derived
+    rule gets a form-2 literal where one can be read (``with_share`` 1.0)."""
+    return _world("tiny_full", HEAVY_SETTINGS)
 
 
 @pytest.fixture(scope="module")
@@ -254,8 +253,12 @@ def _brute_pairs(definition: RuntimeDefinition, state: State) -> dict[str, froze
 
 
 def test_the_two_streams_come_after_every_existing_stream(tiny_full: WorldResult) -> None:
-    assert STREAM_NAMES[-2:] == ("pair_fluents_d", "computed")
-    assert list(WorldStreams(1).seeds())[-2:] == ["world:pair_fluents_d", "world:computed"]
+    assert STREAM_NAMES[-3:] == ("pair_fluents_d", "computed", "with_rules")
+    assert list(WorldStreams(1).seeds())[-3:] == [
+        "world:pair_fluents_d",
+        "world:computed",
+        "world:with_rules",
+    ]
     assert "world:pair_fluents_d" in tiny_full.stream_seeds
     assert "world:computed" in tiny_full.stream_seeds
 
@@ -264,20 +267,20 @@ def test_the_defaults_keep_the_features_off_and_tiny_full_turns_them_on() -> Non
     defaults = config_from_mapping({}, source="<test>")
     assert defaults.event_types.preconditions.computed_share == 0
     assert defaults.pair_fluents.backward_functional_rate == 0
-    assert defaults.pair_fluents.with_weight == 0
+    assert defaults.pair_fluents.with_share == 0
     assert defaults.analysis.reachability == "symbol" and not defaults.analysis.by_individual
     for name in ("tiny", "default"):
         listed = load_config(DATA / f"{name}.yaml")
         assert listed.event_types.preconditions.computed_share == 0
         assert listed.pair_fluents.backward_functional_rate == 0
-        assert listed.pair_fluents.with_weight == 0
+        assert listed.pair_fluents.with_share == 0
     for name in ("tiny_full", "default_full"):
         full = load_config(DATA / f"{name}.yaml")
         assert full.event_types.preconditions.computed_share == 0.1
         assert full.pair_fluents.backward_functional_rate == 0.25
-        assert full.pair_fluents.with_weight == 1.0
-        assert full.analysis.reachability == "symbol"
-        assert full.resolved()["analysis"] == {"reachability": "symbol"}
+        assert full.pair_fluents.with_share == 1.0
+        assert full.analysis.reachability == "individual"
+        assert full.resolved()["analysis"] == {"reachability": "individual"}
     with pytest.raises(ConfigError, match="reachability"):
         config_from_mapping({"analysis": {"reachability": "everything"}}, source="<test>")
     individual = config_from_mapping({"analysis": {"reachability": "individual"}}, source="<test>")
@@ -400,7 +403,8 @@ def test_computed_literals_are_drawn_where_the_roles_can_fill_a_fact(heavy: Worl
         [1 for _, place, _ in literals if place == "precondition"]
     )
     assert block["replacements"]["precondition_replacements"] > 0
-    assert block["literals"]["rule_inputs"] > 0, "with_weight 10 drew no form-2 rule input"
+    assert block["literals"]["rule_inputs"] > 0, "with_share 1 drew no form-2 rule input"
+    assert block["rule_replacements"]["replaced"] == block["literals"]["rule_inputs"]
 
 
 def test_a_derived_fluent_over_a_form_2_literal_follows_the_partners(heavy: WorldResult) -> None:
@@ -814,7 +818,7 @@ def test_no_fact_the_statistics_episodes_reach_is_judged_impossible(
     tiny_full: WorldResult, runtime: RuntimeDefinition
 ) -> None:
     reach = tiny_full.reachability
-    assert reach is not None and reach.level == "symbol"
+    assert reach is not None and reach.level == tiny_full.config.analysis.reachability
     generator = EpisodeGenerator(
         runtime, Relatedness.from_statics(tiny_full.statics, runtime), EpisodeSettings()
     )
@@ -1015,7 +1019,9 @@ def test_the_reachability_files_describe_every_fact_and_event_type(
         assert facts[fact.label].kind == COMPUTED_FACT
     assert any(kind == NUMERIC_FACT for kind in kinds) == bool(runtime.numeric_fluents)
     del kinds
-    assert not (folder / "derived" / REACHABILITY_INDIVIDUAL_FILE).exists()
+    assert (folder / "derived" / REACHABILITY_INDIVIDUAL_FILE).exists() == (
+        tiny_full.config.analysis.reachability == "individual"
+    )
     dependencies = pl.read_csv(folder / "derived" / DEPENDENCIES_FILE)
     assert dependencies.columns == ["event_type", "depth", "enabler", "fact", "value"]
     heads = dependencies.filter(pl.col("enabler").is_null())
@@ -1030,7 +1036,8 @@ def test_the_reachability_files_describe_every_fact_and_event_type(
         # the enabler produces the value the enabled needs
         assert (row["fact"], bool(row["value"])) in reach.requires[row["event_type"]]
     block = tiny_full.stats["reachability"]
-    assert block["level"] == "symbol" and block["facts"] == len(reach.facts)
+    assert block["level"] == tiny_full.config.analysis.reachability
+    assert block["facts"] == len(reach.facts)
     assert sum(block["by_kind"].values()) == len(reach.facts)
     assert set(block["never_true"]) == {f for f, v in reach.never() if v}
     assert set(block["never_false"]) == {f for f, v in reach.never() if not v}
@@ -1039,10 +1046,13 @@ def test_the_reachability_files_describe_every_fact_and_event_type(
     assert sum(summary["depths"].values()) == summary["event_types"]
     assert sum(summary["fact_depths"].values()) == 2 * len(reach.facts)
     assert summary["rounds"] >= 1 and summary["max_depth"] is not None
-    assert set(summary) == {
+    keys = {
         "rounds", "event_types", "depths", "max_depth", "edges", "branches", "shared_subgoals",
         "fact_depths",
     }  # fmt: skip
+    if tiny_full.config.analysis.reachability == "individual":
+        keys.add("by_individual")
+    assert set(summary) == keys
 
 
 def test_the_individual_level_adds_the_exceptions_and_changes_nothing_else(
@@ -1162,3 +1172,141 @@ def test_fact_from_label_rebuilds_the_declared_facts_of_the_hand_world() -> None
     for symbol in computed:
         fact = fact_from_label(symbol["label"], pair_fluents, scalar_sorts, feature_sorts)
         assert fact.symbol_record() == symbol, symbol["label"]
+
+
+# ---------------------------------------------------------------------------------------------
+# The stage's follow-up: Jon's rulings WM.109 to WM.111
+# ---------------------------------------------------------------------------------------------
+
+
+def _with_pair_fluent(key: str) -> str:
+    """The pair fluent a form-2 rule input reads: ``SOME.PAIRFL.k.WITH.F`` gives ``PAIRFL.k``."""
+    return key.split(".WITH.")[0].split(".", 1)[1]
+
+
+@pytest.mark.parametrize("settings", [(), (HEAVY_SETTINGS,)], ids=["tiny_full", "heavy"])
+def test_the_form_2_rule_inputs_come_from_a_draw_of_their_own_after_the_effects(
+    settings: tuple[dict[str, Any], ...],
+) -> None:
+    """Jon's rulings WM.109 and WM.110: the derived rules are drawn as without the feature, and
+    a second draw from ``world:with_rules`` replaces one input of a share of them by a form-2
+    literal, keeping the truth table, a fluent of the layer below, and a quota rule's pair
+    literals; the literal's pair fluent can hold by the effects-only reading (a positive rate
+    or an add somewhere), and the rules the draw did not pick are the off world's."""
+    on = _world("tiny_full", *settings)
+    off = _world("tiny_full", *settings, {"pair_fluents": {"with_share": 0}})
+    assert on.config.pair_fluents.with_share > 0 and off.config.pair_fluents.with_share == 0
+    counts = on.stats["computed"]["rule_replacements"]
+    assert "rule_replacements" not in off.stats["computed"]
+    assert counts["rules"] == len(on.fluents.derived) == len(off.fluents.derived)
+    assert counts["drawn"] == (
+        counts["replaced"] + counts["no_candidate"] + counts["no_slot"] + counts["duplicate"]
+    )
+    assert counts["replaced"] > 0, "the share 1.0 replaced no input; the test is vacuous"
+    # what is drawn before the replacement is the off world's: the pair fluents and their
+    # initial pairs, the fluents and their initial values, the numeric fluents
+    on_record, off_record = on.definition.record(), off.definition.record()
+    for kind in ("pair_fluent", "fluent", "numeric_fluent"):
+        assert [s for s in on_record["symbols"] if s["kind"] == kind] == [
+            s for s in off_record["symbols"] if s["kind"] == kind
+        ]
+    assert np.array_equal(on.fluents.initial_values, off.fluents.initial_values)
+    quota = on.config.pair_fluents.derived_rules
+    order = sorted(
+        on.fluents.rules, key=lambda r: (on.fluents[r.output].layer, on.fluents[r.output].index)
+    )
+    rates = {f.label: f.initial_rate for f in on.definition.pair_fluents if not f.total}
+    adds = {
+        e.fluent
+        for et in [*on.event_types.event_types, *(on.places.performable if on.places else [])]
+        for e in et.effects
+        if e.pair and e.value
+    }
+    replaced = 0
+    for number, rule in enumerate(order):
+        before = off.fluents.rule_for(rule.output)
+        if rule == before:
+            assert not any(".WITH." in k for k in rule.inputs)
+            continue
+        replaced += 1
+        assert rule.table.bits == before.table.bits
+        assert (rule.family, rule.nesting_depth) == (before.family, before.nesting_depth)
+        assert len(rule.inputs) == len(before.inputs)
+        changed = [(a, b) for a, b in zip(rule.inputs, before.inputs, strict=True) if a != b]
+        assert len(changed) == 1, changed
+        new, old = changed[0]
+        assert ".WITH." in new and ".WITH." not in old and new not in before.inputs
+        assert set(rule.expression.variables()) == set(rule.inputs)
+        output = on.fluents[rule.output]
+        assert any(
+            k in on.fluents and on.fluents[k].layer == output.layer - 1 for k in rule.inputs
+        ), "the replacement removed the rule's only fluent of the layer below"
+        if number < quota:
+            assert set(before.pair_inputs) <= set(rule.pair_inputs)
+        assert {t.key for t in rule.thresholds} == {t.key for t in before.thresholds} - {old}
+        assert {t.key for t in rule.numeric_thresholds} == {
+            t.key for t in before.numeric_thresholds
+        } - {old}
+        pair_fluent = _with_pair_fluent(new)
+        assert (rates.get(pair_fluent) or 0) > 0 or pair_fluent in adds, (
+            f"{new} reads {pair_fluent}, which has rate 0 and no add: a dead pair fluent"
+        )
+    assert replaced == counts["replaced"] == on.stats["computed"]["literals"]["rule_inputs"]
+    assert on.stats["computed"]["literals"]["rule_inputs_never_true"] == 0
+
+
+def test_the_depth_by_individual_is_a_measurement_only(
+    tiny_full: WorldResult, runtime: RuntimeDefinition
+) -> None:
+    """Jon's ruling WM.111: under ``analysis.reachability: individual`` the dependencies block
+    reports, for each performable event type, the median depth of the individuals of its
+    first role, how many need two rounds or more, and how many never can; the world and its
+    identity are the same as by symbol; the symbol depth bounds every individual's depth from
+    below; and no individual performs an event type in the statistics episodes before its
+    depth."""
+    from semantic_world.world.reachability import _Individuals
+
+    assert tiny_full.config.analysis.reachability == "individual"
+    symbol = _world("tiny_full", {"analysis": {"reachability": "symbol"}})
+    assert symbol.rule_set_id == tiny_full.rule_set_id
+    assert symbol.definition.record() == tiny_full.definition.record()
+    assert "by_individual" not in symbol.stats["dependencies"]
+    block = tiny_full.stats["dependencies"]["by_individual"]
+    rows = block["event_types"]
+    assert set(rows) == set(_performable(runtime))
+    reach = tiny_full.reachability
+    assert reach is not None and reach.individual_depths == block
+    n = runtime.entity_count
+    two_or_more = 0
+    with_two = 0
+    for label, row in rows.items():
+        assert set(row) == {"median_depth", "two_or_more", "never", "can"}
+        assert row["can"] + row["never"] == n
+        assert 0 <= row["two_or_more"] <= row["can"]
+        assert (row["median_depth"] is None) == (row["can"] == 0)
+        depth = reach.depths[label]
+        if row["median_depth"] is not None:
+            assert depth is not None and depth <= row["median_depth"], (label, depth, row)
+        two_or_more += row["two_or_more"]
+        with_two += 1 if row["two_or_more"] else 0
+    assert block["two_or_more"] == two_or_more
+    assert block["event_types_with_two_or_more"] == with_two
+    # the depth of each individual, against the statistics episodes: an individual that
+    # performs an event type at step t could do it at round t - 1 at the latest
+    analysis = _Individuals(runtime)
+    analysis.run()
+    index = {label: i for i, label in enumerate(runtime.entity_labels)}
+    generator = EpisodeGenerator(
+        runtime, Relatedness.from_statics(tiny_full.statics, runtime), EpisodeSettings()
+    )
+    seen = 0
+    for history in generator.run(tiny_full.config.seed, WALK_EPISODES, STATS_STREAM):
+        for step in history.steps:
+            for event in step.events:
+                depth = int(analysis.event_depth[event.type][index[event.agent]])
+                assert 0 <= depth <= step.step - 1, (event.type, event.agent, depth, step.step)
+                seen += 1
+    assert seen > 0
+    for label, row in rows.items():
+        depth = analysis.event_depth[label]
+        assert row["can"] == int((depth >= 0).sum()) and row["never"] == int((depth < 0).sum())

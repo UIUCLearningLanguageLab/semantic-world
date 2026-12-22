@@ -10,7 +10,7 @@ without a cycle through the definition.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import polars as pl
@@ -156,6 +156,13 @@ class Reachability:
     exceptions: tuple[dict[str, Any], ...] = ()
     """With reachability by individual, the facts of an individual that can never hold although
     their kind can (``fact``, ``individual``, ``value``), in output order."""
+    individual_depths: Mapping[str, Any] = field(default_factory=dict)
+    """With reachability by individual, the depth by individual (Jon's ruling WM.111 on stage
+    d2's question 5, a measurement only): for each performable event type, over the
+    individuals of its first role, ``median_depth`` (the median round in which an individual
+    can first do the event type, among those that ever can), ``two_or_more`` (the individuals
+    that need two rounds or more), ``never`` (the individuals that never can), and ``can``;
+    and the totals ``two_or_more`` and ``event_types_with_two_or_more``."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "_by_label", {f.label: f for f in self.facts})
@@ -278,7 +285,7 @@ class Reachability:
                 key = "never" if depth is None else str(depth)
                 fact_depths[key] = fact_depths.get(key, 0) + 1
         finite = [d for d in self.depths.values() if d is not None]
-        return {
+        block: dict[str, Any] = {
             "rounds": self.rounds,
             "event_types": len(self.depths),
             "depths": dict(sorted(depths.items(), key=_depth_key)),
@@ -288,6 +295,9 @@ class Reachability:
             "shared_subgoals": len(shared),
             "fact_depths": dict(sorted(fact_depths.items(), key=_depth_key)),
         }
+        if self.level == "individual" and self.individual_depths:
+            block["by_individual"] = dict(self.individual_depths)
+        return block
 
     def reachability_summary(self) -> dict[str, Any]:
         """The ``reachability`` block of ``world_stats.yaml``: the level, the facts by kind, the

@@ -430,7 +430,7 @@ def analyze(definition: RuntimeDefinition, level: str = "symbol") -> Reachabilit
     problem = problem_of(definition)
     result = _solve_with_never(problem)
     if level == "individual":
-        exceptions = individual_exceptions(definition, result)
+        exceptions, depths = individual_analysis(definition, result)
         result = Reachability(
             result.facts,
             result.depths,
@@ -439,6 +439,7 @@ def analyze(definition: RuntimeDefinition, level: str = "symbol") -> Reachabilit
             result.requires,
             "individual",
             tuple(exceptions),
+            depths,
         )
     return result
 
@@ -702,9 +703,18 @@ class _Individuals:
         return (column == lit.value)[roles[lit.role]]
 
     def run(self) -> None:
+        """The rounds of the relaxed planning graph by individual: in each round, every
+        performable event type's bindings whose precondition can hold against the facts
+        possible so far are found first (the round in which a binding first can is its
+        depth, recorded for the individual of the event type's first role in
+        ``event_depth``), then every effect of those bindings whose condition can hold is
+        produced, then the derived facts settle. Round 0 reads the initial possibilities, so
+        a depth of 0 is an event type the individual can do from the start; the fixed point
+        is the same whatever the order (the operators are monotone), and the exceptions read
+        it."""
         definition = self.definition
-        n, m = self.n, self.m
         actions = []
+        self.event_depth: dict[str, np.ndarray] = {}
         for et in definition.event_types:
             if not et.performable:
                 continue
@@ -718,9 +728,10 @@ class _Individuals:
                 table = able_table(definition)[et.label]
                 agents, patients = np.nonzero(table)
             actions.append((et, agents, patients))
-        del n, m
-        for _ in range(10_000):
-            changed = False
+            self.event_depth[et.label] = np.full(self.n, -1, dtype=np.int64)
+        for round_number in range(10_000):
+            # the bindings that can act this round, read before anything is produced
+            ready = []
             for et, agents, patients in actions:
                 if agents.size == 0:
                     continue
@@ -731,6 +742,10 @@ class _Individuals:
                     continue
                 a = agents[ok]
                 p = patients[ok] if patients is not None else None
+                depth = self.event_depth[et.label]
+                first = np.unique(a)
+                depth[first[depth[first] < 0]] = round_number
+                productions = []
                 for effect in et.effects:
                     good = np.ones(a.size, dtype=bool)
                     for lit in effect.condition:
@@ -740,11 +755,40 @@ class _Individuals:
                     roles = {"agent": a[good]}
                     if p is not None:
                         roles["patient"] = p[good]
+                    productions.append((effect, roles))
+                ready.append(productions)
+            changed = False
+            for productions in ready:
+                for effect, roles in productions:
                     changed |= self._produce(effect, roles)
             if not changed:
+                self.rounds = round_number
                 return
             self.settle()
         raise WorldError("the reachability analysis by individual did not settle")
+
+    def depth_summary(self) -> dict[str, Any]:
+        """The depth by individual (WM.111): per performable event type, over the individuals
+        of its first role, and the totals."""
+        by_event_type: dict[str, dict[str, Any]] = {}
+        total_two_or_more = 0
+        with_two_or_more = 0
+        for label, depth in self.event_depth.items():
+            can = depth[depth >= 0]
+            two_or_more = int((depth >= 2).sum())
+            total_two_or_more += two_or_more
+            with_two_or_more += 1 if two_or_more else 0
+            by_event_type[label] = {
+                "median_depth": float(np.median(can)) if can.size else None,
+                "two_or_more": two_or_more,
+                "never": int((depth < 0).sum()),
+                "can": int(can.size),
+            }
+        return {
+            "event_types": by_event_type,
+            "two_or_more": total_two_or_more,
+            "event_types_with_two_or_more": with_two_or_more,
+        }
 
     def _produce(self, effect: Effect, roles: Mapping[str, np.ndarray]) -> bool:
         if effect.pair:
@@ -769,13 +813,28 @@ class _Individuals:
         return not bool(before)
 
 
+def individual_analysis(
+    definition: RuntimeDefinition, symbol_result: Reachability
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The analysis over every individual: the exceptions (the facts of an individual, or of
+    a pair of individuals, that can never hold although their kind can) and the depth by
+    individual (WM.111)."""
+    analysis = _Individuals(definition)
+    analysis.run()
+    return _exceptions(definition, symbol_result, analysis), analysis.depth_summary()
+
+
 def individual_exceptions(
     definition: RuntimeDefinition, symbol_result: Reachability
 ) -> list[dict[str, Any]]:
     """The facts of an individual (or of a pair of individuals) that can never hold although
     their kind can, by the analysis over every individual."""
-    analysis = _Individuals(definition)
-    analysis.run()
+    return individual_analysis(definition, symbol_result)[0]
+
+
+def _exceptions(
+    definition: RuntimeDefinition, symbol_result: Reachability, analysis: _Individuals
+) -> list[dict[str, Any]]:
     entities = definition.entity_labels
     places = definition.place_labels
     exceptions: list[dict[str, Any]] = []
@@ -817,6 +876,7 @@ __all__ = [
     "REACHABILITY_INDIVIDUAL_FILE",
     "Reachability",
     "analyze",
+    "individual_analysis",
     "individual_exceptions",
     "problem_of",
 ]

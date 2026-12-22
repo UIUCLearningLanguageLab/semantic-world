@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -34,16 +35,24 @@ from semantic_world.world.definition import (
     write_definition,
 )
 from semantic_world.world.derived import DERIVED_DIR, write_manifest
+from semantic_world.world.dynamics import Effect
 from semantic_world.world.errors import WorldError
 from semantic_world.world.event_file import EventFile, load_event_file
 from semantic_world.world.event_types import (
     EventTypes,
+    RuleReplacement,
     check_dynamics,
     generate_event_types,
     produced_numeric,
     redraw_preconditions,
 )
-from semantic_world.world.fluents import Fluents, derived_initial_values, generate_fluents
+from semantic_world.world.fluents import (
+    Fluents,
+    derived_initial_values,
+    generate_fluents,
+    pair_rule_inputs,
+    replace_rule_inputs,
+)
 from semantic_world.world.locations import with_location_fluents
 from semantic_world.world.numeric import NumericFluents, generate_numeric_fluents
 from semantic_world.world.pair_fluents import PairFluents, generate_pair_fluents
@@ -240,7 +249,6 @@ def define(config: Config) -> WorldResult:
         explicit_source=event_file.source if event_file is not None else None,
         numeric=numeric,
         pair_fluents=pair_fluents,
-        places=places,
     )
     derived_initial = derived_initial_values(fluents, taxonomy, numeric, pair_fluents, places)
     # what a computed literal can be drawn from, and what resolves an event file's (stage d2)
@@ -253,6 +261,32 @@ def define(config: Config) -> WorldResult:
         if event_file is not None
         else []
     )
+    # the form-2 rule inputs (stage d2 follow-up, WM.109 and WM.110): a second draw from
+    # world:with_rules, run by the dynamics after the effects are drawn and before the
+    # preconditions, over the pair fluents the effects-only reading finds can hold; the
+    # fluents and the derived fluents' initial values it returns stand from then on
+    replaced: dict[str, Any] = {}
+    rule_replacement: RuleReplacement | None = None
+    if config.pair_fluents.with_share > 0 and len(pair_fluents):
+        quota = config.pair_fluents.derived_rules if pair_rule_inputs(pair_fluents) else 0
+
+        def rule_replacement(effects: Sequence[Effect], dead: set[str]) -> tuple:
+            new_fluents, counts = replace_rule_inputs(
+                fluents,
+                taxonomy,
+                streams.with_rules,
+                config.pair_fluents.with_share,
+                pair_fluents,
+                places,
+                dead,
+                quota,
+            )
+            new_initial = derived_initial_values(
+                new_fluents, taxonomy, numeric, pair_fluents, places
+            )
+            replaced.update(fluents=new_fluents, derived_initial=new_initial, stats=counts)
+            return new_fluents, new_initial
+
     event_types = generate_event_types(
         statics,
         fluents,
@@ -264,7 +298,11 @@ def define(config: Config) -> WorldResult:
         pair_fluents,
         explicit_place_effects,
         places,
+        rule_replacement,
     )
+    if replaced:
+        fluents = replaced["fluents"]
+        derived_initial = replaced["derived_initial"]
     initial_present = _initial_present(fluents, derived_initial)
     features = tuple(f.label for f in taxonomy.features.features)
     _check(
@@ -419,6 +457,7 @@ def define(config: Config) -> WorldResult:
         definition.computed,
         reachability,
         roles,
+        replaced.get("stats"),
     )
     seeds = {**TaxonomyStreams(taxonomy.config.seed).seeds(), **streams.seeds()}
     warnings = tuple(taxonomy.warnings) + tuple(statics.warnings)

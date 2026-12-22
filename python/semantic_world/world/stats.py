@@ -500,13 +500,17 @@ def computed_stats(
     fluents: Fluents,
     places: Places | None,
     pair_fluents: PairFluents | None,
+    rule_replacements: Mapping[str, int] | None = None,
+    reachability: Reachability | None = None,
 ) -> dict[str, Any] | None:
     """The ``computed`` block (stage d2): the computed facts by form and by direction (``SAME``
     counted apart), the computed literals by kind in the preconditions and the conditions of
-    the entity and place event types and in the rules of the derived fluents, and the
-    replacement counts of the draws (``replacements`` for the entity event types and
-    ``place_replacements`` for the place event types, written only when the share is
-    positive). None in a world without pair fluents."""
+    the entity and place event types and in the rules of the derived fluents (with
+    ``reachability`` also ``rule_inputs_never_true``, the rule inputs on a pair fluent that
+    can never hold), and the replacement counts of the draws (``replacements`` for the entity
+    event types, ``place_replacements`` for the place event types, and since the stage's
+    follow-up ``rule_replacements`` for the derived rules' form-2 inputs, each written only
+    when its share is positive). None in a world without pair fluents."""
     if pair_fluents is None or not len(pair_fluents):
         return None
     by_form = dict.fromkeys(BUILT_FORMS, 0)
@@ -542,10 +546,26 @@ def computed_stats(
             "preconditions": preconditions,
             "conditions": conditions,
             "rule_inputs": rule_inputs,
+            **(
+                {
+                    "rule_inputs_never_true": sum(
+                        1
+                        for rule in fluents.rules
+                        for key in rule.inputs
+                        if ".WITH." in key
+                        and key in reachability
+                        and not reachability.can_true(key)
+                    )
+                }
+                if reachability is not None
+                else {}
+            ),
         },
     }
     if event_types.computed_stats:
         block["replacements"] = dict(event_types.computed_stats)
+    if rule_replacements is not None:
+        block["rule_replacements"] = dict(rule_replacements)
     if places is not None and any(k in places.dynamics_stats for k in PLACE_COMPUTED_STATS):
         block["place_replacements"] = {
             k: places.dynamics_stats[k] for k in PLACE_COMPUTED_STATS if k in places.dynamics_stats
@@ -564,10 +584,12 @@ def world_stats(
     computed: Sequence[ComputedFact] = (),
     reachability: Reachability | None = None,
     roles: Sequence[dict[str, Any]] | None = None,
+    rule_replacements: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     """The statistics of a world (``world_stats.yaml``). Since stage d2 also the ``computed``
-    block (in a world with pair fluents), and with the analysis given the ``reachability``,
-    ``dependencies``, and ``roles`` blocks."""
+    block (in a world with pair fluents; ``rule_replacements`` are the counts of the form-2
+    rule inputs' second draw, when the share is positive), and with the analysis given the
+    ``reachability``, ``dependencies``, and ``roles`` blocks."""
     leaves = event_types.leaves
     by_kind = {
         "one_place": sum(1 for et in leaves if et.arity == 1),
@@ -680,7 +702,13 @@ def world_stats(
             {"computed": computed_block}
             if (
                 computed_block := computed_stats(
-                    computed, event_types, fluents, places, pair_fluents
+                    computed,
+                    event_types,
+                    fluents,
+                    places,
+                    pair_fluents,
+                    rule_replacements,
+                    reachability,
                 )
             )
             is not None

@@ -105,9 +105,9 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
     # stage d7 (WM.63's pattern): each draws from a stream created after every existing stream
     "backward_functional_off": {"pair_fluents": {"backward_functional_rate": 0}},
     "computed_literals_off": {"event_types": {"preconditions": {"computed_share": 0}}},
-    "with_rules_off": {"pair_fluents": {"with_weight": 0}},
+    "with_rules_off": {"pair_fluents": {"with_share": 0}},
     "phase_d_off": {
-        "pair_fluents": {"backward_functional_rate": 0, "with_weight": 0},
+        "pair_fluents": {"backward_functional_rate": 0, "with_share": 0},
         "event_types": {"preconditions": {"computed_share": 0}},
     },
 }

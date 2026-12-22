@@ -46,7 +46,7 @@ streams, and the Boolean draws are those of the world without pair fluents.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -109,6 +109,14 @@ MAX_FIX_ROUNDS = 20
 # ---------------------------------------------------------------------------------------------
 # Constraints and event types
 # ---------------------------------------------------------------------------------------------
+
+
+RuleReplacement = Callable[
+    [Sequence[Effect], set[str]], "tuple[Fluents, Mapping[str, np.ndarray]] | None"
+]
+"""The second draw of the form-2 rule inputs (stage d2 follow-up): given every effect known
+after the effects are drawn and the pair fluents that can never hold, the fluents with the
+rules replaced and the derived fluents' new initial values, or None when nothing changed."""
 
 
 def prefixed(expr: Expr, role: str) -> Expr:
@@ -914,9 +922,16 @@ class _Dynamics:
         pair_fluents: PairFluents | None = None,
         extra_effects: Sequence[Effect] = (),
         places: Places | None = None,
+        rule_replacement: RuleReplacement | None = None,
     ) -> None:
         self.static = event_types
         self.statics = statics
+        self.rule_replacement = rule_replacement
+        """The second draw of the form-2 rule inputs (stage d2 follow-up, WM.109 and WM.110),
+        run after the effects are drawn and resolved and before the preconditions, which read
+        the derived fluents' initial values: it is given every effect known then and the pair
+        fluents the effects-only reading finds dead, and returns the fluents with the rules
+        replaced and the derived fluents' new initial values, or None."""
         self.pool: ComputedPool | None = computed_pool(statics, places, pair_fluents)
         """What a computed literal can be drawn from (stage d2); None without pair fluents."""
         self.rng_computed = streams.computed
@@ -1049,18 +1064,25 @@ class _Dynamics:
         share of all effects)."""
         # Values present in the initial state: (fluent, value) pairs.
         self.initial_values: set[tuple[str, bool]] = set()
-        for i, fluent in enumerate(fluents.base):
-            column = fluents.initial_values[:, i]
-            if column.size:
-                for value in np.unique(column):
-                    self.initial_values.add((fluent.label, bool(value)))
-        for label, column in derived_initial.items():
-            if column.size:
-                for value in np.unique(column):
-                    self.initial_values.add((label, bool(value)))
+        self._set_initial_values(derived_initial)
         self.drafts: dict[str, _Draft] = {e.label: _Draft(e) for e in event_types.event_types}
         self.feature_effects: dict[str, Effect | None] = {}
         self.feature_literals: dict[str, Literal | None] = {}
+
+    def _set_initial_values(self, derived_initial: Mapping[str, np.ndarray]) -> None:
+        """The (fluent, value) pairs present in the initial state, over the base fluents'
+        initial values and the derived fluents' (``derived_initial``)."""
+        found: set[tuple[str, bool]] = set()
+        for i, fluent in enumerate(self.fluents.base):
+            column = self.fluents.initial_values[:, i]
+            if column.size:
+                for value in np.unique(column):
+                    found.add((fluent.label, bool(value)))
+        for label, column in derived_initial.items():
+            if column.size:
+                for value in np.unique(column):
+                    found.add((label, bool(value)))
+        self.initial_values = found
 
     # Drawing --------------------------------------------------------------------------------------
 
@@ -2616,6 +2638,14 @@ class _Dynamics:
         self.draw_effects()
         for draft in self.drafts.values():
             self.resolve_effects(draft)
+        if self.rule_replacement is not None:
+            # the form-2 rule inputs (stage d2 follow-up): after the effects, which do not read
+            # the derived rules, and before the preconditions and conditions, which read the
+            # derived fluents' initial values through the achievable values
+            replaced = self.rule_replacement(self.all_effects(), self.dead_pair_fluents())
+            if replaced is not None:
+                self.fluents, derived_initial = replaced
+                self._set_initial_values(derived_initial)
         self.draw_preconditions()
         for draft in self.drafts.values():
             self.resolve_preconditions(draft)
@@ -2681,11 +2711,14 @@ def generate_event_types(
     pair_fluents: PairFluents | None = None,
     extra_effects: Sequence[Effect] = (),
     places: Places | None = None,
+    rule_replacement: RuleReplacement | None = None,
 ) -> EventTypes:
     """Event types with their requirements, preconditions, and effects. ``extra_effects`` are
     effects of the world that are not the entity event types' (stage c3b, WM.66: the event
     file's place entries'), which the pools of achievable values count. ``places`` (stage d2)
-    gives the place features and scalars a computed literal can read."""
+    gives the place features and scalars a computed literal can read. ``rule_replacement``
+    (the stage's follow-up, WM.109 and WM.110) is the second draw of the form-2 rule inputs,
+    run between the effects and the preconditions; see :class:`_Dynamics`."""
     static = build_event_types(statics)
     return _Dynamics(
         static,
@@ -2699,6 +2732,7 @@ def generate_event_types(
         pair_fluents,
         extra_effects,
         places,
+        rule_replacement,
     ).run()
 
 

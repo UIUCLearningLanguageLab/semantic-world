@@ -4,9 +4,10 @@
 # is default.yaml's, whose comments explain each setting. Stage d2 adds the backward functional
 # profile, drawn at pair_fluents.backward_functional_rate from world:pair_fluents_d; computed
 # literals in the preconditions at event_types.preconditions.computed_share from world:computed;
-# form-2 computed literals (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F) in the derived fluents'
-# input pool at pair_fluents.with_weight; and the reachability analysis by symbol
-# (analysis.reachability).
+# form-2 computed literals (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F) in a share of the derived
+# fluents' rules at pair_fluents.with_share, by a second draw from world:with_rules after the
+# effects (the stage's follow-up, WM.109 and WM.110); and the reachability analysis by individual
+# (analysis.reachability), with the depth by individual (WM.111).
 
 name: default_full
 seed: 1
@@ -79,8 +80,8 @@ pair_fluents:
   same_rules: 2
   derived_rules: 1
   rule_weight: 1.0
-  with_weight: 1.0                            # the weight of a form-2 computed literal in the input pool of a derived fluent's rule (stage d2)
+  with_share: 1.0                             # the share of derived rules one input of which is replaced by a form-2 computed literal (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F), by a second draw from world:with_rules after the effects, over pair fluents that can hold (stage d2 follow-up, WM.109 and WM.110)
   fluents: {}
 
 analysis:
-  reachability: symbol                        # the level of the reachability analysis (stage d2): symbol (the default) or individual
+  reachability: individual                    # the level of the reachability analysis (stage d2): symbol (the default) or individual, which also writes derived/reachability_individual.csv and the depth by individual (WM.111)
