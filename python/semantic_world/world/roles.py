@@ -2,12 +2,16 @@
 "The role analysis").
 
 For each role of each performable event type, its character, computed from the definition and
-never stated in it (Dowty, 1991): ``patient`` when some effect of the event type, conditional or
-not, changes a fluent of the role's individual (a Boolean or numeric effect on the role, or a pair
-effect between entities in which the role is an argument: the pair is a state of both); ``theme``
-when some effect changes its location (a move's add on a location fluent, whose first argument
-is the mover) or, from stage d3, an attachment; ``patient and theme`` with both kinds of effect;
-and ``neither``. The place of a move or an act is ``neither``: nothing of the place changes.
+never stated in it (Dowty, 1991): ``patient`` when some effect the event type names, conditional
+or not, changes a fluent of the role's individual (a Boolean or numeric effect on the role, or a
+pair effect between entities in which the role is an argument: the pair is a state of both);
+``theme`` when some effect changes its location (a move's add on a location fluent, whose first
+argument is the mover) or, from stage d3, an attachment; ``patient and theme`` with both kinds
+of effect; and ``neither``. The place of a move or an act is ``neither``: nothing of the place
+changes. A compiled effect of a link (stage d3a; the automatic ending and the delete of an
+included pair, origins ``scope`` and ``link``) makes no patient (Jon's ruling WM.119): losing
+"near the mouse" follows from changing place, which ``theme`` records, so a mover is a theme
+alone unless an effect the move names changes it.
 ``derived/roles.csv`` holds one row per role with the effects that make it so, and
 ``world_stats.yaml`` counts the characters under ``roles``.
 """
@@ -88,8 +92,11 @@ def _event_kind(et: EventTypeRecord) -> str:
 
 def _changes_state(effect: Effect, role: str, locations: set[str]) -> bool:
     """Whether the effect changes a fluent of the role's individual: a Boolean or numeric
-    effect on the role, a pair effect between entities with the role as an argument, or an
-    automatic ending (stage d3a) of the role's pairs."""
+    effect on the role, or a pair effect between entities with the role as an argument. A
+    compiled effect of a link (an automatic ending or the delete of an included pair, stage
+    d3a) does not count (WM.119)."""
+    if effect.compiled:
+        return False
     if effect.pair:
         return effect.fluent not in locations and role in effect.roles
     return effect.role == role

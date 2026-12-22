@@ -1691,12 +1691,12 @@ tiny_full:
         event_types_with_two_or_more: 0
     roles:
       roles: 16
-      by_character: {patient: 10, theme: 0, patient and theme: 2, neither: 4}
+      by_character: {patient: 10, theme: 2, patient and theme: 0, neither: 4}
       by_kind:
         one_place.agent: {patient: 4, theme: 0, patient and theme: 0, neither: 0}
         two_place.agent: {patient: 3, theme: 0, patient and theme: 0, neither: 1}
         two_place.patient: {patient: 3, theme: 0, patient and theme: 0, neither: 1}
-        move.agent: {patient: 0, theme: 0, patient and theme: 2, neither: 0}
+        move.agent: {patient: 0, theme: 2, patient and theme: 0, neither: 0}
         move.patient: {patient: 0, theme: 0, patient and theme: 0, neither: 2}
     categories_with_word: 2
     wrote_line: 12 entities, 4 fluents (1 derived), 2 numeric fluents, 4 one-place and 4 two-place event
@@ -1743,7 +1743,7 @@ default_full:
     conditional:
       total: 12
       by_kind: {one_place: 3, two_place: 9}
-      share_of_drawn: 0.137255
+      share_of_drawn: 0.134615
       share_of_all: 0.157895
       literals:
         total: 18
@@ -1962,7 +1962,7 @@ default_full:
       fix_ups: {precondition_replacement_draws: 42, precondition_replacements: 8, precondition_replacements_failed: 0,
         pair_literals_redrawn: 2, effect_replacement_draws: 35, effect_replacements: 7, pair_effects_redrawn_compiled: 0,
         pair_effects_dropped_compiled: 0, pair_conditions_drawn: 3, pair_conditions_rejected_named: 0,
-        pair_conditions_rejected_fixed: 0, pair_conditions_rejected_other: 0, adds_kept_unconditional: 1,
+        pair_conditions_rejected_fixed: 0, pair_conditions_rejected_other: 0, adds_kept_unconditional: 0,
         pair_literals_redrawn_implied: 0, pair_literals_dropped_implied: 0, pair_deletes_redrawn_dead: 1,
         pair_deletes_dropped_dead: 7, pair_effects_redrawn_reverse: 0, same_location_replacements: 1,
         same_rules_added: 2, same_rules_short: 0, link_effects_compiled: 1, endings_compiled: 0}
@@ -2084,12 +2084,12 @@ default_full:
         event_types_with_two_or_more: 0
     roles:
       roles: 68
-      by_character: {patient: 57, theme: 0, patient and theme: 4, neither: 7}
+      by_character: {patient: 57, theme: 4, patient and theme: 0, neither: 7}
       by_kind:
         one_place.agent: {patient: 20, theme: 0, patient and theme: 0, neither: 0}
         two_place.agent: {patient: 17, theme: 0, patient and theme: 0, neither: 3}
         two_place.patient: {patient: 20, theme: 0, patient and theme: 0, neither: 0}
-        move.agent: {patient: 0, theme: 0, patient and theme: 4, neither: 0}
+        move.agent: {patient: 0, theme: 4, patient and theme: 0, neither: 0}
         move.patient: {patient: 0, theme: 0, patient and theme: 0, neither: 4}
     categories_with_word: 5
     wrote_line: 284 entities, 8 fluents (2 derived), 2 numeric fluents, 20 one-place and 20 two-place
@@ -2124,8 +2124,8 @@ baselines:
       rule_set_code: '`7e5a2c255aaa...`'}
     tiny_full: {rule_set_id: ab3f19b54498b86149f283daeb0aad74be0f5968e99be5c3cf040bb46bef1ee9, rule_set_short: ab3f19b54498,
       rule_set_code: '`ab3f19b54498...`'}
-    default_full: {rule_set_id: 77ccf32133982e076af66ff713c1099a585a7e00fd632448332467b3bb41823d, rule_set_short: 77ccf3213398,
-      rule_set_code: '`77ccf3213398...`'}
+    default_full: {rule_set_id: d40d8787d148104f879ae1e07bf52d2ac6bbd7e9ced411930dcdb95cd5cf3a9e, rule_set_short: d40d8787d148,
+      rule_set_code: '`d40d8787d148...`'}
   two_place_off:
     tiny: {rule_set_id: 8fc7afe40cb88c65cd4b3d7abfe66821a0135acaa5e2fffbbde4632add77e306, rule_set_short: 8fc7afe40cb8,
       rule_set_code: '`8fc7afe40cb8...`'}
@@ -2142,8 +2142,8 @@ baselines:
       rule_set_code: '`1409cbc75456...`'}
     tiny_full: {rule_set_id: 6ad4e65f06c50c5a1259b85d181aa8dd44d71a2be96fb4b359b5fbf2cff0f6c7, rule_set_short: 6ad4e65f06c5,
       rule_set_code: '`6ad4e65f06c5...`'}
-    default_full: {rule_set_id: 3850a319ad74502d10983311912382458e9cc2d15351ff0768ff96bcc45cbec6, rule_set_short: 3850a319ad74,
-      rule_set_code: '`3850a319ad74...`'}
+    default_full: {rule_set_id: 72fa91b6314d55a80e29812e310b3b141715dbf693020c6ccc446066d5b1e750, rule_set_short: 72fa91b6314d,
+      rule_set_code: '`72fa91b6314d...`'}
   places_off:
     tiny: {rule_set_id: 4654599fe30c820625c4d4ccc0221f5e32f6339bb9b66446d033cd3ef2958004, rule_set_short: 4654599fe30c,
       rule_set_code: '`4654599fe30c...`'}

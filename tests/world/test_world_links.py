@@ -360,10 +360,9 @@ def test_every_add_delete_and_move_carries_what_the_links_compile(
             if not effect.pair or runtime.pair_fluent(effect.fluent).location:
                 continue
             if effect.value:
-                # an add on a linked pair fluent keeps no condition and carries one compiled
-                # literal per link of its pair fluent, naming the other side
+                # an add on a linked pair fluent, conditional or not (WM.116), carries one
+                # compiled literal per link of its pair fluent, naming the other side
                 for link in links.of_fluent(effect.fluent):
-                    assert effect.condition == ()
                     wanted = [
                         lit
                         for lit in _compiled_literals(runtime, et)
@@ -791,6 +790,118 @@ def test_a_broken_link_entry_names_the_file_and_the_entry(
     assert "events.yaml" in str(info.value) and message in str(info.value)
 
 
+CONDITIONAL_FILE: dict[str, Any] = json.loads(json.dumps(EVENT_FILE))
+CONDITIONAL_FILE["event_types"]["EVENTTYPE2.1.1"]["effects"] = [
+    "when agent.BOOLFL.1 then PAIRFL.2(agent, patient) := 1"
+]
+CONDITIONAL_FILE["event_types"]["EVENTTYPE2.2.1"] = {
+    "requirement": "TRUE",
+    "precondition": "NOT PAIRFL.1(agent, patient)",
+    "effects": ["when patient.BOOLFL.2 then PAIRFL.1(agent, patient) := 1"],
+}
+"""``EVENT_FILE`` with conditional adds on linked pair fluents (Jon's ruling WM.116): on the
+included and excluded ``PAIRFL.2``, and on the scoped ``PAIRFL.1``."""
+
+
+def test_an_event_file_gives_a_conditional_add_on_a_linked_pair_fluent(tmp_path: Path) -> None:
+    result = _file_world(tmp_path, CONDITIONAL_FILE)
+    runtime = result.definition.runtime()
+    # the link's literal is in the precondition, where the roles are bound, and the add keeps
+    # its condition
+    add = runtime.event_type("EVENTTYPE2.1.1")
+    assert [lit.text for lit in add.precondition] == [
+        "PAIRFL.1(agent, patient)",
+        "NOT PAIRFL.3(agent, patient)",
+    ]
+    assert all(lit.origin == LINK_ORIGIN for lit in add.precondition)
+    assert [e.text for e in add.effects] == [
+        "when agent.BOOLFL.1 then PAIRFL.2(agent, patient) := 1"
+    ]
+    scoped = runtime.event_type("EVENTTYPE2.2.1")
+    assert [lit.text for lit in scoped.precondition] == [
+        "NOT PAIRFL.1(agent, patient)",
+        "SAME.PAIRFL.4(agent, patient)",
+    ]
+    assert scoped.precondition[1].origin == SCOPE_ORIGIN
+    assert scoped.effects[0].condition != ()
+    # the loader accepts the record, and the brute-force evaluator agrees with the runtime
+    # on every legal binding of the two event types in random states
+    folder = result.write(tmp_path / "world")
+    record = json.loads((folder / "definition.json").read_text(encoding="utf-8"))
+    entities = pl.read_csv(folder / "entities.csv", schema_overrides={"label": pl.Utf8})
+    places = pl.read_csv(folder / "places.csv", schema_overrides={"label": pl.Utf8})
+    pairs = pl.read_csv(
+        folder / "initial_pairs.csv",
+        schema_overrides={c: pl.Utf8 for c in ("pair_fluent", "first", "second")},
+    )
+    loaded = runtime_definition(record, entities, places, pairs)
+    assert loaded.record == record
+    brute_record, brute_entities, _ = fixture_inputs(result.definition)
+    brute = BruteForce(brute_record, brute_entities, fixture_places(result.definition) or ())
+    rng = np.random.default_rng(20261224)
+    added = skipped = 0
+    for _ in range(200):
+        state = _random_state(runtime, rng)
+        for label in ("EVENTTYPE2.1.1", "EVENTTYPE2.2.1"):
+            et = runtime.event_type(label)
+            effect = et.effects[0]
+            k = runtime.pair_index(effect.fluent)
+            for binding in legal_bindings(runtime, state, label):
+                event = Event(label, binding)
+                after = apply(runtime, state, [event], drift=False)
+                assert link_violations_of(runtime, after.pairs) == []
+                brute.step(
+                    _brute_state(runtime, state),
+                    _brute_numeric(runtime, state),
+                    [_brute_event(runtime, event)],
+                    _brute_pairs(runtime, state),
+                )
+                assert brute.pairs_record(brute.pairs_after) == after.pairs_record(runtime)
+                if after.pairs[k][binding[0], binding[1]]:
+                    added += 1
+                else:
+                    skipped += 1
+    assert added > 0 and skipped > 0
+    # the world runs, and no link is broken
+    for history in _generator(result, size=(2, 5), steps=(3, 5)).run(1, 50, STATS_STREAM):
+        for state in replay(runtime, history):
+            assert link_violations_of(runtime, state.pairs) == []
+
+
+def test_generation_draws_conditions_on_adds_on_linked_pair_fluents() -> None:
+    from semantic_world.world.event_types import compiled_literals
+
+    every_effect = {"event_types": {"effects": {"conditional_share": 1.0}}}
+    found: list[tuple[WorldResult, str, Any]] = []
+    # the tiny seeds whose taxonomies define (``TINY_SEEDS`` of the pair-generation tests)
+    for seed in (1, 2, 3, 4, 5, 8):
+        result = _world("tiny_full", HEAVY_LINKS, every_effect, {"seed": seed})
+        runtime = result.definition.runtime()
+        for et in runtime.event_types:
+            if not et.performable:
+                continue
+            for effect in et.effects:
+                if effect.pair and effect.value and effect.condition:
+                    fluent = runtime.pair_fluent(effect.fluent)
+                    if runtime.links.of_fluent(fluent.label):
+                        found.append((result, et.label, effect))
+                        # the links' literals are in the precondition
+                        wanted = compiled_literals(
+                            effect, fluent, runtime.links, runtime.computed_by_label
+                        )
+                        assert wanted
+                        present = {lit.text for lit in et.precondition}
+                        assert all(lit.text in present for lit in wanted), (et.label, effect.text)
+    # with every effect conditional and every pair fluent linked, some add on a linked pair
+    # fluent is conditional in some seed
+    assert found, "no conditional add on a linked pair fluent in six seeds"
+    for result in {id(r): r for r, _, _ in found}.values():
+        runtime = result.definition.runtime()
+        for history in _generator(result, size=(2, 5), steps=(3, 5)).run(1, 100, STATS_STREAM):
+            for state in replay(runtime, history):
+                assert link_violations_of(runtime, state.pairs) == []
+
+
 def test_a_symmetric_pair_fluent_is_never_included_in_an_asymmetric_one(tmp_path: Path) -> None:
     data = json.loads(json.dumps(EVENT_FILE))
     data["pair_fluents"]["PAIRFL.2"]["symmetry"] = "asymmetric"
@@ -914,11 +1025,46 @@ def test_the_analyses_read_the_endings(tiny_full: WorldResult) -> None:
             # the ending can make every pair of the scoped pair fluent absent
             assert reach.can_false(link.first)
     rows = {(row["event_type"], row["role"]): row for row in tiny_full.roles}
+    locations = {f.label for f in runtime.pair_fluents if f.location}
+
+    def changes_state(effect, role: str) -> bool:
+        if effect.pair:
+            return effect.fluent not in locations and role in effect.roles
+        return effect.role == role
+
+    compiled_seen = 0
     for et in runtime.event_types:
+        if not et.performable:
+            continue
+        for role in et.roles:
+            row = rows[(et.label, role)]
+            # a compiled effect of a link (an ending or the delete of an included pair) makes
+            # no patient (Jon's ruling WM.119): the character follows the named effects alone
+            named = [e for e in et.effects if not e.compiled and changes_state(e, role)]
+            moved = [
+                e
+                for e in et.effects
+                if e.pair and e.fluent in locations and e.role == role and not e.compiled
+            ]
+            expected = (
+                "patient and theme"
+                if named and moved
+                else "patient"
+                if named
+                else "theme"
+                if moved
+                else "neither"
+            )
+            assert row["character"] == expected, (et.label, role, row)
+            for effect in et.effects:
+                if effect.compiled and role in effect.roles:
+                    compiled_seen += 1
+                    assert "END " not in row["patient_effects"]
+                    if effect.pair:
+                        assert effect.unconditional.assignment not in row["patient_effects"]
         if et.move:
-            row = rows[(et.label, "agent")]
-            assert row["character"] == "patient and theme"
-            assert all(e.text in row["patient_effects"] for e in et.effects if e.ending)
+            assert rows[(et.label, "agent")]["character"] in ("theme", "patient and theme")
+    assert compiled_seen > 0
 
 
 def test_the_hand_fixtures_cover_the_link_cases() -> None:

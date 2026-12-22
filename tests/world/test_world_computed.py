@@ -1126,10 +1126,15 @@ def test_the_role_analysis_reads_the_effects(
             if et.arity == 1
             else "two_place"
         )
+        # a compiled effect of a link (an ending or the delete of an included pair, stage
+        # d3a) makes no patient (Jon's ruling WM.119)
         changes = [
             e for e in et.effects
-            if (not e.pair and e.role == row["role"])
-            or (e.pair and e.fluent not in locations and row["role"] in e.roles)
+            if not e.compiled
+            and (
+                (not e.pair and e.role == row["role"])
+                or (e.pair and e.fluent not in locations and row["role"] in e.roles)
+            )
         ]  # fmt: skip
         moves = [
             e for e in et.effects if e.pair and e.fluent in locations and e.role == row["role"]
