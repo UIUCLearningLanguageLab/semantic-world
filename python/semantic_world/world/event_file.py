@@ -40,8 +40,14 @@ from semantic_world.taxonomy.expressions import (
     Var,
     parse_expression,
 )
-from semantic_world.world.dynamics import AnyLiteral, Effect, Literal, PairLiteral
-from semantic_world.world.pair_fluents import SYMMETRIES
+from semantic_world.world.dynamics import (
+    AnyLiteral,
+    Effect,
+    Literal,
+    PairLiteral,
+    parse_condition,
+)
+from semantic_world.world.pair_fluents import CARRIERS, CARRY_MODES, SYMMETRIES
 
 _EVENT_TYPE = re.compile(r"^EVENTTYPE1\.\d+$|^EVENTTYPE2\.\d+(\.\d+)*$")
 _PLACE_EVENT_TYPE = re.compile(r"^PLACEEVENTTYPE\.\d+$")
@@ -289,7 +295,11 @@ def _read_place_event_types(root: _Node) -> dict[str, ExplicitPlaceEventType]:
 def _read_pair_fluents(root: _Node) -> dict[str, dict[str, Any]]:
     """The ``pair_fluents`` block: ``PAIRFL.<n>: {symmetry: symmetric | asymmetric | general,
     functional: bool, initial_rate}``, in label order. ``total: true`` (a location fluent) is an
-    error: the configuration's ``pair_fluents.locations`` makes the location fluents (stage c3a)."""
+    error: the configuration's ``pair_fluents.locations`` makes the location fluents (stage c3a).
+    An entry's ``carry`` (stage d3b, WM.85) is ``{mode: always | never | conditional, carrier:
+    first | second, condition: "<literals over carrier and carried>"}``: the carrier for a
+    carrying mode, the condition for ``conditional`` alone (drawn when absent); the generator
+    checks the profile and the scope against them, naming the file."""
     node = root.mapping("pair_fluents")
     found: dict[str, dict[str, Any]] = {}
     for label in list(node.data):
@@ -318,6 +328,28 @@ def _read_pair_fluents(root: _Node) -> dict[str, dict[str, Any]]:
                     "a symmetric pair fluent is backward functional exactly when it is "
                     "functional (its columns are its rows); say functional",
                 )
+        if "carry" in entry.data:
+            carry = entry.mapping("carry")
+            assert carry is not None
+            mode = carry.choice("mode", _MISSING, CARRY_MODES)
+            record: dict[str, Any] = {"mode": mode}
+            if mode == "never":
+                for key in ("carrier", "condition"):
+                    if key in carry.data:
+                        raise carry.error(key, f"a pair fluent that carries never has no {key}")
+            else:
+                record["carrier"] = carry.choice("carrier", _MISSING, CARRIERS)
+                if "condition" in carry.data:
+                    if mode != "conditional":
+                        raise carry.error("condition", "carrying always has no condition")
+                    text = carry.string("condition", _MISSING)
+                    assert text is not None
+                    try:
+                        record["condition"] = parse_condition(text)
+                    except ValueError as error:
+                        raise carry.error("condition", str(error)) from None
+            carry.finish()
+            found[label]["carry"] = record
         entry.finish()
     node.finish()
     return dict(sorted(found.items(), key=lambda item: int(item[0].split(".")[1])))

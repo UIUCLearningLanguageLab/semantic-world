@@ -37,6 +37,7 @@ import polars as pl
 
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.taxonomy.rules import _draw
+from semantic_world.world.dynamics import CARRY_ROLES
 from semantic_world.world.errors import WorldError
 from semantic_world.world.sorts import ENTITY_SORT, PLACE_SORT, SIGNATURE_KEY
 
@@ -44,6 +45,20 @@ PAIR_PREFIX = "PAIRFL"
 PAIR_FLUENT_KIND = "pair_fluent"
 """The symbol kind of a pair fluent in ``definition.json``."""
 SYMMETRIES = ("symmetric", "asymmetric", "general")
+CARRY_ALWAYS = "always"
+CARRY_CONDITIONAL = "conditional"
+CARRY_NEVER = "never"
+CARRY_MODES = (CARRY_ALWAYS, CARRY_NEVER, CARRY_CONDITIONAL)
+"""The carry modes of a scoped pair fluent (stage d3b, WM.85): ``always`` (the carrier's move
+takes the carried along, and the carried cannot move by itself), ``never`` (the pair ends by
+scope when either side moves), and ``conditional`` (the carried comes along when the pair
+fluent's condition holds over the two, and the pair ends otherwise). ``never`` is the mode of
+every scoped pair fluent without a ``carry`` key, so that a world without carrying writes its
+pair fluents as stage d3a did."""
+CARRIERS = ("first", "second")
+CARRY_KEY = "carry"
+"""The key of the carry mode in a pair fluent's symbol record: ``{"mode": ..., "carrier": ...}``,
+with the ``condition`` of a conditional one; written only for a carrying pair fluent."""
 INITIAL_PAIRS_FILE = "initial_pairs.csv"
 INITIAL_PAIRS_COLUMNS = ("pair_fluent", "first", "second")
 """The columns of ``initial_pairs.csv``: the pair fluent's label, and the labels of the first
@@ -83,10 +98,69 @@ class PairFluent:
     its rows (``functional`` says it), nor on a location fluent (a place holds any number).
     Compiled like ``functional``: an add of ``PAIRFL.k(x, y)`` gains ``NOT SOMEOF.PAIRFL.k(y)``
     with the origin ``profile``."""
+    carry: str | None = None
+    """The carry mode of a carrying pair fluent (stage d3b, WM.85): ``always`` or
+    ``conditional``; None for a pair fluent that carries never (every scoped pair fluent
+    without a mode, and every unscoped one). A carrying pair fluent is between entities, not
+    symmetric, and scoped to a location fluent (the generator and the loader check the scope,
+    which the links hold)."""
+    carrier: str | None = None
+    """Which argument carries: ``first`` (the first argument carries the second, as in "the owl
+    holds the mouse"; the pair fluent is backward functional, so that a carried entity has one
+    carrier) or ``second`` (the second carries the first, as in "the blade is attached to the
+    stick"; the pair fluent is functional). None for a pair fluent that carries never."""
+    carry_condition: tuple[Any, ...] | None = None
+    """The condition of conditional carrying: a tuple of condition literals over the roles
+    ``carrier`` and ``carried`` (``carried.PROPERTY.3 AND NOT carrier.BOOLFL.1``, or a computed
+    literal of stage d2 over them), under which the carried comes along; None for the other
+    modes, and for a conditional pair fluent whose condition is not drawn yet (the generator
+    draws it from ``world:carry`` once every effect of the world is known)."""
 
     def __post_init__(self) -> None:
         if self.symmetry not in SYMMETRIES:
             raise WorldError(f"{self.label}: unknown symmetry {self.symmetry!r}")
+        if self.carry is not None:
+            if self.carry not in (CARRY_ALWAYS, CARRY_CONDITIONAL):
+                raise WorldError(
+                    f"{self.label}: unknown carry mode {self.carry!r}; a carrying pair fluent is "
+                    f"{CARRY_ALWAYS} or {CARRY_CONDITIONAL}, and {CARRY_NEVER} is written as no "
+                    f"mode"
+                )
+            if self.carrier not in CARRIERS:
+                raise WorldError(
+                    f"{self.label}: a carrying pair fluent names its carrier, first or second, "
+                    f"not {self.carrier!r}"
+                )
+            if self.symmetric:
+                raise WorldError(
+                    f"{self.label}: a symmetric pair fluent cannot carry (neither side is the "
+                    f"carrier)"
+                )
+            if self.total:
+                raise WorldError(f"{self.label}: a location fluent cannot carry")
+            if self.carrier == "second" and not self.functional:
+                raise WorldError(
+                    f"{self.label}: the second argument carries, so the pair fluent is "
+                    f"functional (a carried entity has at most one carrier)"
+                )
+            if self.carrier == "first" and not self.backward_functional:
+                raise WorldError(
+                    f"{self.label}: the first argument carries, so the pair fluent is backward "
+                    f"functional (a carried entity has at most one carrier)"
+                )
+            if self.carry == CARRY_ALWAYS and self.carry_condition is not None:
+                raise WorldError(f"{self.label}: carrying always has no condition")
+            if self.carry_condition is not None and not self.carry_condition:
+                raise WorldError(f"{self.label}: a carry condition has at least one literal")
+            for literal in self.carry_condition or ():
+                roles = {literal.role, getattr(literal, "second", None)} - {None}
+                if not roles <= set(CARRY_ROLES):
+                    raise WorldError(
+                        f"{self.label}: the carry condition literal {literal.text} names a role "
+                        f"that is not carrier or carried"
+                    )
+        elif self.carrier is not None or self.carry_condition is not None:
+            raise WorldError(f"{self.label}: a carrier or a carry condition without a carry mode")
         if self.signature is None:
             object.__setattr__(
                 self, "signature", (ENTITY_SORT, PLACE_SORT if self.total else ENTITY_SORT)
@@ -140,6 +214,44 @@ class PairFluent:
         return self.signature[1] == PLACE_SORT
 
     @property
+    def carries(self) -> bool:
+        """Whether the pair fluent carries, always or conditionally (stage d3b)."""
+        return self.carry is not None
+
+    @property
+    def carrier_first(self) -> bool:
+        """Whether the first argument carries the second (a carrying pair fluent)."""
+        return self.carrier == "first"
+
+    @property
+    def acyclic(self) -> bool:
+        """Whether the pair fluent's pairs may form no cycle (stage d3b): the carrying pair
+        fluents, whose chains carrying follows (WM.85). Stage d6 adds the declared acyclic
+        profile; until then the carrying pair fluents are the acyclic ones, and the initial
+        pairs alone are drawn acyclic (the runtime's traversal of a carry group is safe on a
+        cycle, and no add is blocked for closing one until stage d6)."""
+        return self.carry is not None
+
+    @property
+    def carry_mode(self) -> str:
+        """The carry mode as the profile states it: ``always``, ``conditional``, or ``never``."""
+        return self.carry if self.carry is not None else CARRY_NEVER
+
+    def carry_record(self) -> dict[str, Any] | None:
+        """The ``carry`` entry of the symbol record, or None for a pair fluent that carries
+        never: the mode, the carrier, and, for a conditional one with its condition drawn, the
+        condition's literals and expression."""
+        if self.carry is None:
+            return None
+        record: dict[str, Any] = {"mode": self.carry, "carrier": self.carrier}
+        if self.carry_condition is not None:
+            record["condition"] = {
+                "literals": [lit.record() for lit in self.carry_condition],
+                "expression": " AND ".join(lit.text for lit in self.carry_condition),
+            }
+        return record
+
+    @property
     def targets_sort(self) -> str:
         """The sort of the second argument (stage d1): what the columns of the matrix are."""
         assert self.signature is not None
@@ -175,6 +287,11 @@ class PairFluent:
         }
         if self.backward_functional:
             record["backward_functional"] = True
+        carry = self.carry_record()
+        if carry is not None:
+            # a carrying pair fluent (stage d3b) writes its mode, its carrier, and its
+            # condition; a pair fluent that carries never is written as stage d3a wrote it
+            record[CARRY_KEY] = carry
         record["total"] = self.total
         record["initial_rate"] = None if self.initial_rate is None else float(self.initial_rate)
         return record
@@ -187,6 +304,23 @@ class PairFluent:
             raise WorldError(f"{label} is not a pair fluent label")
         rate = data["initial_rate"]
         signature = data.get(SIGNATURE_KEY)
+        carry = data.get(CARRY_KEY)
+        mode: str | None = None
+        carrier: str | None = None
+        condition: tuple[Any, ...] | None = None
+        if carry is not None:
+            if not isinstance(carry, Mapping):
+                raise WorldError(f"{label}: the carry entry is {carry!r}, not a mapping")
+            mode = str(carry.get("mode"))
+            if mode == CARRY_NEVER:
+                raise WorldError(
+                    f"{label}: the carry mode {CARRY_NEVER} is written as no carry entry"
+                )
+            carrier = None if carry.get("carrier") is None else str(carry["carrier"])
+            if "condition" in carry:
+                from semantic_world.world.dynamics import condition_from_records
+
+                condition = condition_from_records(carry["condition"]["literals"])
         return cls(
             label,
             int(number),
@@ -196,6 +330,9 @@ class PairFluent:
             bool(data.get("total", False)),
             None if signature is None else tuple(str(s) for s in signature),
             bool(data.get("backward_functional", False)),
+            mode,
+            carrier,
+            condition,
         )
 
 
@@ -346,7 +483,9 @@ def draw_initial_pairs(
     the ordered pairs the links permit, WM.82) the draw runs over the allowed pairs alone: a
     candidate partner outside them is left out, an ordered pair outside them gets no draw, a
     symmetric pair needs both directions allowed, and an asymmetric pair with one direction
-    allowed takes that direction without the direction draw."""
+    allowed takes that direction without the direction draw. An acyclic pair fluent (stage
+    d3b: the carrying ones) draws no pair that closes a loop: a candidate partner from which
+    the entity is already reachable is left out, as a candidate outside the allowed pairs is."""
     if fluent.total:
         raise WorldError(
             f"{fluent.label} is a location fluent; its initial pairs are the initial places"
@@ -356,7 +495,7 @@ def draw_initial_pairs(
     ok = None if allowed is None else np.asarray(allowed, dtype=bool)
 
     def permitted(x: int, y: int) -> bool:
-        return ok is None or bool(ok[x, y])
+        return (ok is None or bool(ok[x, y])) and not (fluent.acyclic and _reaches(matrix, y, x))
 
     if fluent.backward_functional and not fluent.functional:
         # stage d2: the mirror of the functional procedure over the columns, in entity order
@@ -413,6 +552,23 @@ def draw_initial_pairs(
                 else:
                     matrix[y, x] = True
     return matrix
+
+
+def _reaches(matrix: np.ndarray, start: int, goal: int) -> bool:
+    """Whether ``goal`` is reachable from ``start`` along the pairs of the matrix (a path of
+    one pair or more): adding ``(goal, start)`` would then close a loop."""
+    seen = {start}
+    frontier = [start]
+    while frontier:
+        current = frontier.pop()
+        for nxt in np.flatnonzero(matrix[current]):
+            nxt = int(nxt)
+            if nxt == goal:
+                return True
+            if nxt not in seen:
+                seen.add(nxt)
+                frontier.append(nxt)
+    return False
 
 
 def _partners_keeping_profile(fluent: PairFluent, matrix: np.ndarray, x: int) -> list[int]:

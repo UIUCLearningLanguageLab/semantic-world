@@ -50,6 +50,7 @@ import polars as pl
 
 from semantic_world.common.boolean import TruthTable
 from semantic_world.taxonomy.rules import Rule, Threshold, input_key
+from semantic_world.world.carry import check_carry, never_conditional_without_condition
 from semantic_world.world.computed import (
     COMPUTED_KIND,
     PARTNER_WITH,
@@ -66,6 +67,8 @@ from semantic_world.world.constraints import (
     ScalarComparison,
 )
 from semantic_world.world.dynamics import (
+    CARRY_KIND,
+    CARRY_ORIGIN,
     COMPUTED_KINDS,
     COMPUTED_PARTNERS,
     COMPUTED_VIA,
@@ -1085,6 +1088,11 @@ def build_definition(
         declared_facts(pair_fluents, list(computed) + rule_facts + literal_facts + link_facts)
     )
     check_links(links, by_pair_label, {f.label: f for f in facts})
+    check_carry(pair_fluents, links)
+    if missing := never_conditional_without_condition(pair_fluents):
+        raise WorldError(
+            f"the conditional carrying pair fluents {', '.join(missing)} have no condition"
+        )
     symbols = tuple(
         _symbols(statics, fluents, event_types, numeric, pair_fluents, facts, links)
         + (_place_symbols(places) if places is not None else [])
@@ -2131,8 +2139,13 @@ def _runtime_definition(
     links = Links(link_symbols)
     try:
         check_links(links, by_pair_label, by_fact_label)
+        check_carry(pair_fluents, links)
     except WorldError as error:
         raise DefinitionError(f"the links are malformed: {error}") from None
+    if missing := never_conditional_without_condition(pair_fluents):
+        raise DefinitionError(
+            f"the conditional carrying pair fluents {', '.join(missing)} have no condition"
+        )
     for sort_name, labels_of_sort in (
         (PLACE_SORT, [*place_free, *place_derived, *place_scalars, *place_event_types]),
     ):
@@ -2520,6 +2533,13 @@ def _runtime_definition(
                 effects.append(
                     _ending_effect(label, effect, arity, role_sorts, by_pair_label, links)
                 )
+                continue
+            if effect.get("kind") == CARRY_KIND:
+                _expect(
+                    entry.get("place_kind") == "move",
+                    f"a carry effect of {label}, which is not a move; a move's agent carries",
+                )
+                effects.append(_carry_effect(label, effect, role_sorts, by_pair_label, links))
                 continue
             if effect.get("kind") == PAIR_KIND:
                 _expect(
@@ -2968,6 +2988,48 @@ def _ending_effect(
     parsed = Effect.from_record(effect)
     assert parsed is not None
     return Effect(role, fluent.label, False, (), None, True, link.origin, link.label)
+
+
+def _carry_effect(
+    label: str,
+    effect: Mapping[str, Any],
+    role_sorts: Mapping[str, str],
+    by_pair_label: Mapping[str, PairFluent],
+    links: Links,
+) -> Effect:
+    """A carry effect's record (stage d3b), checked: the agent (an entity), a carrying pair
+    fluent between entities, and its scope as the link the effect keeps, with the origin
+    ``carry``."""
+    role = str(effect.get("role"))
+    _expect(
+        role == "agent" and role_sorts.get(role) == ENTITY_SORT,
+        f"a carry effect of {label} names the role {effect.get('role')!r}; a move's agent carries",
+    )
+    fluent = by_pair_label.get(str(effect.get("pair_fluent")))
+    _expect(
+        fluent is not None and not fluent.location,
+        f"a carry effect of {label} carries on {effect.get('pair_fluent')}, which is not a pair "
+        f"fluent between entities",
+    )
+    assert fluent is not None
+    _expect(
+        fluent.carries,
+        f"a carry effect of {label} carries on {fluent.label}, which carries never",
+    )
+    link_label = str(effect.get("link"))
+    _expect(
+        link_label in links
+        and links[link_label].kind == "scope"
+        and links[link_label].first == fluent.label,
+        f"a carry effect of {label} keeps {effect.get('link')!r}, which is not the scope of "
+        f"{fluent.label}",
+    )
+    _expect(
+        effect.get("origin") in (None, CARRY_ORIGIN),
+        f"a carry effect of {label} has the origin {effect.get('origin')!r}; a carry effect's "
+        f"origin is {CARRY_ORIGIN!r}",
+    )
+    return Effect(role, fluent.label, True, (), None, False, CARRY_ORIGIN, link_label, True)
 
 
 def _pair_literal(

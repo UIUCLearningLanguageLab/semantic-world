@@ -2,10 +2,10 @@
  "version": 1,
  "name": "tiny_full_seed4",
  "description": "6 random steps of the tiny_full world from its initial state, fixture seed 4: at each step, up to three non-interfering legal events.",
- "rule_set_id": "99c41a232e09cd3a1bfacc1cb5b4b4cbbe9ea6aee63834c3e2132fe2fadd2427",
+ "rule_set_id": "9f2bb8563ba657f525c45f0e49dddeacb2401f4b5e2f433bb3e5e728a9b4168a",
  "definition": {
   "version": 1,
-  "rule_set_id": "99c41a232e09cd3a1bfacc1cb5b4b4cbbe9ea6aee63834c3e2132fe2fadd2427",
+  "rule_set_id": "9f2bb8563ba657f525c45f0e49dddeacb2401f4b5e2f433bb3e5e728a9b4168a",
   "sorts": [
    {
     "label": "SORT.ENTITY",
@@ -408,13 +408,13 @@
       "role": "agent",
       "fluent": "BOOLFL.2",
       "value": true,
-      "expression": "when NOT agent.BOOLFL.4 AND agent.BOOLFL.1 then agent.BOOLFL.2 := 1",
+      "expression": "when NOT agent.BOOLFL.1 AND agent.NUMFL.1 > 0.75 then agent.BOOLFL.2 := 1",
       "condition": {
        "literals": [
-        {"role": "agent", "kind": "fluent", "symbol": "BOOLFL.4", "value": false},
-        {"role": "agent", "kind": "fluent", "symbol": "BOOLFL.1", "value": true}
+        {"role": "agent", "kind": "fluent", "symbol": "BOOLFL.1", "value": false},
+        {"role": "agent", "kind": "numeric", "symbol": "NUMFL.1", "operator": ">", "threshold": 0.75}
        ],
-       "expression": "NOT agent.BOOLFL.4 AND agent.BOOLFL.1"
+       "expression": "NOT agent.BOOLFL.1 AND agent.NUMFL.1 > 0.75"
       }
      }
     ]
@@ -539,7 +539,19 @@
      "expression": "patient.NUMFL.2 <= 0.5 AND SOME.PAIRFL.2.WITH.PART.3(agent) AND agent.NUMFL.2 <= 0.5 AND SAME.PAIRFL.3(agent, patient)"
     },
     "effects": [
-     {"role": "agent", "fluent": "NUMFL.1", "operator": "+=", "amount": 0.1152, "expression": "agent.NUMFL.1 += 0.1152"},
+     {
+      "role": "agent",
+      "fluent": "NUMFL.1",
+      "operator": "+=",
+      "amount": 0.1152,
+      "expression": "when NOT patient.PROPERTY.4 then agent.NUMFL.1 += 0.1152",
+      "condition": {
+       "literals": [
+        {"role": "patient", "kind": "feature", "symbol": "PROPERTY.4", "value": false}
+       ],
+       "expression": "NOT patient.PROPERTY.4"
+      }
+     },
      {"role": "patient", "fluent": "BOOLFL.3", "value": false, "expression": "patient.BOOLFL.3 := 0"}
     ]
    },
@@ -596,18 +608,7 @@
      "expression": "patient.NUMFL.2 <= 0.5"
     },
     "effects": [
-     {
-      "role": "patient",
-      "fluent": "BOOLFL.2",
-      "value": true,
-      "expression": "when NOT patient.PROPERTY.4 then patient.BOOLFL.2 := 1",
-      "condition": {
-       "literals": [
-        {"role": "patient", "kind": "feature", "symbol": "PROPERTY.4", "value": false}
-       ],
-       "expression": "NOT patient.PROPERTY.4"
-      }
-     }
+     {"role": "patient", "fluent": "BOOLFL.2", "value": true, "expression": "patient.BOOLFL.2 := 1"}
     ]
    },
    {

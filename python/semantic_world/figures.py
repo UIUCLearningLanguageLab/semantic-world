@@ -57,6 +57,7 @@ WORLD_CONFIGS = {
     "default": "data/world/default.yaml",
     "tiny_pairs": "data/world/tiny_pairs.yaml",
     "tiny_place_chain": "data/world/tiny_place_chain.yaml",
+    "tiny_carry": "data/world/tiny_carry.yaml",
     "tiny_full": "data/world/tiny_full.yaml",
     "default_full": "data/world/default_full.yaml",
 }
@@ -64,7 +65,8 @@ WORLD_CONFIGS = {
 c4a (WM.63; until then they lived in ``tiny_full.yaml`` and ``default_full.yaml``, which stage
 c4a removed), ``tiny_pairs`` is stage c2a's world from an event file, kept so that its identity
 is tested, and ``tiny_place_chain`` is stage c3a's world with a location fluent and the place
-chain example's moves and acts. ``tiny_full`` and ``default_full`` are back since stage d2 of
+chain example's moves and acts, and ``tiny_carry`` is stage d3b's world with the carry example's
+two carrying pair fluents. ``tiny_full`` and ``default_full`` are back since stage d2 of
 phase (d), under WM.63's pattern: they carry the phase (d) settings until stage d7, while the
 tiny and default corpora keep running on ``tiny`` and ``default``."""
 CORPUS_CONFIGS = {"tiny": "data/corpus/tiny.yaml", "default": "data/corpus/default.yaml"}
@@ -72,8 +74,8 @@ CORPUS_CONFIGS = {"tiny": "data/corpus/tiny.yaml", "default": "data/corpus/defau
 since stage c4a)."""
 BASELINE_NAMES = ("tiny", "default", "tiny_full", "default_full")
 """The worlds whose off-setting baselines the snapshot holds: every world of the snapshot
-without an event file (``tiny_pairs`` and ``tiny_place_chain`` define pair fluents and place
-event types in a file, which the off settings would refuse)."""
+without an event file (``tiny_pairs``, ``tiny_place_chain``, and ``tiny_carry`` define pair
+fluents, place event types, or carry modes in a file, which the off settings would refuse)."""
 GUIDES = (
     "README.md",
     "docs/guides/README.md",
@@ -111,13 +113,21 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
     "links_off": {
         "pair_fluents": {"links": {"scope_share": 0, "inclusions": 0, "exclusions": 0}},
     },
+    # stage d3b: the carry modes (world:carry) and the computed literals in drawn conditions
+    # (world:computed_conditions, WM.108), on in tiny_full and default_full alone until stage d7
+    "carry_off": {"pair_fluents": {"carry": {"conditional_share": 0}}},
+    "computed_conditions_off": {"event_types": {"effects": {"computed_share": 0}}},
     "phase_d_off": {
         "pair_fluents": {
             "backward_functional_rate": 0,
             "with_share": 0,
             "links": {"scope_share": 0, "inclusions": 0, "exclusions": 0},
+            "carry": {"conditional_share": 0},
         },
-        "event_types": {"preconditions": {"computed_share": 0}},
+        "event_types": {
+            "preconditions": {"computed_share": 0},
+            "effects": {"computed_share": 0},
+        },
     },
 }
 """The features of the world with an off setting, and the setting: conditional effects (stage
@@ -145,7 +155,11 @@ and ``default`` worlds of stage d1, identity for identity); in ``tiny`` and ``de
 are off already, so their baselines there are the worlds themselves. Stage d3a adds the links
 between pair fluents (``links_off``: with the scope share and both counts at 0 nothing is drawn
 from ``world:links``, so ``tiny_full`` and ``default_full`` are the worlds of stage d2) and puts
-them in ``phase_d_off`` too."""
+them in ``phase_d_off`` too. Stage d3b adds the carry modes (``carry_off``: with the conditional
+share at 0 nothing is drawn from ``world:carry``) and the computed literals in drawn conditions
+(``computed_conditions_off``: with the effects' computed share at 0 nothing is drawn from
+``world:computed_conditions``), each of which alone off gives the world of stage d3a with the
+other on, and both in ``phase_d_off``."""
 
 _MARKER = re.compile(
     r"<!--figure:(?P<key>[A-Za-z0-9_.]+)(?:\|(?P<format>[^>]*?))?-->(?P<text>.*?)<!--/figure-->",
@@ -402,7 +416,8 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
                 f"`{label}` (the location fluent: general, functional, and total)"
                 if row["initial_rate"] is None
                 else f"`{label}` ({row['symmetry']}{', functional' if row['functional'] else ''}"
-                f"{', backward functional' if row.get('backward_functional') else ''}, "
+                f"{', backward functional' if row.get('backward_functional') else ''}"
+                f"{', carries ' + row['carry'] if row.get('carry') else ''}, "
                 f"rate {row['initial_rate']})"
                 for label, row in pair_block["fluents"].items()
             ),
@@ -414,6 +429,12 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
         # the links of stage d3a, only in a world with links: the summary numbers, not the list
         figures["links"] = json.loads(
             json.dumps({k: v for k, v in stats["links"].items() if k != "links"})
+        )
+    if stats.get("carry"):
+        # the carrying of stage d3b, only in a world where a pair fluent carries: the summary
+        # numbers, not the pair fluents' entries
+        figures["carry"] = json.loads(
+            json.dumps({k: v for k, v in stats["carry"].items() if k != "fluents"})
         )
     # the reachability, dependency, and role analyses of stage d2 run in every world
     figures["reachability"] = json.loads(json.dumps(stats["reachability"]))
@@ -1087,7 +1108,8 @@ def write_snapshot(
     changed = moves(old, new)
     header = (
         "# The figures of the default and tiny runs (and of the tiny_pairs, tiny_place_chain,\n"
-        "# tiny_full, and default_full worlds), and the baselines of the off settings.\n"
+        "# tiny_carry, tiny_full, and default_full worlds), and the baselines of the off\n"
+        "# settings.\n"
         "# Written by `python -m semantic_world.figures snapshot` from the runs in runs/;\n"
         "# compared by tests/figures/test_figures.py against runs regenerated in memory. Never\n"
         "# edited by hand: rewrite it on purpose after a change that alters a run, and say what\n"

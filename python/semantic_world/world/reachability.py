@@ -42,6 +42,7 @@ from typing import Any
 import numpy as np
 
 from semantic_world.common.boolean import TruthTable
+from semantic_world.world.carry import carrying_fluents
 from semantic_world.world.computed import PARTNER_RELATED_TO, PARTNER_WITH, PARTNERS_RELATED
 from semantic_world.world.definition import EventTypeRecord, RuntimeDefinition
 from semantic_world.world.dynamics import (
@@ -172,10 +173,21 @@ def _effect_spec(
     thresholds: Mapping[str, Sequence[float]],
     statics: Mapping,
 ) -> EffectSpec:
-    if effect.ending:
+    if effect.carry:
+        # a carry effect (stage d3b) puts the carried entities at the move's place, and ends
+        # their pairs with those left behind on every pair fluent scoped to the location fluent
+        # (the move's endings), and on those included in them
+        location = definition.links[effect.link].location  # type: ignore[index]
+        assert location is not None
+        produces: tuple[tuple[str, bool], ...] = ((location, True),) + tuple(
+            (fluent, False)
+            for scope in definition.links.scopes_on(location)
+            for fluent in (scope.first, *definition.links.included_in(scope.first))
+        )
+    elif effect.ending:
         # an automatic ending (stage d3a) makes pairs of its pair fluent, and of those
         # included in it, absent
-        produces: tuple[tuple[str, bool], ...] = tuple(
+        produces = tuple(
             (fluent, False)
             for fluent in (effect.fluent, *definition.links.included_in(effect.fluent))
         )
@@ -798,6 +810,8 @@ class _Individuals:
         }
 
     def _produce(self, effect: Effect, roles: Mapping[str, np.ndarray]) -> bool:
+        if effect.carry:
+            return self._produce_carry(effect, roles)
         if effect.ending:
             # an automatic ending (stage d3a): every pair of the role's entity, as first and
             # as second argument, on its pair fluent and on those included in it, can be absent
@@ -830,6 +844,51 @@ class _Individuals:
         before = array[roles[effect.role]].all()
         array[roles[effect.role]] = True
         return not bool(before)
+
+    def _carried_closure(self, location: str) -> np.ndarray:
+        """Which entities each entity may carry, directly or through chains, on the carrying
+        pair fluents scoped to the location fluent, whatever the conditions say (a sound
+        over-approximation): ``C[x, y]`` from the possible pairs so far, as the reflexive and
+        transitive closure of the carrying relation."""
+        definition = self.definition
+        n = self.n
+        direct = np.eye(n, dtype=bool)
+        for fluent in carrying_fluents(definition.pair_fluents, definition.links, location):
+            possible = self.pair[(fluent.label, True)]
+            direct |= possible if fluent.carrier_first else possible.T
+        closure = direct
+        while True:
+            # repeated squaring: the paths of length up to 2^k
+            squared = (closure.astype(np.uint8) @ closure.astype(np.uint8)) > 0
+            if np.array_equal(squared, closure):
+                return closure
+            closure = squared
+
+    def _produce_carry(self, effect: Effect, roles: Mapping[str, np.ndarray]) -> bool:
+        """A carry effect (stage d3b): every entity the mover may carry can be at the move's
+        place, and every pair of such an entity on a pair fluent scoped to the location fluent,
+        or included in one, can be absent."""
+        definition = self.definition
+        location = definition.links[effect.link].location  # type: ignore[index]
+        assert location is not None
+        closure = self._carried_closure(location)
+        movers, places = roles["agent"], roles["patient"]
+        targets = np.zeros((self.n, self.m), dtype=bool)
+        targets[movers, places] = True
+        carried_targets = (closure.T.astype(np.uint8) @ targets.astype(np.uint8)) > 0
+        array = self.pair[(location, True)]
+        before = bool((array | ~carried_targets).all())
+        array |= carried_targets
+        changed = not before
+        moving = closure[movers].any(axis=0)
+        for scope in definition.links.scopes_on(location):
+            for fluent in (scope.first, *definition.links.included_in(scope.first)):
+                absent = self.pair[(fluent, False)]
+                was = bool(absent[moving, :].all() and absent[:, moving].all())
+                absent[moving, :] = True
+                absent[:, moving] = True
+                changed |= not was
+        return changed
 
 
 def individual_analysis(

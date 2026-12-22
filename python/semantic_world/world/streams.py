@@ -43,7 +43,15 @@ every earlier draw stands. The stage's follow-up adds ``world:with_rules`` after
 ruling WM.109): the second draw that replaces one input of a share of the derived rules by a
 form-2 computed literal, at ``pair_fluents.with_share``, after the effects are drawn; with the
 share at 0 the stream is never read, and the derived rules are drawn from ``world:fluents`` as
-before.
+before. Stage d3a adds ``world:links`` (the links between pair fluents, and from the part
+``world:links:initial_pairs`` the initial pairs of the linked pair fluents, drawn again under the
+links). Stage d3b adds ``world:carry`` (the carry modes of the scoped pair fluents at
+``pair_fluents.carry.conditional_share``, the carrier of a drawn conditional one, and the
+conditions of conditional carrying, WM.85) and ``world:computed_conditions`` (the computed
+literals that replace drawn condition literals at ``event_types.effects.computed_share``, WM.108;
+the place event types draw from the part ``world:computed_conditions:places`` and the carry
+conditions from ``world:computed_conditions:carry``), both after every earlier stream, so that
+with the share at 0 nothing is read from them.
 """
 
 from __future__ import annotations
@@ -83,6 +91,8 @@ STREAM_NAMES = (
     "computed",
     "with_rules",
     "links",
+    "carry",
+    "computed_conditions",
 )
 """The order is the order of creation: the two place streams of stage c1 (``world:places``, the
 place taxonomy's seed, and ``world:place_event_types``, the requirements of the place event types
@@ -132,6 +142,8 @@ class WorldStreams:
     computed: np.random.Generator
     with_rules: np.random.Generator
     links: np.random.Generator
+    carry: np.random.Generator
+    computed_conditions: np.random.Generator
 
     def __init__(self, master_seed: int) -> None:
         self.master_seed = master_seed

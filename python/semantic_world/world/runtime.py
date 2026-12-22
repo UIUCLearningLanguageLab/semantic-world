@@ -52,9 +52,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from semantic_world.world.carry import carry_candidates, carry_group
 from semantic_world.world.computed import parse_relation
 from semantic_world.world.definition import EventTypeRecord, RuntimeDefinition
 from semantic_world.world.dynamics import (
+    CARRY_ROLES,
     COMPUTED_PARTNERS,
     COMPUTED_VIA,
     COMPUTED_WITH,
@@ -72,7 +74,7 @@ from semantic_world.world.errors import (
     ProfileViolationError,
     WorldError,
 )
-from semantic_world.world.links import link_violations
+from semantic_world.world.links import SCOPE, link_violations
 from semantic_world.world.matrices import AgreementReport, check_agreement
 from semantic_world.world.numeric import clamp
 from semantic_world.world.pair_fluents import matrices_from_rows, pair_rows, profile_violations
@@ -1279,21 +1281,32 @@ def _pair_keys(
 
 
 def _writes(
-    event: Event, et: EventTypeRecord, definition: RuntimeDefinition | None = None
+    event: Event,
+    et: EventTypeRecord,
+    definition: RuntimeDefinition | None = None,
+    group: Mapping[int, int | None] | None = None,
 ) -> dict[Key, bool | float]:
     """The facts the event may write, ``{key: value}`` (a numeric effect's signed constant for a
     numeric fluent; an ordered pair, and its reverse for a symmetric pair fluent, for a pair
     effect): every effect counts, whether or not its condition holds in the state. An automatic
     ending (stage d3a) writes the row and the column of its role's entity on its pair fluent
-    and on every pair fluent included in it."""
+    and on every pair fluent included in it. With the move's carry group (stage d3b, computed
+    in the step's starting state by :func:`carry_group_of`) the move also writes the place of
+    every member, and its endings write every member's rows and columns."""
     found: dict[Key, bool | float] = {}
+    members = list(group) if group else None
     for effect in et.effects:
-        if effect.ending:
+        if effect.carry:
+            assert definition is not None and et.location is not None
+            for member in members or ():
+                found[(ROW, et.location, member)] = True
+        elif effect.ending:
             assert definition is not None
             entity = event.binding[et.roles.index(effect.role)]
             for fluent in _ended_fluents(definition, effect):
-                found[(ROW, fluent, entity)] = False
-                found[(COLUMN, fluent, entity)] = False
+                for member in members or [entity]:
+                    found[(ROW, fluent, member)] = False
+                    found[(COLUMN, fluent, member)] = False
         elif effect.pair:
             assert definition is not None
             for key in _pair_keys(definition, effect, event, et, for_interference=True):
@@ -1366,15 +1379,21 @@ def _cone_reads(definition: RuntimeDefinition, fluent: str, entity: int) -> list
 
 
 def _reads_by_reader(
-    definition: RuntimeDefinition, event: Event, et: EventTypeRecord
+    definition: RuntimeDefinition, event: Event, et: EventTypeRecord, state: State | None = None
 ) -> dict[Key, str]:
     """The facts the event's precondition and its effects' conditions read, through the cone of
     every derived fluent: ``{key: reader}``, the reader being ``"the precondition"`` or ``"a
     condition"`` (the precondition when both read). A static literal of a condition reads
     nothing that an event can write. A pair literal reads its pair (both directions of a
     symmetric one), or the row or the column it names, as one key each (stage c2a; the keys
-    since stage c2b's follow-up)."""
+    since stage c2b's follow-up). A move with carry effects (stage d3b) also reads, in
+    ``state``, what its carry group depends on: the row or the column of every candidate
+    member on every carrying pair fluent, and the carry conditions over every candidate
+    carrier and its carried partners (``"the carrying"``)."""
     found: dict[Key, str] = {}
+    if state is not None:
+        for key in _carry_reads(definition, state, event, et):
+            found[key] = "the carrying"
     for effect in et.effects:
         for lit in effect.condition:
             if isinstance(lit, PairLiteral):
@@ -1414,11 +1433,19 @@ InterferenceSets = tuple[frozenset, dict]
 """What non-interference needs of one event: its write keys and its read keys by reader."""
 
 
-def interference_sets(definition: RuntimeDefinition, event: Event) -> InterferenceSets:
+def interference_sets(
+    definition: RuntimeDefinition, event: Event, state: State | None = None
+) -> InterferenceSets:
     """The write keys and the read keys of a well-formed event, computed once so that a policy
-    can compare one event with many (stage c2b's follow-up)."""
+    can compare one event with many (stage c2b's follow-up). A move with carry effects (stage
+    d3b) writes the places and the pairs of its carry group, which the step's starting state
+    decides: give ``state`` in a world with carrying pair fluents."""
     et = definition.event_type(event.event_type)
-    return frozenset(_writes(event, et, definition)), _reads_by_reader(definition, event, et)
+    group = carry_group_of(definition, state, event, et) if state is not None else None
+    return (
+        frozenset(_writes(event, et, definition, group)),
+        _reads_by_reader(definition, event, et, state),
+    )
 
 
 def interferes_sets(a: InterferenceSets, b: InterferenceSets) -> bool:
@@ -1496,8 +1523,8 @@ def _fired(
         facts = derive(definition, state, _entities_of(et, event.binding))
     found: dict[Key, bool | float] = {}
     for effect in et.effects:
-        if effect.ending:
-            continue  # applied by ``apply_step`` after every named effect (stage d3a)
+        if effect.ending or effect.carry:
+            continue  # applied by ``apply_step`` after every named effect (stages d3a, d3b)
         if not _condition_holds(definition, state, event, et, effect, facts):
             continue
         if effect.pair:
@@ -1523,14 +1550,134 @@ def _fact(definition: RuntimeDefinition, key: Key) -> str:
     return f"{key[1]} of {labels[key[0]]}"
 
 
-def interferes(definition: RuntimeDefinition, a: Event, b: Event) -> bool:
+def interferes(
+    definition: RuntimeDefinition, a: Event, b: Event, state: State | None = None
+) -> bool:
     """Whether two well-formed events interfere: both write the same fluent of the same entity
     (an effect counts whatever its condition), one writes a base fluent that the other's
     precondition or a condition of one of its effects reads (through the cones of derived
-    fluents), or the two are the same event."""
+    fluents), or the two are the same event. In a world with carrying pair fluents (stage d3b)
+    the step's starting state decides what a move writes: give ``state``."""
     if a == b:
         return True
-    return interferes_sets(interference_sets(definition, a), interference_sets(definition, b))
+    return interferes_sets(
+        interference_sets(definition, a, state), interference_sets(definition, b, state)
+    )
+
+
+# Carrying (stage d3b) --------------------------------------------------------------------------
+
+
+def _carrying_of(definition: RuntimeDefinition, et: EventTypeRecord) -> list:
+    """The carrying pair fluents of a move's carry effects, in effect order (label order)."""
+    return [definition.pair_fluent(e.fluent) for e in et.effects if e.carry]
+
+
+def _carried_partners(definition: RuntimeDefinition, state: State):
+    """The entities an entity carries on a pair fluent in ``state``, in entity order: the
+    second arguments of its row when the first argument carries, else the first arguments of
+    its column."""
+
+    def partners(fluent, x: int) -> list[int]:
+        matrix = state.pairs[definition.pair_index(fluent.label)]
+        row = matrix[x] if fluent.carrier_first else matrix[:, x]
+        return [int(y) for y in np.flatnonzero(row)]
+
+    return partners
+
+
+def carry_condition_holds(
+    definition: RuntimeDefinition, state: State, fluent, carrier: int, carried: int
+) -> bool:
+    """Whether a conditional carrying pair fluent's condition holds over a carrier and a
+    carried entity in ``state``: every literal has its value, over the roles ``carrier`` and
+    ``carried``, as an effect's condition is judged. A pair fluent without a condition (one
+    that carries always) carries."""
+    condition = fluent.carry_condition or ()
+    if not condition:
+        return True
+    binding = (carrier, carried)
+    facts = None
+    if any(
+        not lit.pair and lit.kind == "fluent" and not definition.is_base_fluent(lit.symbol)
+        for lit in condition
+    ):
+        facts = derive(definition, state, list(binding))
+    statics = static_facts(definition)
+    for lit in condition:
+        if isinstance(lit, PairLiteral):
+            if not _pair_literal_value(definition, state, lit, CARRY_ROLES, binding):
+                return False
+            continue
+        row = CARRY_ROLES.index(lit.role)
+        entity = binding[row]
+        if lit.numeric:
+            if not lit.holds_for(
+                float(state.numeric[entity, definition.numeric_index(lit.symbol)])
+            ):
+                return False
+            continue
+        if lit.kind == "feature":
+            value = statics.values[lit.symbol][entity]
+        elif definition.is_base_fluent(lit.symbol):
+            value = state.values[entity, definition.base_fluent_index(lit.symbol)]
+        else:
+            assert facts is not None
+            value = facts.fluent[row, definition.derived_fluent_index(lit.symbol)]
+        if int(value) != int(lit.value):
+            return False
+    return True
+
+
+def carry_group_of(
+    definition: RuntimeDefinition, state: State, event: Event, et: EventTypeRecord
+) -> dict[int, int | None] | None:
+    """The carry group of a move in ``state`` (stage d3b, WM.85): every entity the mover
+    carries, directly or through chains, on the carrying pair fluents of the move's carry
+    effects, each to its direct carrier (the mover to None), in the order found; None for an
+    event without carry effects."""
+    carrying = _carrying_of(definition, et)
+    if not carrying:
+        return None
+    return carry_group(
+        int(event.binding[0]),
+        carrying,
+        _carried_partners(definition, state),
+        lambda fluent, x, y: carry_condition_holds(definition, state, fluent, x, y),
+    )
+
+
+def _carry_reads(
+    definition: RuntimeDefinition, state: State, event: Event, et: EventTypeRecord
+) -> list[Key]:
+    """What a move's carry group depends on in ``state``: for every candidate member (the
+    mover, and every entity reached whatever the conditions say) its row or its column on every
+    carrying pair fluent, and for every conditional carrying pair fluent the condition's reads
+    over the candidate and each of its carried partners."""
+    carrying = _carrying_of(definition, et)
+    if not carrying:
+        return []
+    partners = _carried_partners(definition, state)
+    candidates = carry_candidates(int(event.binding[0]), carrying, partners)
+    found: list[Key] = []
+    for x in candidates:
+        for fluent in carrying:
+            found.append((ROW if fluent.carrier_first else COLUMN, fluent.label, x))
+            if not fluent.carry_condition:
+                continue
+            for y in partners(fluent, x):
+                for lit in fluent.carry_condition:
+                    if isinstance(lit, PairLiteral):
+                        found.extend(_pair_reads(definition, lit, CARRY_ROLES, (x, y)))
+                        continue
+                    if lit.kind == "feature":
+                        continue
+                    entity = (x, y)[CARRY_ROLES.index(lit.role)]
+                    if lit.numeric:
+                        found.append((entity, lit.symbol))
+                    else:
+                        found.extend(_cone_reads(definition, lit.symbol, entity))
+    return found
 
 
 @dataclass(frozen=True)
@@ -1567,9 +1714,18 @@ def apply_step(
     types = [_check_event(definition, event) for event in events]
     for event, et in zip(events, types, strict=True):
         _check_legal(definition, state, event, et)
-    writes = [_writes(event, et, definition) for event, et in zip(events, types, strict=True)]
+    # the carry groups of the moves (stage d3b), in the starting state
+    groups = [
+        carry_group_of(definition, state, event, et)
+        for event, et in zip(events, types, strict=True)
+    ]
+    writes = [
+        _writes(event, et, definition, group)
+        for (event, et), group in zip(zip(events, types, strict=True), groups, strict=True)
+    ]
     reads = [
-        _reads_by_reader(definition, event, et) for event, et in zip(events, types, strict=True)
+        _reads_by_reader(definition, event, et, state)
+        for event, et in zip(events, types, strict=True)
     ]
     for a in range(len(events)):
         for b in range(a + 1, len(events)):
@@ -1599,14 +1755,20 @@ def apply_step(
     fired = [_fired(definition, state, event, et) for event, et in zip(events, types, strict=True)]
     written = {definition.pair_index(key[0]) for found in fired for key in found if len(key) == 3}
     # the automatic endings (stage d3a): the entity whose role an ending names, and the pair
-    # fluents it ends, applied after every named effect of the step
+    # fluents it ends, applied after every named effect of the step; with a carry group (stage
+    # d3b) every member's pairs end, those within the group spared under a scope (the members
+    # share the new place), none spared under an inclusion in another computed fact
     endings = [
-        (event.binding[et.roles.index(effect.role)], _ended_fluents(definition, effect))
-        for event, et in zip(events, types, strict=True)
+        (
+            list(group) if group else [event.binding[et.roles.index(effect.role)]],
+            _ended_fluents(definition, effect),
+            bool(group) and definition.links[effect.link].kind == SCOPE,
+        )
+        for (event, et), group in zip(zip(events, types, strict=True), groups, strict=True)
         for effect in et.effects
         if effect.ending
     ]
-    written |= {definition.pair_index(f) for _, fluents in endings for f in fluents}
+    written |= {definition.pair_index(f) for _, fluents, _ in endings for f in fluents}
     pairs = [
         np.array(matrix, dtype=bool, copy=True) if k in written else matrix
         for k, matrix in enumerate(state.pairs)
@@ -1630,11 +1792,25 @@ def apply_step(
                 )
             else:
                 values[entity, definition.base_fluent_index(fluent)] = int(value)
-    for entity, fluents in endings:
+    # the carried changes (stage d3b): every member of a move's carry group but the mover goes
+    # to the mover's new place, after the moves and before the endings
+    for (event, et), group in zip(zip(events, types, strict=True), groups, strict=True):
+        if not group:
+            continue
+        k = definition.pair_index(et.location)
+        mover, target = int(event.binding[0]), int(event.binding[1])
+        for member in group:
+            if member != mover:
+                pairs[k][member, :] = False
+                pairs[k][member, target] = True
+    for members, fluents, spare in endings:
         for fluent in fluents:
             k = definition.pair_index(fluent)
-            pairs[k][entity, :] = False
-            pairs[k][:, entity] = False
+            kept = pairs[k][np.ix_(members, members)].copy() if spare else None
+            pairs[k][members, :] = False
+            pairs[k][:, members] = False
+            if kept is not None:
+                pairs[k][np.ix_(members, members)] = kept
     after_effects = np.array(numeric, copy=True)
     if numeric.shape[1] and drift:
         numeric = np.minimum(np.maximum(numeric + definition.drift_vector[None, :], low), high)
@@ -2019,6 +2195,8 @@ __all__ = [
     "initial_state",
     "interference_sets",
     "interferes",
+    "carry_condition_holds",
+    "carry_group_of",
     "interferes_sets",
     "overlaps",
     "legal",

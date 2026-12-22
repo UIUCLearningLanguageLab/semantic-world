@@ -75,6 +75,11 @@ HAND_CASES = (
     "exclusion_blocks_add_when_excluded_pair_holds",
     "move_ends_scoped_pairs_as_first_and_second_argument",
     "inclusions_ending",
+    # stage d3b: carrying
+    "carrying_always_through_a_chain_of_two",
+    "carried_entity_cannot_move_by_itself",
+    "carrying_conditional_comes_along_or_stays",
+    "interference_move_with_carried_entity_and_reader_of_its_place",
 )
 
 

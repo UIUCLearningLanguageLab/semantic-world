@@ -82,6 +82,7 @@ from semantic_world.world.dynamics import (
     PROFILE_ORIGIN,
     ROLES,
     SCOPE_ORIGIN,
+    AnyConditionLiteral,
     AnyLiteral,
     ConditionLiteral,
     Effect,
@@ -991,6 +992,9 @@ class _Dynamics:
         self.rng_pair_preconditions = streams.pair_preconditions
         self.rng_pair_effects = streams.pair_effects
         self.rng_pair_conditions = streams.pair_conditions
+        self.rng_computed_conditions = streams.computed_conditions
+        """The computed literals in drawn conditions (stage d3b, WM.108): a stream of its own,
+        read only when ``effects.computed_share`` is positive."""
         self.rng_location_same: np.random.Generator | None = (
             streams.part("pair_preconditions", "locations") if self.pair_fluents.locations else None
         )
@@ -1073,6 +1077,16 @@ class _Dynamics:
             if self.pool is not None and self.preconditions_config.computed_share > 0
             else {}
         )
+        if self.pool is not None and self.effects_config.computed_share > 0:
+            # the computed literals in drawn conditions (stage d3b, WM.108), counted only when
+            # the share is positive, so that a world without them writes its statistics as before
+            self.computed_stats.update(
+                {
+                    "condition_replacement_draws": 0,
+                    "condition_replacements": 0,
+                    "condition_replacements_failed": 0,
+                }
+            )
         """The computed literal draws of stage d2: the draws against ``computed_share``, the
         literals replaced by a computed literal (and by form), the replacements that found
         none and kept the drawn literal, and the candidates rejected."""
@@ -2449,6 +2463,31 @@ class _Dynamics:
                     return False
         return all(self._static_satisfiable(d.event_type, condition) for d in holders)
 
+    def _maybe_computed_condition(
+        self, roles: tuple[str, ...], literal: AnyConditionLiteral
+    ) -> AnyConditionLiteral:
+        """The literal, or a computed literal over the event type's roles at
+        ``effects.computed_share`` (stage d3b, Jon's ruling WM.108), drawn from
+        ``world:computed_conditions`` after the other draws of the literal, so that with the
+        share at 0 nothing is read; a computed literal whose static side is fixed is counted as
+        failed and the drawn literal kept. The condition's other rules (``_condition_ok``) judge
+        the computed literal as they judge a pair literal, and redraw the condition when it
+        fails them."""
+        share = self.effects_config.computed_share
+        if share <= 0 or self.pool is None:
+            return literal
+        rng = self.rng_computed_conditions
+        self.computed_stats["condition_replacement_draws"] += 1
+        if rng.random() < share:
+            drawn = random_computed_literal(
+                rng, self.pool, roles, dict.fromkeys(roles, ENTITY_SORT)
+            )
+            if drawn is not None and self.pool.static_problem(drawn[1]) is None:
+                self.computed_stats["condition_replacements"] += 1
+                return drawn[0]
+            self.computed_stats["condition_replacements_failed"] += 1
+        return literal
+
     def _pair_kind_drawable(self, roles: tuple[str, ...]) -> bool:
         """Whether a pair literal can be drawn over the roles at all (a one-place event type
         needs the ``some`` kind with a positive weight)."""
@@ -2536,17 +2575,17 @@ class _Dynamics:
                     kind = next(iter(weights))
                 else:
                     kind = _draw(rng, weights)
+                literal: AnyConditionLiteral
                 if kind == "numeric":
                     symbol = self.numeric_labels[
                         int(numeric_rng.integers(len(self.numeric_labels)))
                     ]
                     above = bool(numeric_rng.integers(2) == 0)
                     fraction = fractions[int(numeric_rng.integers(len(fractions)))]
-                    literals.append(
-                        ConditionLiteral(role, symbol, above, self.numeric[symbol].point(fraction))
+                    literal = ConditionLiteral(
+                        role, symbol, above, self.numeric[symbol].point(fraction)
                     )
-                    continue
-                if kind == "pair":
+                elif kind == "pair":
                     # the pair literal draws its own role (stage c2b, "as for preconditions")
                     pair_literal = random_pair_literal(
                         roles,
@@ -2556,12 +2595,15 @@ class _Dynamics:
                     )
                     assert pair_literal is not None  # the kind is drawn only when one can be
                     self.pair_stats["pair_conditions_drawn"] += 1
-                    literals.append(pair_literal)
-                    continue
-                pool = pools[kind]
-                symbol = pool[int(rng.integers(len(pool)))]
-                value = bool(rng.integers(2))
-                literals.append(ConditionLiteral(role, symbol, value))
+                    literal = pair_literal
+                else:
+                    pool = pools[kind]
+                    symbol = pool[int(rng.integers(len(pool)))]
+                    value = bool(rng.integers(2))
+                    literal = ConditionLiteral(role, symbol, value)
+                # the computed replacement of stage d3b (WM.108), after the other draws of the
+                # literal, from a stream of its own
+                literals.append(self._maybe_computed_condition(roles, literal))
             condition = tuple(literals)
             if self._condition_ok(effect, condition, holders, achievable):  # type: ignore[arg-type]
                 return condition  # type: ignore[return-value]
@@ -2903,6 +2945,7 @@ def redraw_preconditions(
     extra_effects: Sequence[Effect] = (),
     computed_parts: Mapping[str, np.random.Generator] | None = None,
     pool: ComputedPool | None = None,
+    links: Links = NO_LINKS,
 ) -> EventTypes:
     """The event types with the own precondition literals of the named event types drawn
     again, each from its own generator (the part ``world:preconditions:<label>``,
@@ -3028,7 +3071,20 @@ def redraw_preconditions(
                         chosen = computed
                     kept[_literal_slot(chosen, pair_fluents)] = chosen
                     break
-        redrawn[label] = dataclasses.replace(et, precondition=tuple(kept.values()))
+        precondition = tuple(kept.values())
+        effects = et.effects
+        if links:
+            # the links' compiled effects follow the precondition (stage d3a): a delete of an
+            # included pair that a dropped ``NOT A(u, v)`` literal spared is compiled now, with
+            # the endings it brings; a literal the redraw adds never makes one empty, because
+            # ``_redraw_pair`` refuses a literal that would (stage d3b)
+            extra = link_effects(et.effects, precondition, pair_fluents, links)
+            if extra:
+                effects = effects + tuple(extra)
+                effects = effects + tuple(
+                    ending_effects(effects, links, link_facts(links, pool), et.role_sorts)
+                )
+        redrawn[label] = dataclasses.replace(et, precondition=precondition, effects=effects)
     return dataclasses.replace(
         event_types,
         event_types=tuple(redrawn.get(et.label, et) for et in event_types.event_types),
@@ -3249,6 +3305,11 @@ def check_dynamics(
         for effect in et.effects:
             if effect.role not in et.roles:
                 raise ValueError(f"{et.label}: the effect {effect.text} uses a role it has not")
+            if effect.carry:
+                raise ValueError(
+                    f"{et.label}: the carry effect {effect.text} is on an event type between "
+                    f"entities; carrying is a move's (stage d3b)"
+                )
             if effect.ending:
                 _check_ending(et, effect, pair_fluents, links, facts)
                 continue

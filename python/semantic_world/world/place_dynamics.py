@@ -60,6 +60,7 @@ import numpy as np
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.taxonomy.features import FeatureSet
 from semantic_world.taxonomy.rules import MAX_TRIES, _draw
+from semantic_world.world.carry import carry_effects, carry_literals, check_carry_effect
 from semantic_world.world.computed import ComputedFact
 from semantic_world.world.computed_literals import (
     ComputedPool,
@@ -219,6 +220,15 @@ class _Checker:
     ) -> None:
         if effect.role != "agent":
             fail(f"{effect.text} writes a fact about the patient, which is a place")
+        if effect.carry:
+            # a carry effect of a move (stage d3b): on a carrying pair fluent scoped to the
+            # move's location fluent, keeping the scope
+            problem = check_carry_effect(effect, self.pair_fluents, self.links, location)
+            if problem is not None:
+                fail(problem)
+            if kind == "act":
+                fail(f"{effect.text} is a carry effect, but the entry is an act")
+            return
         if effect.ending:
             # an automatic ending of a move (stage d3a): on a pair fluent between entities,
             # for a scope on the move's location fluent or an inclusion in a computed fact
@@ -517,6 +527,14 @@ def check_place_dynamics(
             missing = ending_effects(et.effects, links, facts, PLACE_EVENT_ROLE_SORTS)
             if missing:
                 raise ValueError(f"{et.label}: lacks the automatic ending {missing[0].text}")
+            # the carry effects and the carry literals (stage d3b, WM.85): every move on a
+            # location fluent with carrying pair fluents carries them, and no other move does
+            missing = carry_effects(et.effects, pair_fluents, links)
+            if missing:
+                raise ValueError(f"{et.label}: lacks the carry effect {missing[0].text}")
+            missing_literals = carry_literals(et.effects, et.precondition, pair_fluents, links)
+            if missing_literals:
+                raise ValueError(f"{et.label}: lacks the carry literal {missing_literals[0].text}")
         # an event file's effects are what the file says (the dead-delete rule leaves them too)
         checker.dead = frozenset() if et.explicit else dead  # type: ignore[assignment]
 
@@ -647,6 +665,13 @@ PLACE_COMPUTED_STATS = (
     "computed_replacements_failed",
     "computed_literals_redrawn",
 )
+PLACE_CONDITION_STATS = (
+    "condition_replacement_draws",
+    "condition_replacements",
+    "condition_replacements_failed",
+)
+"""The counts of the computed literals in the place event types' drawn conditions (stage d3b,
+WM.108), added to the dynamics statistics only when ``effects.computed_share`` is positive."""
 """The counts of the computed literal draws of the place event types (stage d2), added to
 ``places.dynamics`` when ``computed_share`` is positive."""
 """The counts of the drawn place dynamics (``places.dynamics`` of ``world_stats.yaml``): the
@@ -694,12 +719,17 @@ class _PlaceDrawer:
         initial_present: set[tuple[str, bool]],
         effects: Sequence[Effect],
         pool: ComputedPool | None = None,
+        computed_rng: np.random.Generator | None = None,
     ) -> None:
         assert config.place_event_types is not None
         self.effects_config = config.event_types.effects
         self.preconditions_config = config.event_types.preconditions
         self.pool = pool
         """What a computed literal can be drawn from (stage d2); None without pair fluents."""
+        self.computed_rng = computed_rng
+        """The computed literals in drawn conditions (stage d3b, WM.108): the part
+        ``world:computed_conditions:places``, read only when ``effects.computed_share`` is
+        positive."""
         self.move_share = config.place_event_types.move_share
         self.pair_drawable = config.pair_fluents.literal_kinds.get("some", 0) > 0
         """Whether a place event type can draw a pair literal at all: ``some`` is the one kind
@@ -723,6 +753,9 @@ class _PlaceDrawer:
             # the computed draws of stage d2, counted only when the share is positive, so that
             # a world without them writes its statistics as before
             self.stats.update(dict.fromkeys(PLACE_COMPUTED_STATS, 0))
+        if pool is not None and computed_rng is not None and self.effects_config.computed_share > 0:
+            # the computed literals in drawn conditions (stage d3b, WM.108)
+            self.stats.update(dict.fromkeys(PLACE_CONDITION_STATS, 0))
 
     # Pools ----------------------------------------------------------------------------------
 
@@ -1070,27 +1103,48 @@ class _PlaceDrawer:
             literals: list[AnyConditionLiteral] = []
             for _ in range(count):
                 kind = next(iter(weights)) if len(weights) == 1 else _draw(rng, weights)
+                literal: AnyConditionLiteral
                 if kind == "numeric":
                     symbol = self.numeric_labels[int(rng.integers(len(self.numeric_labels)))]
                     above = bool(rng.integers(2) == 0)
                     fraction = fractions[int(rng.integers(len(fractions)))]
-                    literals.append(
-                        ConditionLiteral(
-                            "agent", symbol, above, self.numeric[symbol].point(fraction)
-                        )
+                    literal = ConditionLiteral(
+                        "agent", symbol, above, self.numeric[symbol].point(fraction)
                     )
                 elif kind == "pair":
                     self.stats["pair_conditions_drawn"] += 1
-                    literals.append(random_place_pair_literal(rng, self.pair_fluents, location))
+                    literal = random_place_pair_literal(rng, self.pair_fluents, location)
                 else:
                     pool = pools[kind]
                     symbol = pool[int(rng.integers(len(pool)))]
-                    literals.append(ConditionLiteral("agent", symbol, bool(rng.integers(2))))
+                    literal = ConditionLiteral("agent", symbol, bool(rng.integers(2)))
+                # the computed replacement of stage d3b (WM.108), after the other draws
+                literals.append(self._maybe_computed_condition(literal))
             condition = tuple(literals)
             if self._condition_ok(et, effect, condition, kept, achievable):
                 return condition
             self.stats["conditions_redrawn"] += 1
         return None
+
+    def _maybe_computed_condition(self, literal: AnyConditionLiteral) -> AnyConditionLiteral:
+        """The literal, or a computed literal over the agent and the place at
+        ``effects.computed_share`` (stage d3b, WM.108), drawn from the part
+        ``world:computed_conditions:places`` after the other draws of the literal; nothing is
+        read with the share at 0. The condition's rules (``_condition_ok``) judge it as a pair
+        literal and redraw the condition when it fails them."""
+        share = self.effects_config.computed_share
+        if share <= 0 or self.pool is None or self.computed_rng is None:
+            return literal
+        self.stats["condition_replacement_draws"] += 1
+        if self.computed_rng.random() < share:
+            drawn = random_computed_literal(
+                self.computed_rng, self.pool, ROLES, PLACE_EVENT_ROLE_SORTS
+            )
+            if drawn is not None and self.pool.static_problem(drawn[1]) is None:
+                self.stats["condition_replacements"] += 1
+                return drawn[0]
+            self.stats["condition_replacements_failed"] += 1
+        return literal
 
     # One place event type --------------------------------------------------------------------
 
@@ -1180,6 +1234,7 @@ def _drawer(
     initial_present: set[tuple[str, bool]],
     effects: Sequence[Effect],
     pool: ComputedPool | None = None,
+    computed_rng: np.random.Generator | None = None,
 ) -> _PlaceDrawer:
     return _PlaceDrawer(
         config,
@@ -1192,6 +1247,7 @@ def _drawer(
         initial_present,
         effects,
         pool,
+        computed_rng,
     )
 
 
@@ -1207,12 +1263,14 @@ def draw_place_dynamics(
     initial_present: set[tuple[str, bool]],
     entity_effects: Sequence[Effect],
     pool: ComputedPool | None = None,
+    computed_rng: np.random.Generator | None = None,
 ) -> Places | None:
     """The places with the dynamics of every place event type without an event-file entry
     drawn from ``rng`` (``world:place_dynamics``), in label order (stage c3b); nothing is drawn
     in a world without location fluents, or without places. ``entity_effects`` are the effects
     of the entity event types; the explicit entries' effects are read off ``places``. The
-    counts of the draws go to ``Places.dynamics_stats``."""
+    counts of the draws go to ``Places.dynamics_stats``. ``computed_rng`` (stage d3b, WM.108)
+    is the part ``world:computed_conditions:places``, read at ``effects.computed_share``."""
     if places is None or pair_fluents is None or not pair_fluents.locations:
         return places
     explicit = [e for et in places.event_types for e in et.effects]
@@ -1227,6 +1285,7 @@ def draw_place_dynamics(
         initial_present,
         list(entity_effects) + explicit,
         pool,
+        computed_rng,
     )
     event_types = tuple(et if et.performable else drawer.draw(et, rng) for et in places.event_types)
     return dataclasses.replace(places, event_types=event_types, dynamics_stats=dict(drawer.stats))
@@ -1271,6 +1330,7 @@ def redraw_place_preconditions(
 
 
 __all__ = [
+    "PLACE_CONDITION_STATS",
     "PLACE_DYNAMICS_STATS",
     "apply_place_dynamics",
     "check_place_dynamics",

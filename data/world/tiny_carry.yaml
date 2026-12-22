@@ -1,0 +1,36 @@
+# The tiny world with the carry example's carrying pair fluents and explicit event types (stage
+# d3b, WM.85): the tiny taxonomies, 2 pair fluents between entities (PAIRFL.1, holds up, carrying
+# always, and PAIRFL.2, follows, carrying conditionally, both defined and scoped by the event
+# file), 1 location fluent (PAIRFL.3, made by the configuration with the fixed profile), 2 place
+# event types drawn as moves and acts (stage c3b), and no generated links or carry modes beyond
+# the file's (the link counts and shares and the conditional share at 0). The condition of the
+# conditional pair fluent is drawn from world:carry, and a share of its literals, like those of
+# the drawn conditions of the event types, is replaced by a computed literal at
+# event_types.effects.computed_share from world:computed_conditions (WM.108). The world of the
+# acceptance checks of stage d3b (tests/world/test_world_carry.py); tiny_full.yaml has no pair
+# fluent that could carry (its one scoped pair fluent is symmetric), so this world exercises the
+# carrying. Everything else is tiny.yaml's.
+
+name: tiny_carry
+seed: 1
+taxonomy: {config: data/taxonomy/tiny_relations.yaml}
+places: {taxonomy: {config: data/taxonomy/places_tiny.yaml}, habitat_strength: 2}
+place_event_types: {count: 2, constraint_families: {patient: 1, cross: 1, key_lock: 1}, density: [0.05, 0.5]}
+
+fluents:
+  count: 4
+
+event_types:
+  unary: {count: 4}
+  binary:
+    features: {count: 4, expected_true: 2}
+    taxonomy: {superordinates: 2, depth: 2, branching: 2}
+  effects:
+    computed_share: 0.1                       # the share of drawn condition literals, the carry condition's included, replaced by a computed literal (stage d3b, WM.108)
+  event_file: events/carry_example.yaml
+
+pair_fluents:
+  count: 2
+  locations: 1
+  links: {scope_share: 0, inclusions: 0, exclusions: 0}   # the file's two scopes are the links
+  carry: {conditional_share: 0}               # the file's carry modes are the carry modes

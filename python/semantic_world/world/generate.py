@@ -22,6 +22,15 @@ from semantic_world.world.capacities import (
     capacities_frame,
     capacity_roles_frame,
 )
+from semantic_world.world.carry import (
+    CARRY_PART,
+    COMPUTED_CONDITIONS_STREAM,
+    PLACES_PART,
+    draw_carry_conditions,
+    draw_carry_modes,
+    never_conditional_without_condition,
+    with_carries,
+)
 from semantic_world.world.comparisons import COMPARISON_CLASSES_FILE, comparison_classes_frame
 from semantic_world.world.computed import ComputedFact, parse_relation
 from semantic_world.world.computed_literals import ComputedPool, computed_pool
@@ -35,7 +44,7 @@ from semantic_world.world.definition import (
     write_definition,
 )
 from semantic_world.world.derived import DERIVED_DIR, write_manifest
-from semantic_world.world.dynamics import Effect
+from semantic_world.world.dynamics import Effect, deleted_pair_fluents
 from semantic_world.world.errors import WorldError
 from semantic_world.world.event_file import EventFile, load_event_file
 from semantic_world.world.event_types import (
@@ -256,6 +265,20 @@ def define(config: Config) -> WorldResult:
     links, link_draws = draw_links(
         pair_fluents, config.pair_fluents.links, streams.links, explicit_links
     )
+    # the carry modes of the scoped pair fluents (stage d3b, WM.85): the event file's entries,
+    # then the drawn ones from world:carry, created after every existing stream; a drawn
+    # carrier may set a profile, so the pool is built again when a pair fluent changed
+    before_carry = pair_fluents
+    pair_fluents, carry_draws = draw_carry_modes(
+        pair_fluents,
+        links,
+        config.pair_fluents.carry,
+        streams.carry,
+        explicit=_event_file_carries(event_file),
+        explicit_source=event_file.source if event_file is not None else None,
+    )
+    if pair_fluents is not before_carry:
+        pool = computed_pool(statics, places, pair_fluents)
     facts = link_facts(links, pool)
     if links:
         pair_fluents = constrain_initial_pairs(
@@ -361,7 +384,9 @@ def define(config: Config) -> WorldResult:
         produced_numeric(event_types),
         pool,
     )
-    # the drawn dynamics of the other place event types (stage c3b), from world:place_dynamics
+    # the drawn dynamics of the other place event types (stage c3b), from world:place_dynamics;
+    # the computed literals in their drawn conditions (stage d3b, WM.108) from the part
+    # world:computed_conditions:places
     places = draw_place_dynamics(
         places,
         config,
@@ -374,10 +399,27 @@ def define(config: Config) -> WorldResult:
         initial_present,
         [e for et in event_types.event_types for e in et.effects],
         pool,
+        streams.part(COMPUTED_CONDITIONS_STREAM, PLACES_PART),
     )
     # the automatic endings of the moves (stage d3a, WM.82): a move ends the mover's pairs of
     # every pair fluent scoped on its location fluent
     places = with_endings(places, links, facts)
+    # the carry conditions (stage d3b, WM.85), drawn from world:carry once every effect of the
+    # world is known, and the carry effects and literals of the moves
+    pair_fluents, carry_condition_draws = _carry_conditions(
+        pair_fluents,
+        links,
+        config,
+        streams,
+        taxonomy,
+        fluents,
+        numeric,
+        initial_present,
+        event_types,
+        places,
+        pool,
+    )
+    places = with_carries(places, pair_fluents, links)
     _check(
         event_types,
         fluents,
@@ -446,6 +488,7 @@ def define(config: Config) -> WorldResult:
                 _place_effects(places),
                 computed_parts,
                 pool,
+                links,
             )
         if never_places:
             assert places is not None
@@ -463,6 +506,9 @@ def define(config: Config) -> WorldResult:
                 [e for et in event_types.event_types for e in et.effects],
                 pool,
             )
+            # a redraw keeps the effects, the carry effects among them, and draws the further
+            # literals again: the carry literals are compiled onto the redrawn moves once more
+            places = with_carries(places, pair_fluents, links)
         _check(
             event_types,
             fluents,
@@ -509,6 +555,8 @@ def define(config: Config) -> WorldResult:
         replaced.get("stats"),
         links,
         link_draws,
+        carry_draws,
+        carry_condition_draws,
     )
     seeds = {**TaxonomyStreams(taxonomy.config.seed).seeds(), **streams.seeds()}
     warnings = tuple(taxonomy.warnings) + tuple(statics.warnings)
@@ -540,6 +588,71 @@ def _place_effects(places: Places | None) -> list:
     if places is None:
         return []
     return [e for et in places.event_types for e in et.effects]
+
+
+def _event_file_carries(event_file: EventFile | None) -> dict[str, Any]:
+    """The ``carry`` entries of an event file's pair fluents (stage d3b), by label."""
+    if event_file is None:
+        return {}
+    return {
+        label: entry["carry"]
+        for label, entry in event_file.pair_fluents.items()
+        if entry.get("carry") is not None
+    }
+
+
+def _carry_conditions(
+    pair_fluents: PairFluents,
+    links: Links,
+    config: Config,
+    streams: WorldStreams,
+    taxonomy,
+    fluents: Fluents,
+    numeric: NumericFluents,
+    initial_present: set,
+    event_types: EventTypes,
+    places: Places | None,
+    pool: ComputedPool | None,
+) -> tuple[PairFluents, dict[str, int]]:
+    """The pair fluents with the conditions of the conditional carrying pair fluents drawn
+    (stage d3b, WM.85), from ``world:carry``, over the pools of achievable values that count
+    every effect of the world (the entity event types' and the place event types'); a
+    conditional pair fluent left without a condition after the draws is a :class:`WorldError`."""
+    all_effects = [e for et in event_types.event_types for e in et.effects] + (
+        [e for et in places.event_types for e in et.effects] if places is not None else []
+    )
+    achievable = set(initial_present) | {(e.fluent, e.value) for e in all_effects if e.boolean}
+    signs = produced_numeric(event_types) | place_signs(places)
+    locations = {f.label for f in pair_fluents.locations}
+    adds = {e.fluent for e in all_effects if e.pair and e.value} | locations
+    deletes = deleted_pair_fluents(all_effects)
+    feature_values = {
+        f.label: taxonomy.instances.values[:, f.position].astype(bool)
+        for f in taxonomy.features.features
+    }
+    found, draws = draw_carry_conditions(
+        pair_fluents,
+        links,
+        config.event_types.effects,
+        streams.carry,
+        streams.part(COMPUTED_CONDITIONS_STREAM, CARRY_PART),
+        feature_values,
+        fluents.labels,
+        numeric.labels,
+        lambda symbol, fraction: numeric[symbol].point(fraction),
+        config.event_types.preconditions.numeric_thresholds,
+        achievable,
+        lambda symbol, above, threshold: numeric.achievable(symbol, above, threshold, signs),
+        pool,
+        adds,
+        deletes,
+    )
+    missing = never_conditional_without_condition(found)
+    if missing:
+        raise WorldError(
+            f"no condition could be drawn for the conditional carrying pair fluent {missing[0]}"
+        )
+    return found, draws
 
 
 def _event_file_links(
@@ -701,7 +814,13 @@ def statistics_episodes(
         else None
     )
     return episode_stats(
-        histories, generator.performable, redraws, never_able, place_kinds, bool(definition.links)
+        histories,
+        generator.performable,
+        redraws,
+        never_able,
+        place_kinds,
+        bool(definition.links),
+        any(f.carries for f in runtime.pair_fluents),
     )
 
 

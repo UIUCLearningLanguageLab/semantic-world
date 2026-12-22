@@ -33,12 +33,17 @@ from dataclasses import dataclass
 from typing import Any
 
 ROLES = ("agent", "patient")
+CARRY_ROLES = ("carrier", "carried")
+"""The roles of a carry condition (stage d3b, WM.85): the condition of conditional carrying is
+about the two entities of a pair of the carrying pair fluent, the one that carries and the one
+carried, not about the roles of the move that reads it."""
+_ROLE = r"(agent|patient|carrier|carried)"
 
 _LITERAL = re.compile(r"^(agent|patient)\.(BOOLFL\.\d+)$")
 _NUMERIC_LITERAL = re.compile(
-    r"^\s*(agent|patient)\.(NUMFL\.\d+)\s*(>|<=)\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*$"
+    r"^\s*" + _ROLE + r"\.(NUMFL\.\d+)\s*(>|<=)\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*$"
 )
-_CONDITION_LITERAL = re.compile(r"^(agent|patient)\.((?:PROPERTY|PART|BOOLFL)\.\d+)$")
+_CONDITION_LITERAL = re.compile(r"^" + _ROLE + r"\.((?:PROPERTY|PART|BOOLFL)\.\d+)$")
 _EFFECT = re.compile(r"^\s*(agent|patient)\.(BOOLFL\.\d+)\s*:=\s*([01])\s*$")
 _NUMERIC_EFFECT = re.compile(
     r"^\s*(agent|patient)\.(NUMFL\.\d+)\s*(\+=|-=)\s*((?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*$"
@@ -46,8 +51,8 @@ _NUMERIC_EFFECT = re.compile(
 _CONDITIONAL = re.compile(r"^\s*when\s+(.+?)\s+then\s+(.+)$", re.DOTALL)
 _PAIR_LITERAL = re.compile(
     r"^\s*(?:(SOME|SOMEOF|SAME|PARTNERS|VIA|VIAOF)\.)?(PAIRFL\.\d+)"
-    r"((?:\.(?:[A-Z]+|\d+))*)\s*\(\s*(agent|patient)\s*"
-    r"(?:,\s*(agent|patient)\s*)?\)\s*$"
+    r"((?:\.(?:[A-Z]+|\d+))*)\s*\(\s*" + _ROLE + r"\s*"
+    r"(?:,\s*" + _ROLE + r"\s*)?\)\s*$"
 )
 _PAIR_EFFECT = re.compile(
     r"^\s*(PAIRFL\.\d+)\s*\(\s*(agent|patient)\s*,\s*(agent|patient)\s*\)\s*:=\s*([01])\s*$"
@@ -103,10 +108,22 @@ SCOPE_ORIGIN = "scope"
 """The origin of what a scope compiles (stage d3, WM.82): an add of a scoped pair fluent
 requires ``SAME`` on the location fluent, and a move carries the automatic ending of the
 mover's pairs of every scoped pair fluent."""
-ORIGINS = (PROFILE_ORIGIN, MOVE_ORIGIN, ACT_ORIGIN, LINK_ORIGIN, SCOPE_ORIGIN)
+CARRY_ORIGIN = "carry"
+"""The origin of what a carry mode compiles (stage d3b, WM.85): a move's carry effect, which
+takes the mover's carried entities along, and the literal ``NOT SOME.PAIRFL.k(agent)`` or ``NOT
+SOMEOF.PAIRFL.k(agent)`` of an always-carrying pair fluent, under which a carried entity cannot
+move by itself."""
+ORIGINS = (PROFILE_ORIGIN, MOVE_ORIGIN, ACT_ORIGIN, LINK_ORIGIN, SCOPE_ORIGIN, CARRY_ORIGIN)
 ENDING_KIND = "ending"
 """The kind of an automatic ending in an effect record (stage d3): an effect that ends pairs
 the event does not name."""
+CARRY_KIND = "carry"
+"""The kind of a carry effect in an effect record (stage d3b): ``CARRY PAIRFL.k(agent)``, an
+effect of a move that moves every entity the agent carries on the pair fluent, directly or
+through a chain, to the move's place, when the pair fluent carries always or its condition
+holds over the carrier and the carried; a carried entity whose condition fails stays, and the
+pair ends by scope. It names no second role, carries no condition of its own (the condition is
+the pair fluent's), and keeps the scope link of the pair fluent."""
 
 
 def _operator(above: bool) -> str:
@@ -519,11 +536,32 @@ class Effect:
     origin: str | None = None
     """None for an effect the generator drew or a file gave; ``link`` or ``scope`` for a
     compiled effect (stage d3): the ending of an included pair that goes with the ending of its
-    including pair, or an automatic ending."""
+    including pair, or an automatic ending; ``carry`` for a carry effect (stage d3b)."""
     link: str | None = None
-    """The link a compiled effect keeps (``LINK.<n>``), or None."""
+    """The link a compiled effect keeps (``LINK.<n>``), or None; a carry effect keeps the scope
+    of its pair fluent."""
+    carry: bool = False
+    """A carry effect (stage d3b, WM.85): the move takes the entities the role's individual
+    carries on the pair fluent along, to the move's place. It names no second role, no
+    condition (the pair fluent's condition decides, for conditional carrying), its value is
+    True, and its origin is ``carry``."""
 
     def __post_init__(self) -> None:
+        if self.carry:
+            if not self.fluent.startswith(PAIR_PREFIX):
+                raise ValueError(f"a carry effect is on a pair fluent, not {self.fluent}")
+            if self.second is not None:
+                raise ValueError(f"a carry effect on {self.fluent} names one role")
+            if self.value is not True or self.condition or self.ending:
+                raise ValueError(
+                    f"a carry effect on {self.fluent} is an unconditional add that is not an ending"
+                )
+            if self.origin != CARRY_ORIGIN or self.link is None:
+                raise ValueError(
+                    f"a carry effect on {self.fluent} has the origin {CARRY_ORIGIN!r} and names "
+                    f"the scope it keeps"
+                )
+            return
         if self.ending:
             if not self.fluent.startswith(PAIR_PREFIX):
                 raise ValueError(f"an automatic ending is on a pair fluent, not {self.fluent}")
@@ -548,8 +586,9 @@ class Effect:
     @property
     def pair(self) -> bool:
         """A pair effect (stage c2a): an add or a delete of a pair between the roles. An
-        automatic ending (stage d3) is not one: it names no pair."""
-        return self.fluent.startswith(PAIR_PREFIX) and not self.ending
+        automatic ending (stage d3) and a carry effect (stage d3b) are not one: they name no
+        pair."""
+        return self.fluent.startswith(PAIR_PREFIX) and not self.ending and not self.carry
 
     @property
     def compiled(self) -> bool:
@@ -559,8 +598,8 @@ class Effect:
     @property
     def boolean(self) -> bool:
         """Whether the effect sets a Boolean fluent of its role: neither numeric, nor a pair
-        effect, nor an automatic ending (stage d3)."""
-        return not self.numeric and not self.pair and not self.ending
+        effect, nor an automatic ending (stage d3), nor a carry effect (stage d3b)."""
+        return not self.numeric and not self.pair and not self.ending and not self.carry
 
     @property
     def roles(self) -> tuple[str, ...]:
@@ -584,6 +623,8 @@ class Effect:
 
     @property
     def key(self) -> str:
+        if self.carry:
+            return f"CARRY {self.fluent}({self.role})"
         if self.ending:
             return f"END {self.fluent}({self.role})"
         if self.pair:
@@ -598,12 +639,20 @@ class Effect:
     def unconditional(self) -> Effect:
         """The same effect without its condition."""
         return Effect(
-            self.role, self.fluent, self.value, (), self.second, self.ending, self.origin, self.link
+            self.role,
+            self.fluent,
+            self.value,
+            (),
+            self.second,
+            self.ending,
+            self.origin,
+            self.link,
+            self.carry,
         )
 
     @property
     def assignment(self) -> str:
-        if self.ending:
+        if self.ending or self.carry:
             return self.key
         if self.numeric:
             return f"{self.key} {self.operator} {abs(self.amount)!r}"
@@ -621,6 +670,15 @@ class Effect:
         conditions is unchanged; a numeric effect writes its ``operator`` and its ``amount`` in
         place of a ``value``."""
         entry: dict[str, Any]
+        if self.carry:
+            return {
+                "kind": CARRY_KIND,
+                "pair_fluent": self.fluent,
+                "role": self.role,
+                "link": self.link,
+                "origin": self.origin,
+                "expression": self.text,
+            }
         if self.ending:
             entry = {
                 "kind": ENDING_KIND,
@@ -669,9 +727,21 @@ class Effect:
 
     @classmethod
     def from_record(cls, data: Mapping[str, Any]) -> Effect | None:
-        """A pair effect or an automatic ending from its record (stage d3), or None for a
-        Boolean or numeric effect, which the loader parses itself."""
+        """A pair effect or an automatic ending from its record (stage d3), or a carry effect
+        (stage d3b), or None for a Boolean or numeric effect, which the loader parses itself."""
         kind = data.get("kind")
+        if kind == CARRY_KIND:
+            return cls(
+                str(data["role"]),
+                str(data["pair_fluent"]),
+                True,
+                (),
+                None,
+                False,
+                CARRY_ORIGIN,
+                str(data["link"]),
+                True,
+            )
         if kind == ENDING_KIND:
             return cls(
                 str(data["role"]),
@@ -714,6 +784,28 @@ class Effect:
             f"+= 0.3 or -= 0.3, PAIRFL.<n>(agent, patient) := 0 or := 1, or when <condition> "
             f"then <effect>)"
         )
+
+
+def condition_from_records(records: Iterable[Mapping[str, Any]]) -> tuple[AnyConditionLiteral, ...]:
+    """A condition's literals from their records, as an effect record or a carry entry (stage
+    d3b) writes them: a pair literal by its ``kind`` among the pair kinds, a numeric literal by
+    its ``operator`` and ``threshold``, a feature or fluent literal by its ``value``."""
+    found: list[AnyConditionLiteral] = []
+    for lit in records:
+        if lit.get("kind") in PAIR_KINDS:
+            found.append(PairLiteral.from_record(lit))
+        elif lit.get("kind") == NUMERIC_KIND or "threshold" in lit:
+            found.append(
+                ConditionLiteral(
+                    str(lit["role"]),
+                    str(lit["symbol"]),
+                    str(lit.get("operator")) == ABOVE,
+                    float(lit["threshold"]),
+                )
+            )
+        else:
+            found.append(ConditionLiteral(str(lit["role"]), str(lit["symbol"]), bool(lit["value"])))
+    return tuple(found)
 
 
 def deleted_pair_fluents(effects: Iterable[Effect]) -> set[str]:

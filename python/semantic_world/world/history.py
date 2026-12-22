@@ -39,10 +39,17 @@ from typing import Any
 
 import numpy as np
 
+from semantic_world.world.carry import CARRIED_CAUSE
 from semantic_world.world.definition import RuntimeDefinition
 from semantic_world.world.errors import WorldError
 from semantic_world.world.pair_fluents import profile_violations
-from semantic_world.world.runtime import Event, State, apply_step, link_violations_of
+from semantic_world.world.runtime import (
+    Event,
+    State,
+    apply_step,
+    carry_group_of,
+    link_violations_of,
+)
 
 EPISODES_FILE = "episodes.jsonl"
 DRIFT = "drift"
@@ -111,7 +118,11 @@ class PairChange:
     cause: str | None = None
     """None for a pair the event's own effect wrote; ``scope`` for a pair an automatic ending
     of a scope ended, ``link`` for one a compiled effect of an inclusion ended (stage d3a,
-    WM.82): the origin of the effect that wrote it."""
+    WM.82): the origin of the effect that wrote it; ``carried`` for a carried entity's change
+    of place (stage d3b, WM.85)."""
+    carrier: str | None = None
+    """The entity that carried the first argument, for a change with the cause ``carried``
+    (its direct carrier, through a chain); None otherwise."""
 
     @property
     def numeric(self) -> bool:
@@ -130,17 +141,21 @@ class PairChange:
         }
         if self.cause is not None:
             found["cause"] = self.cause
+        if self.carrier is not None:
+            found["carrier"] = self.carrier
         return found
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> PairChange:
         cause = data.get("cause")
+        carrier = data.get("carrier")
         return cls(
             str(data["pair"]),
             str(data["first"]),
             str(data["second"]),
             bool(data["to"]),
             None if cause is None else str(cause),
+            None if carrier is None else str(carrier),
         )
 
 
@@ -456,24 +471,45 @@ def pair_changes_of(
     and an automatic ending records every pair it ended, on its pair fluent and on the pair
     fluents included in it, the ended entity first and then its former partners in entity
     order (a symmetric pair once, by the direction with the ended entity first; a pair of a
-    general or an asymmetric pair fluent in each direction it held)."""
+    general or an asymmetric pair fluent in each direction it held). A move with a carry group
+    (stage d3b, WM.85) records, after its own change of place, each carried member's old place
+    deleted and new place added with the cause ``carried`` and the member's direct carrier, in
+    the group's order, and its endings record every member's ended pairs, member by member in
+    the group's order; a carry effect itself records nothing."""
     et = definition.event_type(event.event_type)
     found: list[PairChange] = []
     labels = definition.entity_labels
+    group = carry_group_of(definition, before, event, et)
+    members = list(group) if group else None
     for effect in et.effects:
+        if effect.carry:
+            continue
         if effect.ending:
-            i = event.binding[et.roles.index(effect.role)]
-            for label in (effect.fluent, *definition.links.included_in(effect.fluent)):
-                k = definition.pair_index(label)
-                fluent = definition.pair_fluents[k]
-                gone_row = before.pairs[k][i] & ~after.pairs[k][i]
-                gone_column = before.pairs[k][:, i] & ~after.pairs[k][:, i]
-                for j in np.flatnonzero(gone_row):
-                    found.append(PairChange(label, labels[i], labels[int(j)], False, effect.origin))
-                if fluent.symmetric:
-                    continue
-                for j in np.flatnonzero(gone_column):
-                    found.append(PairChange(label, labels[int(j)], labels[i], False, effect.origin))
+            seen: set[tuple] = set()
+            for i in members or [event.binding[et.roles.index(effect.role)]]:
+                for label in (effect.fluent, *definition.links.included_in(effect.fluent)):
+                    k = definition.pair_index(label)
+                    fluent = definition.pair_fluents[k]
+                    gone_row = before.pairs[k][i] & ~after.pairs[k][i]
+                    gone_column = before.pairs[k][:, i] & ~after.pairs[k][:, i]
+                    for j in np.flatnonzero(gone_row):
+                        if (label, i, int(j)) in seen:
+                            continue
+                        seen.add((label, i, int(j)))
+                        if fluent.symmetric:
+                            seen.add((label, int(j), i))
+                        found.append(
+                            PairChange(label, labels[i], labels[int(j)], False, effect.origin)
+                        )
+                    if fluent.symmetric:
+                        continue
+                    for j in np.flatnonzero(gone_column):
+                        if (label, int(j), i) in seen:
+                            continue
+                        seen.add((label, int(j), i))
+                        found.append(
+                            PairChange(label, labels[int(j)], labels[i], False, effect.origin)
+                        )
             continue
         if not effect.pair:
             continue
@@ -490,6 +526,31 @@ def pair_changes_of(
             for old in np.flatnonzero(before.pairs[k][i] & ~after.pairs[k][i]):
                 found.append(PairChange(effect.fluent, labels[i], targets[int(old)], False))
             found.append(PairChange(effect.fluent, labels[i], targets[j], True))
+            # the carried changes (stage d3b): the members of the carry group follow the mover
+            for member, carrier in (group or {}).items():
+                if carrier is None or before.pairs[k][member, j]:
+                    continue
+                for old in np.flatnonzero(before.pairs[k][member] & ~after.pairs[k][member]):
+                    found.append(
+                        PairChange(
+                            effect.fluent,
+                            labels[member],
+                            targets[int(old)],
+                            False,
+                            CARRIED_CAUSE,
+                            labels[carrier],
+                        )
+                    )
+                found.append(
+                    PairChange(
+                        effect.fluent,
+                        labels[member],
+                        targets[j],
+                        True,
+                        CARRIED_CAUSE,
+                        labels[carrier],
+                    )
+                )
             continue
         if before.pairs[k][i, j] != after.pairs[k][i, j]:
             found.append(
@@ -618,8 +679,15 @@ def _change_key(change: Change) -> tuple[str, str, bool]:
     return (change.entity, change.fluent, bool(change.to))
 
 
-def _pair_key(change: PairChange) -> tuple[str, str, str, bool, str]:
-    return (change.pair_fluent, change.first, change.second, bool(change.to), change.cause or "")
+def _pair_key(change: PairChange) -> tuple[str, str, str, bool, str, str]:
+    return (
+        change.pair_fluent,
+        change.first,
+        change.second,
+        bool(change.to),
+        change.cause or "",
+        change.carrier or "",
+    )
 
 
 def _numeric_key(change: Change) -> tuple[str, str, float, float, str]:
