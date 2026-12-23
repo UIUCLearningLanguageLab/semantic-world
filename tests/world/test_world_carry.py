@@ -45,7 +45,7 @@ from semantic_world.world.carry import (
 )
 from semantic_world.world.config import CarryConfig, config_from_mapping, load_config
 from semantic_world.world.definition import RuntimeDefinition, runtime_definition
-from semantic_world.world.dynamics import CARRY_KIND, CARRY_ORIGIN
+from semantic_world.world.dynamics import CARRY_KIND, CARRY_ORIGIN, PairLiteral
 from semantic_world.world.episodes import (
     STATS_STREAM,
     EpisodeGenerator,
@@ -1106,6 +1106,7 @@ def test_the_statistics_describe_the_carrying(carry: WorldResult) -> None:
         "conditions_failed",
         "computed_replacement_draws",
         "computed_replacements",
+        "computed_replacements_redrawn",
         "computed_replacements_failed",
     }
     episodes = carry.stats["episodes"]
@@ -1124,6 +1125,7 @@ def test_the_statistics_describe_the_carrying(carry: WorldResult) -> None:
     assert set(carry.stats["computed"]["place_condition_replacements"]) == {
         "condition_replacement_draws",
         "condition_replacements",
+        "condition_replacements_redrawn",
         "condition_replacements_failed",
     }
     # the tiny world, without carrying, has none of it
@@ -1258,3 +1260,65 @@ def test_default_full_keeps_every_carried_entity_at_its_carriers_place(share: fl
                 )
     if carrying:
         assert carried > 0
+
+
+def _conditions_of(result: WorldResult) -> list[tuple[str, int, tuple]]:
+    """Every conditional effect of the world's entity and place event types, as (event type,
+    effect index, condition)."""
+    found = []
+    event_types = list(result.event_types.event_types)
+    if result.places is not None:
+        event_types += list(result.places.event_types)
+    for et in event_types:
+        for i, effect in enumerate(et.effects):
+            if effect.condition:
+                found.append((et.label, i, tuple(effect.condition)))
+    return found
+
+
+@pytest.mark.parametrize("name", ["tiny_full", "tiny_carry"])
+def test_the_computed_share_changes_only_the_conditions_that_got_a_replacement(
+    name: str,
+) -> None:
+    """Jon's ruling WM.127 (the stage's question 8): a computed literal in a drawn condition that
+    fails the condition's rules is drawn again from ``world:computed_conditions`` alone, and
+    the rest of the condition stays. So the world with the share on has the conditions of the
+    world with the share off, literal for literal, except where a literal became a computed
+    literal, and the replacements counted are exactly those literals; the carry conditions
+    follow the same rule. (The preconditions may still move: the planner's redraw of WM.70
+    reads the statistics episodes, which the conditions shape.)"""
+    off = _world(name, {"event_types": {"effects": {"computed_share": 0}}})
+    on = _world(name)
+    assert on.config.event_types.effects.computed_share > 0
+    before = _conditions_of(off)
+    after = _conditions_of(on)
+    assert [(label, i) for label, i, _ in before] == [(label, i) for label, i, _ in after]
+    replaced = {"entity": 0, "place": 0}
+    place_labels = {et.label for et in on.places.event_types} if on.places is not None else set()
+    for (label, _, old), (_, _, new) in zip(before, after, strict=True):
+        assert len(old) == len(new), label
+        for a, b in zip(old, new, strict=True):
+            if a == b:
+                continue
+            assert isinstance(b, PairLiteral) and b.computed, (label, a, b)
+            assert not (isinstance(a, PairLiteral) and a.computed), (label, a)
+            replaced["place" if label in place_labels else "entity"] += 1
+    computed = on.stats["computed"]
+    assert computed["replacements"]["condition_replacements"] == replaced["entity"]
+    assert computed["place_condition_replacements"]["condition_replacements"] == replaced["place"]
+    # the carry conditions: the same rule, counted in the carry block
+    carry_replaced = 0
+    for fluent in on.pair_fluents:
+        if fluent.carry_condition is None:
+            continue
+        old_fluent = off.pair_fluents[fluent.label]
+        assert old_fluent.carry_condition is not None
+        assert len(old_fluent.carry_condition) == len(fluent.carry_condition)
+        for a, b in zip(old_fluent.carry_condition, fluent.carry_condition, strict=True):
+            if a != b:
+                assert isinstance(b, PairLiteral) and b.computed
+                carry_replaced += 1
+    if "carry" in on.stats:
+        assert on.stats["carry"]["condition_draws"]["computed_replacements"] == carry_replaced
+    else:
+        assert carry_replaced == 0

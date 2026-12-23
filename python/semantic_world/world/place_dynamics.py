@@ -668,6 +668,7 @@ PLACE_COMPUTED_STATS = (
 PLACE_CONDITION_STATS = (
     "condition_replacement_draws",
     "condition_replacements",
+    "condition_replacements_redrawn",
     "condition_replacements_failed",
 )
 """The counts of the computed literals in the place event types' drawn conditions (stage d3b,
@@ -1118,33 +1119,57 @@ class _PlaceDrawer:
                     pool = pools[kind]
                     symbol = pool[int(rng.integers(len(pool)))]
                     literal = ConditionLiteral("agent", symbol, bool(rng.integers(2)))
-                # the computed replacement of stage d3b (WM.108), after the other draws
-                literals.append(self._maybe_computed_condition(literal))
+                literals.append(literal)
             condition = tuple(literals)
             if self._condition_ok(et, effect, condition, kept, achievable):
-                return condition
+                # the computed replacements of stage d3b (WM.108) on the accepted condition
+                # (Jon's ruling WM.127)
+                return self._replace_condition_literals(et, effect, condition, kept, achievable)
             self.stats["conditions_redrawn"] += 1
         return None
 
-    def _maybe_computed_condition(self, literal: AnyConditionLiteral) -> AnyConditionLiteral:
-        """The literal, or a computed literal over the agent and the place at
-        ``effects.computed_share`` (stage d3b, WM.108), drawn from the part
-        ``world:computed_conditions:places`` after the other draws of the literal; nothing is
-        read with the share at 0. The condition's rules (``_condition_ok``) judge it as a pair
-        literal and redraw the condition when it fails them."""
+    def _replace_condition_literals(
+        self,
+        et: PlaceEventType,
+        effect: Effect,
+        condition: tuple[AnyConditionLiteral, ...],
+        kept: Mapping[tuple, AnyLiteral],
+        achievable: set[tuple[str, bool]],
+    ) -> tuple[AnyConditionLiteral, ...]:
+        """The accepted condition with each literal replaced, at ``effects.computed_share``
+        (stage d3b, WM.108), by a computed literal over the agent and the place, drawn from the
+        part ``world:computed_conditions:places`` after the condition is drawn and accepted;
+        nothing is read with the share at 0. A computed literal whose static side is fixed or
+        that fails the condition's rules (``_condition_ok``) in the drawn literal's place is
+        drawn again, up to ``MAX_TRIES`` times, and the drawn literal kept when none fits (Jon's
+        ruling WM.127), so that the share changes only the conditions that got a replacement."""
         share = self.effects_config.computed_share
         if share <= 0 or self.pool is None or self.computed_rng is None:
-            return literal
-        self.stats["condition_replacement_draws"] += 1
-        if self.computed_rng.random() < share:
-            drawn = random_computed_literal(
-                self.computed_rng, self.pool, ROLES, PLACE_EVENT_ROLE_SORTS
-            )
-            if drawn is not None and self.pool.static_problem(drawn[1]) is None:
+            return condition
+        rng = self.computed_rng
+        literals = list(condition)
+        for i in range(len(literals)):
+            self.stats["condition_replacement_draws"] += 1
+            if rng.random() >= share:
+                continue
+            replaced = False
+            for _ in range(MAX_TRIES):
+                drawn = random_computed_literal(rng, self.pool, ROLES, PLACE_EVENT_ROLE_SORTS)
+                if drawn is None:
+                    break
+                candidate = tuple(literals[:i]) + (drawn[0],) + tuple(literals[i + 1 :])
+                if self.pool.static_problem(drawn[1]) is None and self._condition_ok(
+                    et, effect, candidate, kept, achievable
+                ):
+                    literals[i] = drawn[0]
+                    replaced = True
+                    break
+                self.stats["condition_replacements_redrawn"] += 1
+            if replaced:
                 self.stats["condition_replacements"] += 1
-                return drawn[0]
-            self.stats["condition_replacements_failed"] += 1
-        return literal
+            else:
+                self.stats["condition_replacements_failed"] += 1
+        return tuple(literals)
 
     # One place event type --------------------------------------------------------------------
 

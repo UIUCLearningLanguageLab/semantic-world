@@ -85,7 +85,13 @@ def request_config(tmp_path, request, count: int = 90, seed: int = 1, **sections
     data = {
         "name": "request_test",
         "request": str(request) if not isinstance(request, dict) else request,
-        "bank": {"count": max(count, 200)},
+        # the bank under tmp_path, so that no test reads runs/ and two tests under xdist never
+        # share one (stage d3b follow-up); a test's own bank section adds to or overrides it
+        "bank": {
+            "count": max(count, 200),
+            "dir": str(tmp_path / "banks"),
+            **sections.pop("bank", {}),
+        },
         "wordforms": {"pool": count},
         "synthesis": {
             "cache_dir": str(tmp_path / "cache"),

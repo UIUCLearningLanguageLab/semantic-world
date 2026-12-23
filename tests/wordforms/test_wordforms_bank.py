@@ -348,8 +348,14 @@ def test_two_corpora_give_a_shared_concept_the_same_word(tmp_path):
         ],
         "inflect": [],
     }
-    a = run_forms(request_config(tmp_path / "a", write_request(tmp_path / "a", first), count=300))
-    b = run_forms(request_config(tmp_path / "b", write_request(tmp_path / "b", second), count=300))
+    # one bank for the two runs, under the test's folder
+    bank = {"dir": str(tmp_path / "banks")}
+    a = run_forms(
+        request_config(tmp_path / "a", write_request(tmp_path / "a", first), count=300, bank=bank)
+    )
+    b = run_forms(
+        request_config(tmp_path / "b", write_request(tmp_path / "b", second), count=300, bank=bank)
+    )
     by_concept_a = {r["meaning"]: r["word"] for r in a.assignment.lexemes if r["lexeme"] != "L.26"}
     by_concept_b = {r["meaning"]: r["word"] for r in b.assignment.lexemes if r["lexeme"] != "X.6"}
     collided = collisions_of(a) | collisions_of(b)

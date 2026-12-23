@@ -1084,6 +1084,7 @@ class _Dynamics:
                 {
                     "condition_replacement_draws": 0,
                     "condition_replacements": 0,
+                    "condition_replacements_redrawn": 0,
                     "condition_replacements_failed": 0,
                 }
             )
@@ -2463,30 +2464,62 @@ class _Dynamics:
                     return False
         return all(self._static_satisfiable(d.event_type, condition) for d in holders)
 
-    def _maybe_computed_condition(
-        self, roles: tuple[str, ...], literal: AnyConditionLiteral
-    ) -> AnyConditionLiteral:
-        """The literal, or a computed literal over the event type's roles at
-        ``effects.computed_share`` (stage d3b, Jon's ruling WM.108), drawn from
-        ``world:computed_conditions`` after the other draws of the literal, so that with the
-        share at 0 nothing is read; a computed literal whose static side is fixed is counted as
-        failed and the drawn literal kept. The condition's other rules (``_condition_ok``) judge
-        the computed literal as they judge a pair literal, and redraw the condition when it
-        fails them."""
+    def _replace_condition_literals(
+        self,
+        effect: Effect,
+        condition: tuple[AnyConditionLiteral, ...],
+        roles: tuple[str, ...],
+        holders: Sequence[_Draft],
+        achievable: set[tuple[str, bool]],
+    ) -> tuple[AnyConditionLiteral, ...]:
+        """The accepted condition with each literal replaced, at ``effects.computed_share``
+        (stage d3b, Jon's ruling WM.108), by a computed literal over the event type's roles,
+        drawn from ``world:computed_conditions`` after the condition is drawn and accepted, so
+        that with the share at 0 nothing is read and the main stream's draws are what they are
+        with the share off. A computed literal whose static side is fixed, that names what
+        another literal of the condition names, or that fails the condition's rules
+        (``_condition_ok``) in the drawn literal's place is drawn again, up to ``MAX_TRIES``
+        times, from the same stream, and the drawn literal is kept when none fits (Jon's
+        ruling WM.127, as stage d2's precondition replacements under WM.109): turning the share
+        on changes only the conditions that got a replacement."""
         share = self.effects_config.computed_share
         if share <= 0 or self.pool is None:
-            return literal
+            return condition
         rng = self.rng_computed_conditions
-        self.computed_stats["condition_replacement_draws"] += 1
-        if rng.random() < share:
-            drawn = random_computed_literal(
-                rng, self.pool, roles, dict.fromkeys(roles, ENTITY_SORT)
-            )
-            if drawn is not None and self.pool.static_problem(drawn[1]) is None:
+        sorts = dict.fromkeys(roles, ENTITY_SORT)
+        literals = list(condition)
+        for i in range(len(literals)):
+            self.computed_stats["condition_replacement_draws"] += 1
+            if rng.random() >= share:
+                continue
+            others = {
+                pair_literal_key(lit, self.pair_fluents[lit.pair_fluent])
+                if isinstance(lit, PairLiteral)
+                else (lit.role, lit.symbol)
+                for j, lit in enumerate(literals)
+                if j != i
+            }
+            replaced = False
+            for _ in range(MAX_TRIES):
+                drawn = random_computed_literal(rng, self.pool, roles, sorts)
+                if drawn is None:
+                    break
+                candidate = tuple(literals[:i]) + (drawn[0],) + tuple(literals[i + 1 :])
+                if (
+                    self.pool.static_problem(drawn[1]) is None
+                    and pair_literal_key(drawn[0], self.pair_fluents[drawn[0].pair_fluent])
+                    not in others
+                    and self._condition_ok(effect, candidate, holders, achievable)  # type: ignore[arg-type]
+                ):
+                    literals[i] = drawn[0]
+                    replaced = True
+                    break
+                self.computed_stats["condition_replacements_redrawn"] += 1
+            if replaced:
                 self.computed_stats["condition_replacements"] += 1
-                return drawn[0]
-            self.computed_stats["condition_replacements_failed"] += 1
-        return literal
+            else:
+                self.computed_stats["condition_replacements_failed"] += 1
+        return tuple(literals)
 
     def _pair_kind_drawable(self, roles: tuple[str, ...]) -> bool:
         """Whether a pair literal can be drawn over the roles at all (a one-place event type
@@ -2601,12 +2634,14 @@ class _Dynamics:
                     symbol = pool[int(rng.integers(len(pool)))]
                     value = bool(rng.integers(2))
                     literal = ConditionLiteral(role, symbol, value)
-                # the computed replacement of stage d3b (WM.108), after the other draws of the
-                # literal, from a stream of its own
-                literals.append(self._maybe_computed_condition(roles, literal))
+                literals.append(literal)
             condition = tuple(literals)
             if self._condition_ok(effect, condition, holders, achievable):  # type: ignore[arg-type]
-                return condition  # type: ignore[return-value]
+                # the computed replacements of stage d3b (WM.108), on the accepted condition,
+                # from a stream of their own (Jon's ruling WM.127)
+                return self._replace_condition_literals(  # type: ignore[return-value]
+                    effect, condition, roles, holders, achievable
+                )
             self.stats["conditions_redrawn"] += 1
         return None
 

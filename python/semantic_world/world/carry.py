@@ -425,19 +425,22 @@ def draw_carry_conditions(
     among ``carrier`` and ``carried``, its kind by ``condition_kinds`` over the static features
     that some entity has and some lacks (``feature_values``), the Boolean fluents, and the
     numeric thresholds (a pair kind is left out: a carry condition reads the two entities), its
-    symbol uniformly within the kind and its value uniformly; then each literal is replaced by
-    a computed literal over the two roles at ``computed_share`` (WM.108), drawn from
-    ``computed_rng`` (the part ``world:computed_conditions:carry``) after the other draws of the
-    literal, so that with the share at 0 nothing is read. A condition is drawn again, up to
-    ``MAX_TRIES`` times, when a literal reads a symbol of a role twice, a fluent literal or a
-    numeric literal is not achievable, or a computed literal's static side is fixed or its
-    pair side cannot hold. Returns the pair fluents and the counts of the draws."""
+    symbol uniformly within the kind and its value uniformly. A condition is drawn again, up to
+    ``MAX_TRIES`` times, when a literal reads a symbol of a role twice or a fluent literal or a
+    numeric literal is not achievable. Then each literal of the accepted condition is replaced
+    by a computed literal over the two roles at ``computed_share`` (WM.108), drawn from
+    ``computed_rng`` (the part ``world:computed_conditions:carry``), so that with the share at 0
+    nothing is read; a computed literal whose static side is fixed, whose pair side cannot
+    hold, or that names what another literal names is drawn again, up to ``MAX_TRIES`` times,
+    and the drawn literal kept when none fits (Jon's ruling WM.127). Returns the pair fluents
+    and the counts of the draws."""
     stats = {
         "conditions_drawn": 0,
         "conditions_redrawn": 0,
         "conditions_failed": 0,
         "computed_replacement_draws": 0,
         "computed_replacements": 0,
+        "computed_replacements_redrawn": 0,
         "computed_replacements_failed": 0,
     }
     wanted = [
@@ -485,25 +488,25 @@ def draw_carry_conditions(
                     pool_labels = pools[kind]
                     symbol = pool_labels[int(rng.integers(len(pool_labels)))]
                     literal = ConditionLiteral(role, symbol, bool(rng.integers(2)))
-                if share > 0 and pool is not None:
-                    stats["computed_replacement_draws"] += 1
-                    if computed_rng.random() < share:
-                        drawn = random_computed_literal(
-                            computed_rng, pool, CARRY_ROLES, CARRY_ROLE_SORTS
-                        )
-                        if drawn is not None and _computed_ok(
-                            drawn[0], drawn[1], pool, pair_fluents, adds, deletes
-                        ):
-                            stats["computed_replacements"] += 1
-                            literal = drawn[0]
-                        else:
-                            stats["computed_replacements_failed"] += 1
                 literals.append(literal)
             candidate = tuple(literals)
             if _carry_condition_ok(candidate, achievable, numeric_achievable):
                 condition = candidate
                 break
             stats["conditions_redrawn"] += 1
+        if condition is not None and share > 0 and pool is not None:
+            condition = _replace_carry_literals(
+                condition,
+                computed_rng,
+                pool,
+                pair_fluents,
+                adds,
+                deletes,
+                share,
+                achievable,
+                numeric_achievable,
+                stats,
+            )
         if condition is None:
             stats["conditions_failed"] += 1
             continue
@@ -511,6 +514,47 @@ def draw_carry_conditions(
         k = pair_fluents.index(fluent.label)
         fluents[k] = dataclasses.replace(fluent, carry_condition=condition)
     return PairFluents(tuple(fluents), pair_fluents.initial_pairs), stats
+
+
+def _replace_carry_literals(
+    condition: tuple[AnyConditionLiteral, ...],
+    rng: np.random.Generator,
+    pool: ComputedPool,
+    pair_fluents: PairFluents,
+    adds: set[str],
+    deletes: set[str],
+    share: float,
+    achievable: set[tuple[str, bool]],
+    numeric_achievable: Callable[[str, bool, float], bool],
+    stats: dict[str, int],
+) -> tuple[AnyConditionLiteral, ...]:
+    """The accepted carry condition with each literal replaced at ``share`` by a computed
+    literal over ``carrier`` and ``carried`` (WM.108, WM.127): one that fails ``_computed_ok``
+    or the condition's rules in the drawn literal's place is drawn again, up to ``MAX_TRIES``
+    times, and the drawn literal kept when none fits."""
+    literals = list(condition)
+    for i in range(len(literals)):
+        stats["computed_replacement_draws"] += 1
+        if rng.random() >= share:
+            continue
+        replaced = False
+        for _ in range(MAX_TRIES):
+            drawn = random_computed_literal(rng, pool, CARRY_ROLES, CARRY_ROLE_SORTS)
+            if drawn is None:
+                break
+            candidate = tuple(literals[:i]) + (drawn[0],) + tuple(literals[i + 1 :])
+            if _computed_ok(
+                drawn[0], drawn[1], pool, pair_fluents, adds, deletes
+            ) and _carry_condition_ok(candidate, achievable, numeric_achievable):
+                literals[i] = drawn[0]
+                replaced = True
+                break
+            stats["computed_replacements_redrawn"] += 1
+        if replaced:
+            stats["computed_replacements"] += 1
+        else:
+            stats["computed_replacements_failed"] += 1
+    return tuple(literals)
 
 
 def _computed_ok(
