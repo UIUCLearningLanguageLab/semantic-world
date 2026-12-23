@@ -8,7 +8,10 @@
 # fluents' rules at pair_fluents.with_share, by a second draw from world:with_rules after the
 # effects (the stage's follow-up, WM.109 and WM.110); and the reachability analysis by individual
 # (analysis.reachability), with the depth by individual (WM.111). Stage d3a adds the links
-# between pair fluents (pair_fluents.links, WM.82), drawn from world:links.
+# between pair fluents (pair_fluents.links, WM.82), drawn from world:links. Stage d3b adds the
+# carry modes of the scoped pair fluents (pair_fluents.carry, WM.85), drawn from world:carry, and
+# the computed literals in drawn conditions (event_types.effects.computed_share, WM.108), drawn
+# from world:computed_conditions.
 
 name: default_full
 seed: 1
@@ -53,6 +56,7 @@ event_types:
     conditional_share: 0.2
     condition_literals: {1: 0.7, 2: 0.3}
     condition_kinds: {feature: 0.4, fluent: 0.4, numeric: 0.2, pair: 0.2}
+    computed_share: 0.1                       # the share of drawn condition literals replaced by a computed literal (stage d3b, WM.108), after the other draws of the literal; the carry conditions share the draw
     numeric_share: 0.3
     numeric_amounts: [0.1, 0.5]
     pair_share: 0.2
@@ -83,6 +87,7 @@ pair_fluents:
   rule_weight: 1.0
   with_share: 1.0                             # the share of derived rules one input of which is replaced by a form-2 computed literal (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F), by a second draw from world:with_rules after the effects, over pair fluents that can hold (stage d2 follow-up, WM.109 and WM.110)
   links: {scope_share: 0.5, inclusions: 1, exclusions: 1}   # the links between pair fluents (stage d3a, WM.82): each pair fluent between entities is scoped with probability scope_share, then one inclusion and one exclusion are drawn among them, from world:links
+  carry: {conditional_share: 0.25}            # the carry modes (stage d3b, WM.85): each scoped pair fluent between entities that is not symmetric carries conditionally with this probability, from world:carry, else never
   fluents: {}
 
 analysis:

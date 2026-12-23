@@ -2,10 +2,10 @@
  "version": 1,
  "name": "hand_35_interference_functional_row",
  "description": "Interference: two events add pairs to one functional row (stage c2a, fixture 13): EVENTTYPE2.5 (INSTANCE.1.1.1, INSTANCE.1.1.2) and EVENTTYPE2.5 (INSTANCE.1.1.1, INSTANCE.1.2.1) write different pairs of PAIRFL.3, but each reads the whole row of INSTANCE.1.1.1 through its compiled literal NOT SOME.PAIRFL.3(agent), and the other writes a pair of that row. Both are legal in the empty state; applying them together is an interference error, so the functional profile can never be broken in one step.",
- "rule_set_id": "0ad20248bc184c762393d4f7330628ab00fe666fb8c074a445926df61ba94a90",
+ "rule_set_id": "d7c5e2e53ae1ece41857414b60ac19f8ed977f5e8f1c4362e22cfef91ed76338",
  "definition": {
   "version": 1,
-  "rule_set_id": "0ad20248bc184c762393d4f7330628ab00fe666fb8c074a445926df61ba94a90",
+  "rule_set_id": "d7c5e2e53ae1ece41857414b60ac19f8ed977f5e8f1c4362e22cfef91ed76338",
   "sorts": [
    {
     "label": "SORT.ENTITY",
@@ -102,9 +102,44 @@
    {"label": "PAIRFL.5", "kind": "pair_fluent", "derived": false, "fluent": true, "arity": 2, "signature": ["entity", "entity"], "symmetry": "general", "functional": false, "total": false, "initial_rate": 0.0},
    {"label": "PAIRFL.6", "kind": "pair_fluent", "derived": false, "fluent": true, "arity": 2, "signature": ["entity", "entity"], "symmetry": "general", "functional": false, "total": false, "initial_rate": 0.0},
    {"label": "PAIRFL.7", "kind": "pair_fluent", "derived": false, "fluent": true, "arity": 2, "signature": ["entity", "entity"], "symmetry": "general", "functional": false, "total": false, "initial_rate": 0.0},
-   {"label": "PAIRFL.8", "kind": "pair_fluent", "derived": false, "fluent": true, "arity": 2, "signature": ["entity", "place"], "symmetry": "general", "functional": true, "total": true, "initial_rate": null},
    {
-    "label": "SAME.PAIRFL.8",
+    "label": "PAIRFL.8",
+    "kind": "pair_fluent",
+    "derived": false,
+    "fluent": true,
+    "arity": 2,
+    "signature": ["entity", "entity"],
+    "symmetry": "general",
+    "functional": false,
+    "backward_functional": true,
+    "carry": {"mode": "always", "carrier": "first"},
+    "total": false,
+    "initial_rate": 0.0
+   },
+   {
+    "label": "PAIRFL.9",
+    "kind": "pair_fluent",
+    "derived": false,
+    "fluent": true,
+    "arity": 2,
+    "signature": ["entity", "entity"],
+    "symmetry": "general",
+    "functional": true,
+    "carry": {
+     "mode": "conditional",
+     "carrier": "second",
+     "condition": {
+      "literals": [
+       {"role": "carried", "kind": "fluent", "symbol": "BOOLFL.1", "value": true}
+      ],
+      "expression": "carried.BOOLFL.1"
+     }
+    },
+    "total": false,
+    "initial_rate": 0.0
+   },
+   {
+    "label": "SAME.PAIRFL.9",
     "kind": "computed",
     "derived": true,
     "fluent": true,
@@ -113,11 +148,26 @@
     "symmetry": "symmetric",
     "functional": false,
     "total": false,
-    "rule": {"form": "partners_related", "pair_fluent": "PAIRFL.8", "relation": null}
+    "rule": {"form": "partners_related", "pair_fluent": "PAIRFL.9", "relation": null}
    },
-   {"label": "LINK.1", "kind": "link", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "entity"], "link": "scope", "first": "PAIRFL.5", "second": "SAME.PAIRFL.8"},
+   {"label": "PAIRFL.10", "kind": "pair_fluent", "derived": false, "fluent": true, "arity": 2, "signature": ["entity", "place"], "symmetry": "general", "functional": true, "total": true, "initial_rate": null},
+   {
+    "label": "SAME.PAIRFL.10",
+    "kind": "computed",
+    "derived": true,
+    "fluent": true,
+    "arity": 2,
+    "signature": ["entity", "entity"],
+    "symmetry": "symmetric",
+    "functional": false,
+    "total": false,
+    "rule": {"form": "partners_related", "pair_fluent": "PAIRFL.10", "relation": null}
+   },
+   {"label": "LINK.1", "kind": "link", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "entity"], "link": "scope", "first": "PAIRFL.5", "second": "SAME.PAIRFL.10"},
    {"label": "LINK.2", "kind": "link", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "entity"], "link": "inclusion", "first": "PAIRFL.6", "second": "PAIRFL.5"},
    {"label": "LINK.3", "kind": "link", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "entity"], "link": "exclusion", "first": "PAIRFL.7", "second": "PAIRFL.6"},
+   {"label": "LINK.4", "kind": "link", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "entity"], "link": "scope", "first": "PAIRFL.8", "second": "SAME.PAIRFL.10"},
+   {"label": "LINK.5", "kind": "link", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "entity"], "link": "scope", "first": "PAIRFL.9", "second": "SAME.PAIRFL.10"},
    {"label": "EVENTTYPE2.7", "kind": "event_type", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "entity"]},
    {"label": "PLACEPROPERTY.1", "kind": "place_property", "derived": false, "fluent": false, "arity": 1, "signature": ["place"]},
    {"label": "PLACEEVENTTYPE.1", "kind": "place_event_type", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "place"]},
@@ -125,7 +175,7 @@
    {"label": "PLACEEVENTTYPE.3", "kind": "place_event_type", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "place"]},
    {"label": "PLACESCALARDIM.1", "kind": "place_scalar", "derived": false, "fluent": false, "arity": 1, "signature": ["place"]},
    {
-    "label": "PARTNERS.PAIRFL.8.LOWER.PLACESCALARDIM.1",
+    "label": "PARTNERS.PAIRFL.10.LOWER.PLACESCALARDIM.1",
     "kind": "computed",
     "derived": true,
     "fluent": true,
@@ -134,10 +184,10 @@
     "symmetry": "asymmetric",
     "functional": false,
     "total": false,
-    "rule": {"form": "partners_related", "pair_fluent": "PAIRFL.8", "relation": "LOWER.PLACESCALARDIM.1"}
+    "rule": {"form": "partners_related", "pair_fluent": "PAIRFL.10", "relation": "LOWER.PLACESCALARDIM.1"}
    },
    {
-    "label": "VIA.PAIRFL.8.LOWER.PLACESCALARDIM.1",
+    "label": "VIA.PAIRFL.10.LOWER.PLACESCALARDIM.1",
     "kind": "computed",
     "derived": true,
     "fluent": true,
@@ -146,7 +196,7 @@
     "symmetry": "general",
     "functional": false,
     "total": false,
-    "rule": {"form": "partner_related_to", "pair_fluent": "PAIRFL.8", "relation": "LOWER.PLACESCALARDIM.1", "direction": "forward"}
+    "rule": {"form": "partner_related_to", "pair_fluent": "PAIRFL.10", "relation": "LOWER.PLACESCALARDIM.1", "direction": "forward"}
    },
    {"label": "EVENTTYPE1.9", "kind": "event_type", "derived": false, "fluent": false, "arity": 1, "signature": ["entity"]},
    {"label": "EVENTTYPE2.8", "kind": "event_type", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "entity"]},
@@ -155,7 +205,9 @@
    {"label": "EVENTTYPE2.10", "kind": "event_type", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "entity"]},
    {"label": "EVENTTYPE2.11", "kind": "event_type", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "entity"]},
    {"label": "EVENTTYPE2.12", "kind": "event_type", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "entity"]},
-   {"label": "EVENTTYPE2.13", "kind": "event_type", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "entity"]}
+   {"label": "EVENTTYPE2.13", "kind": "event_type", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "entity"]},
+   {"label": "EVENTTYPE2.14", "kind": "event_type", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "entity"]},
+   {"label": "EVENTTYPE2.15", "kind": "event_type", "derived": false, "fluent": false, "arity": 2, "signature": ["entity", "entity"]}
   ],
   "literals": [
    {"index": 0, "key": "PROPERTY.1", "kind": "feature", "role": null, "feature": "PROPERTY.1"},
@@ -207,7 +259,9 @@
    {"output": "REQUIREMENT.EVENTTYPE2.10", "scope": "binding", "family": "requirement", "inputs": [], "truth_table": "1", "expression": "TRUE"},
    {"output": "REQUIREMENT.EVENTTYPE2.11", "scope": "binding", "family": "requirement", "inputs": [], "truth_table": "1", "expression": "TRUE"},
    {"output": "REQUIREMENT.EVENTTYPE2.12", "scope": "binding", "family": "requirement", "inputs": [], "truth_table": "1", "expression": "TRUE"},
-   {"output": "REQUIREMENT.EVENTTYPE2.13", "scope": "binding", "family": "requirement", "inputs": [], "truth_table": "1", "expression": "TRUE"}
+   {"output": "REQUIREMENT.EVENTTYPE2.13", "scope": "binding", "family": "requirement", "inputs": [], "truth_table": "1", "expression": "TRUE"},
+   {"output": "REQUIREMENT.EVENTTYPE2.14", "scope": "binding", "family": "requirement", "inputs": [], "truth_table": "1", "expression": "TRUE"},
+   {"output": "REQUIREMENT.EVENTTYPE2.15", "scope": "binding", "family": "requirement", "inputs": [], "truth_table": "1", "expression": "TRUE"}
   ],
   "layers": [
    {
@@ -251,6 +305,8 @@
      {"literals": [], "complemented": [], "threshold": 0},
      {"literals": [], "complemented": [], "threshold": 0},
      {"literals": [], "complemented": [], "threshold": 0},
+     {"literals": [], "complemented": [], "threshold": 0},
+     {"literals": [], "complemented": [], "threshold": 0},
      {"literals": [], "complemented": [], "threshold": 0}
     ],
     "outputs": [
@@ -275,7 +331,9 @@
      {"output": "REQUIREMENT.EVENTTYPE2.10", "terms": [18], "threshold": 1},
      {"output": "REQUIREMENT.EVENTTYPE2.11", "terms": [19], "threshold": 1},
      {"output": "REQUIREMENT.EVENTTYPE2.12", "terms": [20], "threshold": 1},
-     {"output": "REQUIREMENT.EVENTTYPE2.13", "terms": [21], "threshold": 1}
+     {"output": "REQUIREMENT.EVENTTYPE2.13", "terms": [21], "threshold": 1},
+     {"output": "REQUIREMENT.EVENTTYPE2.14", "terms": [22], "threshold": 1},
+     {"output": "REQUIREMENT.EVENTTYPE2.15", "terms": [23], "threshold": 1}
     ]
    },
    {
@@ -622,9 +680,9 @@
     "requirement": {"constraints": [], "output": "REQUIREMENT.EVENTTYPE2.7", "expression": "TRUE"},
     "precondition": {
      "literals": [
-      {"kind": "pair_same", "pair_fluent": "PAIRFL.8", "first": "agent", "second": "patient", "value": true}
+      {"kind": "pair_same", "pair_fluent": "PAIRFL.10", "first": "agent", "second": "patient", "value": true}
      ],
-     "expression": "SAME.PAIRFL.8(agent, patient)"
+     "expression": "SAME.PAIRFL.10(agent, patient)"
     },
     "effects": [
      {"role": "patient", "fluent": "BOOLFL.2", "value": true, "expression": "patient.BOOLFL.2 := 1"}
@@ -643,13 +701,18 @@
     "requirement": {"constraints": [], "output": "REQUIREMENT.PLACEEVENTTYPE.1", "expression": "TRUE"},
     "precondition": {
      "literals": [
-      {"kind": "pair", "pair_fluent": "PAIRFL.8", "first": "agent", "second": "patient", "value": false, "origin": "move"}
+      {"kind": "pair", "pair_fluent": "PAIRFL.10", "first": "agent", "second": "patient", "value": false, "origin": "move"},
+      {"kind": "pair_someof", "pair_fluent": "PAIRFL.8", "role": "agent", "value": false, "origin": "carry"}
      ],
-     "expression": "NOT PAIRFL.8(agent, patient)"
+     "expression": "NOT PAIRFL.10(agent, patient) AND NOT SOMEOF.PAIRFL.8(agent)"
     },
     "effects": [
-     {"kind": "pair", "pair_fluent": "PAIRFL.8", "first": "agent", "second": "patient", "value": true, "expression": "PAIRFL.8(agent, patient) := 1"},
-     {"kind": "ending", "pair_fluent": "PAIRFL.5", "role": "agent", "link": "LINK.1", "origin": "scope", "expression": "END PAIRFL.5(agent)"}
+     {"kind": "pair", "pair_fluent": "PAIRFL.10", "first": "agent", "second": "patient", "value": true, "expression": "PAIRFL.10(agent, patient) := 1"},
+     {"kind": "ending", "pair_fluent": "PAIRFL.5", "role": "agent", "link": "LINK.1", "origin": "scope", "expression": "END PAIRFL.5(agent)"},
+     {"kind": "ending", "pair_fluent": "PAIRFL.8", "role": "agent", "link": "LINK.4", "origin": "scope", "expression": "END PAIRFL.8(agent)"},
+     {"kind": "ending", "pair_fluent": "PAIRFL.9", "role": "agent", "link": "LINK.5", "origin": "scope", "expression": "END PAIRFL.9(agent)"},
+     {"kind": "carry", "pair_fluent": "PAIRFL.8", "role": "agent", "link": "LINK.4", "origin": "carry", "expression": "CARRY PAIRFL.8(agent)"},
+     {"kind": "carry", "pair_fluent": "PAIRFL.9", "role": "agent", "link": "LINK.5", "origin": "carry", "expression": "CARRY PAIRFL.9(agent)"}
     ]
    },
    {
@@ -665,9 +728,9 @@
     "requirement": {"constraints": ["CONSTRAINT.PLACEEVENTTYPE.2.1"], "output": "REQUIREMENT.PLACEEVENTTYPE.2", "expression": "CONSTRAINT.PLACEEVENTTYPE.2.1"},
     "precondition": {
      "literals": [
-      {"kind": "pair", "pair_fluent": "PAIRFL.8", "first": "agent", "second": "patient", "value": true, "origin": "act"}
+      {"kind": "pair", "pair_fluent": "PAIRFL.10", "first": "agent", "second": "patient", "value": true, "origin": "act"}
      ],
-     "expression": "PAIRFL.8(agent, patient)"
+     "expression": "PAIRFL.10(agent, patient)"
     },
     "effects": [
      {"role": "agent", "fluent": "BOOLFL.1", "value": false, "expression": "agent.BOOLFL.1 := 0"}
@@ -686,14 +749,19 @@
     "requirement": {"constraints": [], "output": "REQUIREMENT.PLACEEVENTTYPE.3", "expression": "TRUE"},
     "precondition": {
      "literals": [
-      {"kind": "pair_someof", "pair_fluent": "PAIRFL.8", "role": "patient", "value": true},
-      {"kind": "pair", "pair_fluent": "PAIRFL.8", "first": "agent", "second": "patient", "value": false, "origin": "move"}
+      {"kind": "pair_someof", "pair_fluent": "PAIRFL.10", "role": "patient", "value": true},
+      {"kind": "pair", "pair_fluent": "PAIRFL.10", "first": "agent", "second": "patient", "value": false, "origin": "move"},
+      {"kind": "pair_someof", "pair_fluent": "PAIRFL.8", "role": "agent", "value": false, "origin": "carry"}
      ],
-     "expression": "SOMEOF.PAIRFL.8(patient) AND NOT PAIRFL.8(agent, patient)"
+     "expression": "SOMEOF.PAIRFL.10(patient) AND NOT PAIRFL.10(agent, patient) AND NOT SOMEOF.PAIRFL.8(agent)"
     },
     "effects": [
-     {"kind": "pair", "pair_fluent": "PAIRFL.8", "first": "agent", "second": "patient", "value": true, "expression": "PAIRFL.8(agent, patient) := 1"},
-     {"kind": "ending", "pair_fluent": "PAIRFL.5", "role": "agent", "link": "LINK.1", "origin": "scope", "expression": "END PAIRFL.5(agent)"}
+     {"kind": "pair", "pair_fluent": "PAIRFL.10", "first": "agent", "second": "patient", "value": true, "expression": "PAIRFL.10(agent, patient) := 1"},
+     {"kind": "ending", "pair_fluent": "PAIRFL.5", "role": "agent", "link": "LINK.1", "origin": "scope", "expression": "END PAIRFL.5(agent)"},
+     {"kind": "ending", "pair_fluent": "PAIRFL.8", "role": "agent", "link": "LINK.4", "origin": "scope", "expression": "END PAIRFL.8(agent)"},
+     {"kind": "ending", "pair_fluent": "PAIRFL.9", "role": "agent", "link": "LINK.5", "origin": "scope", "expression": "END PAIRFL.9(agent)"},
+     {"kind": "carry", "pair_fluent": "PAIRFL.8", "role": "agent", "link": "LINK.4", "origin": "carry", "expression": "CARRY PAIRFL.8(agent)"},
+     {"kind": "carry", "pair_fluent": "PAIRFL.9", "role": "agent", "link": "LINK.5", "origin": "carry", "expression": "CARRY PAIRFL.9(agent)"}
     ]
    },
    {
@@ -748,9 +816,9 @@
     "requirement": {"constraints": [], "output": "REQUIREMENT.EVENTTYPE2.9", "expression": "TRUE"},
     "precondition": {
      "literals": [
-      {"kind": "partners", "fact": "PARTNERS.PAIRFL.8.LOWER.PLACESCALARDIM.1", "pair_fluent": "PAIRFL.8", "first": "agent", "second": "patient", "value": true}
+      {"kind": "partners", "fact": "PARTNERS.PAIRFL.10.LOWER.PLACESCALARDIM.1", "pair_fluent": "PAIRFL.10", "first": "agent", "second": "patient", "value": true}
      ],
-     "expression": "PARTNERS.PAIRFL.8.LOWER.PLACESCALARDIM.1(agent, patient)"
+     "expression": "PARTNERS.PAIRFL.10.LOWER.PLACESCALARDIM.1(agent, patient)"
     },
     "effects": [
      {"role": "patient", "fluent": "BOOLFL.2", "value": true, "expression": "patient.BOOLFL.2 := 1"}
@@ -769,14 +837,19 @@
     "requirement": {"constraints": [], "output": "REQUIREMENT.PLACEEVENTTYPE.4", "expression": "TRUE"},
     "precondition": {
      "literals": [
-      {"kind": "via", "fact": "VIA.PAIRFL.8.LOWER.PLACESCALARDIM.1", "pair_fluent": "PAIRFL.8", "first": "agent", "second": "patient", "value": true},
-      {"kind": "pair", "pair_fluent": "PAIRFL.8", "first": "agent", "second": "patient", "value": false, "origin": "move"}
+      {"kind": "via", "fact": "VIA.PAIRFL.10.LOWER.PLACESCALARDIM.1", "pair_fluent": "PAIRFL.10", "first": "agent", "second": "patient", "value": true},
+      {"kind": "pair", "pair_fluent": "PAIRFL.10", "first": "agent", "second": "patient", "value": false, "origin": "move"},
+      {"kind": "pair_someof", "pair_fluent": "PAIRFL.8", "role": "agent", "value": false, "origin": "carry"}
      ],
-     "expression": "VIA.PAIRFL.8.LOWER.PLACESCALARDIM.1(agent, patient) AND NOT PAIRFL.8(agent, patient)"
+     "expression": "VIA.PAIRFL.10.LOWER.PLACESCALARDIM.1(agent, patient) AND NOT PAIRFL.10(agent, patient) AND NOT SOMEOF.PAIRFL.8(agent)"
     },
     "effects": [
-     {"kind": "pair", "pair_fluent": "PAIRFL.8", "first": "agent", "second": "patient", "value": true, "expression": "PAIRFL.8(agent, patient) := 1"},
-     {"kind": "ending", "pair_fluent": "PAIRFL.5", "role": "agent", "link": "LINK.1", "origin": "scope", "expression": "END PAIRFL.5(agent)"}
+     {"kind": "pair", "pair_fluent": "PAIRFL.10", "first": "agent", "second": "patient", "value": true, "expression": "PAIRFL.10(agent, patient) := 1"},
+     {"kind": "ending", "pair_fluent": "PAIRFL.5", "role": "agent", "link": "LINK.1", "origin": "scope", "expression": "END PAIRFL.5(agent)"},
+     {"kind": "ending", "pair_fluent": "PAIRFL.8", "role": "agent", "link": "LINK.4", "origin": "scope", "expression": "END PAIRFL.8(agent)"},
+     {"kind": "ending", "pair_fluent": "PAIRFL.9", "role": "agent", "link": "LINK.5", "origin": "scope", "expression": "END PAIRFL.9(agent)"},
+     {"kind": "carry", "pair_fluent": "PAIRFL.8", "role": "agent", "link": "LINK.4", "origin": "carry", "expression": "CARRY PAIRFL.8(agent)"},
+     {"kind": "carry", "pair_fluent": "PAIRFL.9", "role": "agent", "link": "LINK.5", "origin": "carry", "expression": "CARRY PAIRFL.9(agent)"}
     ]
    },
    {
@@ -791,9 +864,9 @@
     "requirement": {"constraints": [], "output": "REQUIREMENT.EVENTTYPE2.10", "expression": "TRUE"},
     "precondition": {
      "literals": [
-      {"kind": "pair_same", "pair_fluent": "PAIRFL.8", "first": "agent", "second": "patient", "value": true, "origin": "scope"}
+      {"kind": "pair_same", "pair_fluent": "PAIRFL.10", "first": "agent", "second": "patient", "value": true, "origin": "scope"}
      ],
-     "expression": "SAME.PAIRFL.8(agent, patient)"
+     "expression": "SAME.PAIRFL.10(agent, patient)"
     },
     "effects": [
      {"kind": "pair", "pair_fluent": "PAIRFL.5", "first": "agent", "second": "patient", "value": true, "expression": "PAIRFL.5(agent, patient) := 1"}
@@ -859,6 +932,48 @@
      {"kind": "pair", "pair_fluent": "PAIRFL.5", "first": "agent", "second": "patient", "value": false, "expression": "PAIRFL.5(agent, patient) := 0"},
      {"kind": "pair", "pair_fluent": "PAIRFL.6", "first": "agent", "second": "patient", "value": false, "expression": "PAIRFL.6(agent, patient) := 0", "origin": "link", "link": "LINK.2"}
     ]
+   },
+   {
+    "label": "EVENTTYPE2.14",
+    "kind": "event_type",
+    "arity": 2,
+    "roles": ["agent", "patient"],
+    "parent": null,
+    "level": 1,
+    "features": [],
+    "explicit": true,
+    "requirement": {"constraints": [], "output": "REQUIREMENT.EVENTTYPE2.14", "expression": "TRUE"},
+    "precondition": {
+     "literals": [
+      {"kind": "pair_someof", "pair_fluent": "PAIRFL.8", "role": "patient", "value": false, "origin": "profile"},
+      {"kind": "pair_same", "pair_fluent": "PAIRFL.10", "first": "agent", "second": "patient", "value": true, "origin": "scope"}
+     ],
+     "expression": "NOT SOMEOF.PAIRFL.8(patient) AND SAME.PAIRFL.10(agent, patient)"
+    },
+    "effects": [
+     {"kind": "pair", "pair_fluent": "PAIRFL.8", "first": "agent", "second": "patient", "value": true, "expression": "PAIRFL.8(agent, patient) := 1"}
+    ]
+   },
+   {
+    "label": "EVENTTYPE2.15",
+    "kind": "event_type",
+    "arity": 2,
+    "roles": ["agent", "patient"],
+    "parent": null,
+    "level": 1,
+    "features": [],
+    "explicit": true,
+    "requirement": {"constraints": [], "output": "REQUIREMENT.EVENTTYPE2.15", "expression": "TRUE"},
+    "precondition": {
+     "literals": [
+      {"kind": "pair_some", "pair_fluent": "PAIRFL.9", "role": "agent", "value": false, "origin": "profile"},
+      {"kind": "pair_same", "pair_fluent": "PAIRFL.10", "first": "agent", "second": "patient", "value": true, "origin": "scope"}
+     ],
+     "expression": "NOT SOME.PAIRFL.9(agent) AND SAME.PAIRFL.10(agent, patient)"
+    },
+    "effects": [
+     {"kind": "pair", "pair_fluent": "PAIRFL.9", "first": "agent", "second": "patient", "value": true, "expression": "PAIRFL.9(agent, patient) := 1"}
+    ]
    }
   ]
  },
@@ -880,9 +995,9 @@
  },
  "initial_pairs": [],
  "initial_places": {
-  "INSTANCE.1.1.1": {"PAIRFL.8": "PLACE.1.1"},
-  "INSTANCE.1.1.2": {"PAIRFL.8": "PLACE.1.1"},
-  "INSTANCE.1.2.1": {"PAIRFL.8": "PLACE.1.1"}
+  "INSTANCE.1.1.1": {"PAIRFL.10": "PLACE.1.1"},
+  "INSTANCE.1.1.2": {"PAIRFL.10": "PLACE.1.1"},
+  "INSTANCE.1.2.1": {"PAIRFL.10": "PLACE.1.1"}
  },
  "steps": [
   {
@@ -1016,7 +1131,23 @@
      {"agent": "INSTANCE.1.2.1", "patient": "INSTANCE.1.1.1"},
      {"agent": "INSTANCE.1.2.1", "patient": "INSTANCE.1.1.2"}
     ],
-    "EVENTTYPE2.13": []
+    "EVENTTYPE2.13": [],
+    "EVENTTYPE2.14": [
+     {"agent": "INSTANCE.1.1.1", "patient": "INSTANCE.1.1.2"},
+     {"agent": "INSTANCE.1.1.1", "patient": "INSTANCE.1.2.1"},
+     {"agent": "INSTANCE.1.1.2", "patient": "INSTANCE.1.1.1"},
+     {"agent": "INSTANCE.1.1.2", "patient": "INSTANCE.1.2.1"},
+     {"agent": "INSTANCE.1.2.1", "patient": "INSTANCE.1.1.1"},
+     {"agent": "INSTANCE.1.2.1", "patient": "INSTANCE.1.1.2"}
+    ],
+    "EVENTTYPE2.15": [
+     {"agent": "INSTANCE.1.1.1", "patient": "INSTANCE.1.1.2"},
+     {"agent": "INSTANCE.1.1.1", "patient": "INSTANCE.1.2.1"},
+     {"agent": "INSTANCE.1.1.2", "patient": "INSTANCE.1.1.1"},
+     {"agent": "INSTANCE.1.1.2", "patient": "INSTANCE.1.2.1"},
+     {"agent": "INSTANCE.1.2.1", "patient": "INSTANCE.1.1.1"},
+     {"agent": "INSTANCE.1.2.1", "patient": "INSTANCE.1.1.2"}
+    ]
    }
   }
  ],

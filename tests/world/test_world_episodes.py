@@ -507,7 +507,7 @@ def test_quiescence_ends_an_episode() -> None:
         "PLACEEVENTTYPE.1",
         "PLACEEVENTTYPE.2",
         "PLACEEVENTTYPE.3",
-        "PAIRFL.8",
+        "PAIRFL.10",
         # stage d2: EVENTTYPE2.8 adds to the backward functional PAIRFL.4, legal for every
         # ordered pair when no pair holds; EVENTTYPE2.9 and PLACEEVENTTYPE.4 read the location
         # fluent through computed facts, which go with it
@@ -529,6 +529,15 @@ def test_quiescence_ends_an_episode() -> None:
         "LINK.1",
         "LINK.2",
         "LINK.3",
+        # stage d3b: lift (EVENTTYPE2.14) and follow (EVENTTYPE2.15) are legal for every ordered
+        # pair at one place when no pair holds; the carrying PAIRFL.8 and PAIRFL.9, scoped to the
+        # location fluent, go with it, with their links
+        "EVENTTYPE2.14",
+        "EVENTTYPE2.15",
+        "PAIRFL.8",
+        "PAIRFL.9",
+        "LINK.4",
+        "LINK.5",
     }
     record["symbols"] = [
         s
@@ -543,6 +552,10 @@ def test_quiescence_ends_an_episode() -> None:
             lit for lit in et["precondition"]["literals"] if lit.get("origin") != "link"
         ]
         et["effects"] = [e for e in et["effects"] if e.get("link") is None]
+        # stage d3b: the carry literal of a removed carrying pair fluent goes with it
+        et["precondition"]["literals"] = [
+            lit for lit in et["precondition"]["literals"] if lit.get("origin") != "carry"
+        ]
     record["event_types"] = [e for e in record["event_types"] if e["label"] not in always]
     entities = [{**row, "PROPERTY.1": 1} for row in fixture["entities"]]
     rehashed = fixture_record("quiet", "", record, entities, {}, [], None)["definition"]

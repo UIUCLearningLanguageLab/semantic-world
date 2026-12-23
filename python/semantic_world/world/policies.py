@@ -64,10 +64,10 @@ class StepContext:
         computed once (stage c2b's follow-up)."""
         if not chosen:
             return self.events()
-        taken = [(other, interference_sets(self.definition, other)) for other in chosen]
+        taken = [(other, interference_sets(self.definition, other, self.state)) for other in chosen]
         found = []
         for event in self.events():
-            sets = interference_sets(self.definition, event)
+            sets = interference_sets(self.definition, event, self.state)
             if all(
                 event != other and not interferes_sets(sets, other_sets)
                 for other, other_sets in taken

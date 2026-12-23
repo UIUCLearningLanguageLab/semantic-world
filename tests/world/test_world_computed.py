@@ -103,11 +103,12 @@ SEARCH_STATES = 3000
 """The breadth-first search of tiny_full's reachable states: every single legal event from
 every state of a layer, for this many layers or until this many states are known."""
 PHASE_D_OFF = {
-    "event_types": {"preconditions": {"computed_share": 0}},
+    "event_types": {"preconditions": {"computed_share": 0}, "effects": {"computed_share": 0}},
     "pair_fluents": {
         "backward_functional_rate": 0,
         "with_share": 0,
         "links": {"scope_share": 0, "inclusions": 0, "exclusions": 0},
+        "carry": {"conditional_share": 0},
     },
 }
 """The three settings of stage d2 off, and stage d3a's links: the world of stage d1."""
@@ -257,13 +258,13 @@ def _brute_pairs(definition: RuntimeDefinition, state: State) -> dict[str, froze
 
 
 def test_the_two_streams_come_after_every_existing_stream(tiny_full: WorldResult) -> None:
-    # stage d3a added world:links after them
-    assert STREAM_NAMES[-4:] == ("pair_fluents_d", "computed", "with_rules", "links")
-    assert list(WorldStreams(1).seeds())[-4:] == [
+    # stage d3a added world:links after them, and stage d3b world:carry and
+    # world:computed_conditions
+    assert STREAM_NAMES[-6:-3] == ("pair_fluents_d", "computed", "with_rules")
+    assert list(WorldStreams(1).seeds())[-6:-3] == [
         "world:pair_fluents_d",
         "world:computed",
         "world:with_rules",
-        "world:links",
     ]
     assert "world:pair_fluents_d" in tiny_full.stream_seeds
     assert "world:computed" in tiny_full.stream_seeds
@@ -929,8 +930,8 @@ def test_the_hand_world_search_agrees_with_the_analysis() -> None:
         layer = following
     assert len(seen) > 100
     # the climb and the look-up read the place scalar through computed facts
-    assert reach.can_true("VIA.PAIRFL.8.LOWER.PLACESCALARDIM.1")
-    assert reach.can_true("PARTNERS.PAIRFL.8.LOWER.PLACESCALARDIM.1")
+    assert reach.can_true("VIA.PAIRFL.10.LOWER.PLACESCALARDIM.1")
+    assert reach.can_true("PARTNERS.PAIRFL.10.LOWER.PLACESCALARDIM.1")
     assert reach.can_true("SOME.PAIRFL.1.WITH.PROPERTY.1") and reach.can_true("BOOLFL.5")
 
 
@@ -1181,7 +1182,7 @@ def test_fact_from_label_rebuilds_the_declared_facts_of_the_hand_world() -> None
     scalar_sorts = {"SCALARDIM.1": "entity", "PLACESCALARDIM.1": "place"}
     feature_sorts = {"PROPERTY.1": "entity", "PROPERTY.2": "entity", "PLACEPROPERTY.1": "place"}
     computed = [s for s in symbols if s["kind"] == "computed"]
-    assert len(computed) == 5
+    assert len(computed) == 6  # stage d3b added SAME.PAIRFL.9, the functional follow fluent's
     for symbol in computed:
         fact = fact_from_label(symbol["label"], pair_fluents, scalar_sorts, feature_sorts)
         assert fact.symbol_record() == symbol, symbol["label"]

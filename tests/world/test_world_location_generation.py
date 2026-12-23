@@ -240,8 +240,9 @@ def _same_on_location(result: WorldResult) -> list[str]:
 
 def test_the_place_dynamics_stream_comes_after_every_earlier_stream(tiny: WorldResult) -> None:
     # stage d2's three streams follow it (test_world_computed.py), then stage d3a's world:links
-    assert STREAM_NAMES[-5] == "place_dynamics" and STREAM_NAMES[-6] == "habitats"
-    assert list(WorldStreams(1).seeds())[-5] == "world:place_dynamics"
+    # and stage d3b's world:carry and world:computed_conditions
+    assert STREAM_NAMES[-7] == "place_dynamics" and STREAM_NAMES[-8] == "habitats"
+    assert list(WorldStreams(1).seeds())[-7] == "world:place_dynamics"
     assert "world:place_dynamics" in tiny.stream_seeds
 
 

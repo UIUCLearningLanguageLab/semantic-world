@@ -1,0 +1,51 @@
+# A worked example of an event file with carrying pair fluents (docs/specs/WORLD_PHASE_D.md,
+# "Carrying", WM.85; stage d3b). Over abstract labels, on the tiny world with one location fluent
+# (PAIRFL.3, which the configuration's pair_fluents.locations makes): PAIRFL.1 ("holds up") is
+# general and backward functional and carries always, with its first argument as the carrier,
+# so that an entity is held up by at most one other; PAIRFL.2 ("follows") is general and
+# functional and carries conditionally, with its second argument as the carrier, so that an
+# entity follows at most one other, and its condition is drawn from world:carry (the file gives
+# none). Both are scoped to the location fluent by the file's links, as a carrying pair fluent
+# must be: a pair holds only between entities at one place. EVENTTYPE2.1.1 ("lift") adds
+# PAIRFL.1(agent, patient) when the two share a place and nobody holds up the patient (the
+# compiled literals NOT SOMEOF.PAIRFL.1(patient) of origin profile and SAME.PAIRFL.3(agent,
+# patient) of origin scope); EVENTTYPE2.1.2 ("put down") needs the pair and deletes it;
+# EVENTTYPE2.2.1 ("join") adds PAIRFL.2(agent, patient) when the two share a place and the agent
+# follows nobody (NOT SOME.PAIRFL.2(agent) and SAME.PAIRFL.3(agent, patient)). The place event
+# types are left to generation (stage c3b draws the moves and the acts), and every drawn move
+# gains the carry literal NOT SOMEOF.PAIRFL.1(agent) of origin carry (a held-up entity cannot
+# move by itself), the automatic endings END PAIRFL.1(agent) and END PAIRFL.2(agent), and the
+# carry effects CARRY PAIRFL.1(agent) and CARRY PAIRFL.2(agent): when an entity moves, everything
+# it holds up, through chains, and every follower whose condition holds go to its new place, and
+# the pairs between the members of the group hold on while the rest of the mover's scoped pairs
+# end. Event types not listed are sampled. Use it with the tiny world: data/world/tiny_carry.yaml
+# names it as event_types.event_file, relative to the configuration file's folder.
+
+pair_fluents:
+  PAIRFL.1:                                                                # holds up
+    symmetry: general
+    functional: false
+    backward_functional: true
+    initial_rate: 0.2
+    carry: {mode: always, carrier: first}
+  PAIRFL.2:                                                                # follows
+    symmetry: general
+    functional: true
+    initial_rate: 0.2
+    carry: {mode: conditional, carrier: second}
+links:
+  LINK.1: {kind: scope, first: PAIRFL.1, second: PAIRFL.3}
+  LINK.2: {kind: scope, first: PAIRFL.2, second: PAIRFL.3}
+event_types:
+  EVENTTYPE2.1.1:                                                          # lift
+    requirement: "TRUE"
+    precondition: "TRUE"
+    effects: ["PAIRFL.1(agent, patient) := 1"]
+  EVENTTYPE2.1.2:                                                          # put down
+    requirement: "TRUE"
+    precondition: "PAIRFL.1(agent, patient)"
+    effects: ["PAIRFL.1(agent, patient) := 0"]
+  EVENTTYPE2.2.1:                                                          # join
+    requirement: "TRUE"
+    precondition: "TRUE"
+    effects: ["PAIRFL.2(agent, patient) := 1"]

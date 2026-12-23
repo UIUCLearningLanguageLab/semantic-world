@@ -25,6 +25,7 @@ import polars as pl
 
 from semantic_world.world.definition import EventTypeRecord, RuntimeDefinition
 from semantic_world.world.dynamics import Effect
+from semantic_world.world.sorts import ENTITY_SORT
 
 ROLES_FILE = "roles.csv"
 PATIENT = "patient"
@@ -34,8 +35,14 @@ NEITHER = "neither"
 CHARACTERS = (PATIENT, THEME, BOTH, NEITHER)
 
 
+CARRIED = "carried"
+"""The role of the entities a move carries (stage d3b, WM.85): not a role of the event type's
+binding, but a row of the role analysis, a theme (its place changes by the move) and never a
+patient (a carried change is a compiled effect, WM.119)."""
+
+
 def _effect_text(effect: Effect) -> str:
-    if effect.ending:
+    if effect.ending or effect.carry:
         return effect.text
     if effect.pair:
         return f"{effect.fluent}({effect.role}, {effect.second}) := {1 if effect.value else 0}"
@@ -49,7 +56,8 @@ def role_rows(definition: RuntimeDefinition) -> list[dict[str, Any]]:
     """One row per role of each performable event type, in event type order: ``event_type``,
     ``event_kind`` (``one_place``, ``two_place``, ``move``, ``act``), ``role``, ``sort``,
     ``character``, ``patient_effects``, and ``theme_effects`` (the effects' expressions,
-    separated by ``; ``)."""
+    separated by ``; ``). A move with carry effects (stage d3b) has one more row, the role
+    ``carried``: the entities it carries, themes whose theme effects are the carry effects."""
     locations = {f.label for f in definition.pair_fluents if f.total}
     rows: list[dict[str, Any]] = []
     for et in definition.event_types:
@@ -79,6 +87,19 @@ def role_rows(definition: RuntimeDefinition) -> list[dict[str, Any]]:
                     "character": character,
                     "patient_effects": "; ".join(patient_effects),
                     "theme_effects": "; ".join(theme_effects),
+                }
+            )
+        carries = [_effect_text(e) for e in et.effects if e.carry]
+        if carries:
+            rows.append(
+                {
+                    "event_type": et.label,
+                    "event_kind": _event_kind(et),
+                    "role": CARRIED,
+                    "sort": ENTITY_SORT,
+                    "character": THEME,
+                    "patient_effects": "",
+                    "theme_effects": "; ".join(carries),
                 }
             )
     return rows
@@ -139,6 +160,7 @@ def roles_summary(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
 
 __all__ = [
     "BOTH",
+    "CARRIED",
     "CHARACTERS",
     "NEITHER",
     "PATIENT",

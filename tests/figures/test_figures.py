@@ -40,6 +40,7 @@ WORLD_NAMES = [
     pytest.param("default", marks=SLOW),
     "tiny_pairs",
     "tiny_place_chain",
+    "tiny_carry",
     # stage d2: the worlds with the phase (d) settings (WM.63's pattern, until stage d7)
     "tiny_full",
     pytest.param("default_full", marks=SLOW),

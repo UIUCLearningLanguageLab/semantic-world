@@ -49,7 +49,7 @@ from semantic_world.world.fixtures import (
     fixture_places,
     read_fixture,
 )
-from semantic_world.world.generate import WorldResult, define
+from semantic_world.world.generate import WorldResult, _initial_present, define
 from semantic_world.world.history import replay
 from semantic_world.world.links import (
     EXCLUSION,
@@ -60,6 +60,7 @@ from semantic_world.world.links import (
     check_links,
     draw_links,
     draw_pairs_under_links,
+    link_effects,
 )
 from semantic_world.world.runtime import (
     Event,
@@ -248,8 +249,9 @@ def _linked(definition: RuntimeDefinition) -> list[str]:
 
 
 def test_the_links_stream_comes_after_every_existing_stream(tiny_full: WorldResult) -> None:
-    assert STREAM_NAMES[-1] == "links"
-    assert list(WorldStreams(1).seeds())[-1] == "world:links"
+    # stage d3b's world:carry and world:computed_conditions follow it (test_world_carry.py)
+    assert STREAM_NAMES[-3] == "links"
+    assert list(WorldStreams(1).seeds())[-3] == "world:links"
     assert "world:links" in tiny_full.stream_seeds
 
 
@@ -1081,10 +1083,9 @@ def test_the_hand_fixtures_cover_the_link_cases() -> None:
         assert check_fixture(fixture).error == error
         assert check_fixture_brute(fixture).error == error
         record = fixture["definition"]
+        # since stage d3b the hand world's two carrying pair fluents add two scopes
         assert [s["label"] for s in record["symbols"] if s["kind"] == "link"] == [
-            "LINK.1",
-            "LINK.2",
-            "LINK.3",
+            f"LINK.{i}" for i in range(1, 6)
         ]
         items = [
             item
@@ -1126,3 +1127,103 @@ def test_default_full_keeps_every_link_in_1000_episodes() -> None:
     stats = result.stats["links"]
     assert stats["count"] == len(runtime.links)
     assert stats["compiled_effects"]["by_origin"].get("ending_scope", 0) > 0
+
+
+def test_a_redraw_of_preconditions_compiles_the_link_effects_it_uncovers(
+    heavy: WorldResult,
+) -> None:
+    """``redraw_preconditions`` with the links (stage d3b, found by the default full world with
+    every carry candidate conditional): an event type whose drawn ``NOT A(u, v)`` literal spared
+    the inclusion's compiled delete of ``A(u, v)`` loses that literal in a redraw, so the delete
+    is compiled then, with any endings it brings; without the links the redraw would leave the
+    event type short of it, which the dynamics check refuses."""
+    from semantic_world.world.computed_literals import computed_pool
+    from semantic_world.world.dynamics import PairLiteral
+    from semantic_world.world.event_types import check_dynamics, redraw_preconditions
+    from semantic_world.world.fluents import derived_initial_values
+
+    runtime = heavy.definition.runtime()
+    links = runtime.links
+    pair_fluents = heavy.pair_fluents
+    inclusion = next(link for link in links if link.kind == INCLUSION and not link.computed)
+    # the event type that deletes the including pair fluent, as the generator would have left
+    # it had it drawn the sparing literal: the literal in, the compiled delete out
+    et = next(
+        et
+        for et in heavy.event_types.event_types
+        if any(e.pair and not e.value and e.fluent == inclusion.second for e in et.effects)
+    )
+    delete = next(e for e in et.effects if e.pair and not e.value and e.fluent == inclusion.second)
+    sparing = PairLiteral("pair", inclusion.first, delete.role, delete.second, False)
+    stripped = dataclasses.replace(
+        et,
+        precondition=tuple(et.precondition) + (sparing,),
+        effects=tuple(e for e in et.effects if not (e.pair and e.fluent == inclusion.first)),
+    )
+    assert link_effects(stripped.effects, stripped.precondition, pair_fluents, links) == []
+    event_types = dataclasses.replace(
+        heavy.event_types,
+        event_types=tuple(
+            stripped if x.label == et.label else x for x in heavy.event_types.event_types
+        ),
+    )
+    derived_initial = derived_initial_values(
+        heavy.fluents, heavy.taxonomy, heavy.numeric, pair_fluents
+    )
+    pool = computed_pool(heavy.statics, heavy.places, pair_fluents)
+    uncovered = 0
+
+    def args(seed: int) -> tuple:
+        # fresh generators for each redraw, so that the two redraws of a seed draw alike
+        streams = WorldStreams(seed)
+        return (
+            event_types,
+            [et.label],
+            heavy.fluents,
+            heavy.config,
+            {et.label: streams.part("preconditions", et.label)},
+            derived_initial,
+            heavy.numeric,
+            {et.label: streams.part("numeric_preconditions", et.label)},
+            pair_fluents,
+            {et.label: streams.part("pair_preconditions", et.label)},
+            (),
+            {et.label: streams.part("computed", et.label)},
+            pool,
+        )
+
+    for seed in range(1, 6):
+        with_links = redraw_preconditions(*args(seed), links).event_type(et.label)
+        without = redraw_preconditions(*args(seed)).event_type(et.label)
+        assert with_links.precondition == without.precondition
+        # the redraw with the links leaves nothing for the links to compile, and the dynamics
+        # check with the links accepts the event types
+        assert link_effects(with_links.effects, with_links.precondition, pair_fluents, links) == []
+        check_dynamics(
+            dataclasses.replace(
+                event_types,
+                event_types=tuple(
+                    with_links if x.label == et.label else x for x in event_types.event_types
+                ),
+            ),
+            heavy.fluents,
+            _initial_present(heavy.fluents, derived_initial),
+            tuple(f.label for f in heavy.taxonomy.features.features),
+            heavy.numeric,
+            pair_fluents,
+            (),
+            pool,
+            links,
+        )
+        missing = link_effects(without.effects, without.precondition, pair_fluents, links)
+        if missing:
+            # the sparing literal is gone: the redraw with the links compiled exactly what the
+            # redraw without them lacks, and the delete is marked as the link's
+            uncovered += 1
+            assert [e.text for e in with_links.effects[len(without.effects) :]][: len(missing)] == [
+                e.text for e in missing
+            ]
+            assert all(e.origin == LINK_ORIGIN for e in missing)
+        else:
+            assert with_links.effects == without.effects
+    assert uncovered > 0, "no redraw dropped the sparing literal"

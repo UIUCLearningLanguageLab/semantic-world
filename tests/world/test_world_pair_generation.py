@@ -345,6 +345,8 @@ def test_the_code_defaults_follow_default_yaml_and_the_specification() -> None:
         "with_share": 0.0,
         # stage d3a: and the links (WM.82)
         "links": {"scope_share": 0.0, "inclusions": 0, "exclusions": 0},
+        # stage d3b: and the carry modes (WM.85)
+        "carry": {"conditional_share": 0.0},
     }
     assert defaults.event_types.preconditions.pair_share == 0.2
     assert defaults.event_types.effects.pair_share == 0.2
@@ -421,9 +423,9 @@ def test_the_pair_fluents_block_is_validated() -> None:
 
 def test_the_three_new_streams_come_after_every_existing_stream() -> None:
     # stage c3a's world:habitats and stage c3b's world:place_dynamics follow them
-    # (test_world_locations.py, test_world_location_generation.py), then stage d2's two streams
-    # (test_world_computed.py)
-    assert STREAM_NAMES[-11:-6] == (
+    # (test_world_locations.py, test_world_location_generation.py), then stage d2's three
+    # streams (test_world_computed.py), stage d3a's world:links, and stage d3b's two
+    assert STREAM_NAMES[-13:-8] == (
         "pair_fluents",
         "pair_initial",
         "pair_preconditions",
@@ -431,7 +433,7 @@ def test_the_three_new_streams_come_after_every_existing_stream() -> None:
         "pair_conditions",
     )
     seeds = WorldStreams(1).seeds()
-    assert list(seeds)[-9:-6] == [
+    assert list(seeds)[-11:-8] == [
         "world:pair_preconditions",
         "world:pair_effects",
         "world:pair_conditions",

@@ -36,6 +36,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from semantic_world.world.carry import carry_stats
 from semantic_world.world.computed import BUILT_FORMS, ComputedFact
 from semantic_world.world.dynamics import COMPUTED_KINDS
 from semantic_world.world.event_types import EventTypes
@@ -44,7 +45,7 @@ from semantic_world.world.history import History
 from semantic_world.world.links import Links
 from semantic_world.world.numeric import NumericFluents
 from semantic_world.world.pair_fluents import PairFluents
-from semantic_world.world.place_dynamics import PLACE_COMPUTED_STATS
+from semantic_world.world.place_dynamics import PLACE_COMPUTED_STATS, PLACE_CONDITION_STATS
 from semantic_world.world.places import Places, places_stats
 from semantic_world.world.planning_graph import Reachability
 from semantic_world.world.roles import roles_summary
@@ -143,6 +144,7 @@ def episode_stats(
     never_able: Sequence[str] = (),
     place_kinds: Mapping[str, str | None] | None = None,
     links_present: bool = False,
+    carrying_present: bool = False,
 ) -> dict[str, Any]:
     """The statistics of a set of histories with legal counts recorded: per event type, the share
     of steps with a legal binding and the share at which it occurred; the mean number of changes
@@ -154,7 +156,9 @@ def episode_stats(
     (``two_place_share_entities``: the share of events of two-place event types between
     entities), beside ``two_place_share``, which counts every event with a patient. With
     ``links_present`` (stage d3a) also the pairs the automatic endings of the moves ended per
-    move (``ending_changes_per_move``) and the pair changes by cause."""
+    move (``ending_changes_per_move``) and the pair changes by cause; with ``carrying_present``
+    (stage d3b) also the carried changes of place per move (``carried_changes_per_move``) and
+    the share of moves that carried someone (``moves_carrying_share``)."""
     steps = [step for history in histories for step in history.steps]
     total = len(steps)
     legal_steps = dict.fromkeys(event_types, 0)
@@ -195,6 +199,21 @@ def episode_stats(
             round(caused.get("scope", 0) / moves, 6) if moves else 0.0
         )
         pairs["caused_pair_changes"] = dict(sorted(caused.items()))
+        if carrying_present:
+            # a carried change of place is one add with the cause carried (its delete goes with
+            # it); a move carried someone when some change of its has the cause
+            carried_adds = sum(
+                1 for e in events for c in e.changes if c.pair and c.cause == "carried" and c.to
+            )
+            carrying_moves = sum(
+                1
+                for e in events
+                if place_kinds is not None
+                and place_kinds.get(e.type) == "move"
+                and any(c.pair and c.cause == "carried" for c in e.changes)
+            )
+            pairs["carried_changes_per_move"] = round(carried_adds / moves, 6) if moves else 0.0
+            pairs["moves_carrying_share"] = round(carrying_moves / moves, 6) if moves else 0.0
     shares: dict[str, float] = {}
     if place_kinds is not None:
         moves = sum(1 for e in events if place_kinds.get(e.type) == "move")
@@ -491,6 +510,8 @@ def pair_fluent_stats(
             "functional": fluent.functional,
             # stage d2: written only when true, so that no earlier row changes
             **({"backward_functional": True} if fluent.backward_functional else {}),
+            # stage d3b: the carry mode and the carrier, written for a carrying pair fluent only
+            **({"carry": fluent.carry, "carrier": fluent.carrier} if fluent.carries else {}),
             "initial_rate": fluent.initial_rate,
             "initial_pairs": int(matrix.sum()),
         }
@@ -597,6 +618,11 @@ def computed_stats(
         block["place_replacements"] = {
             k: places.dynamics_stats[k] for k in PLACE_COMPUTED_STATS if k in places.dynamics_stats
         }
+    if places is not None and any(k in places.dynamics_stats for k in PLACE_CONDITION_STATS):
+        # the computed literals in the place event types' drawn conditions (stage d3b, WM.108)
+        block["place_condition_replacements"] = {
+            k: places.dynamics_stats[k] for k in PLACE_CONDITION_STATS if k in places.dynamics_stats
+        }
     return block
 
 
@@ -614,12 +640,15 @@ def world_stats(
     rule_replacements: Mapping[str, int] | None = None,
     links: Links | None = None,
     link_draws: Mapping[str, int] | None = None,
+    carry_draws: Mapping[str, int] | None = None,
+    carry_condition_draws: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     """The statistics of a world (``world_stats.yaml``). Since stage d2 also the ``computed``
     block (in a world with pair fluents; ``rule_replacements`` are the counts of the form-2
     rule inputs' second draw, when the share is positive), and with the analysis given the
     ``reachability``, ``dependencies``, and ``roles`` blocks. Since stage d3a the ``links``
-    block (``link_stats``) in a world with links."""
+    block (``link_stats``) in a world with links, and since stage d3b the ``carry`` block
+    (``carry_stats``) in a world where a pair fluent carries."""
     leaves = event_types.leaves
     by_kind = {
         "one_place": sum(1 for et in leaves if et.arity == 1),
@@ -756,6 +785,18 @@ def world_stats(
         **(
             {"links": link_stats(links, event_types, places, link_draws)}
             if links is not None and len(links)
+            else {}
+        ),
+        **(
+            {"carry": carry_block}
+            if links is not None
+            and pair_fluents is not None
+            and (
+                carry_block := carry_stats(
+                    pair_fluents, links, places, carry_draws, carry_condition_draws
+                )
+            )
+            is not None
             else {}
         ),
         "episodes": episodes,

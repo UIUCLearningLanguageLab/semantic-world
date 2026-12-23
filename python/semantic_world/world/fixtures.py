@@ -500,21 +500,39 @@ class BruteForce:
             keys.append((fluent, second, first))
         return keys
 
-    def writes(self, event: BruteEvent) -> dict[tuple, bool | float]:
+    def writes(
+        self, event: BruteEvent, state: BruteState | None = None, pairs: BrutePairs | None = None
+    ) -> dict[tuple, bool | float]:
         """What the event may write: every effect, whatever its condition: ``(entity,
         fluent)`` for a Boolean or numeric fluent, ``(pair fluent, first, second)`` for a pair
         (both directions of a symmetric one; for an add on a location fluent, stage c3a, every
-        pair of the agent's row, because the old place goes with the new one)."""
+        pair of the agent's row, because the old place goes with the new one). A move with a
+        carry effect (stage d3b) writes the location row of every member of its carry group,
+        and its endings write every member's rows and columns; the group is read in ``state``
+        and ``pairs`` when they are given, else the mover is alone."""
         et = self.event_types[event.event_type]
+        group = self.carry_group(event, state, pairs) if state is not None else None
+        members = list(group) if group else [event.binding["agent"]]
         found: dict[tuple, bool | float] = {}
         for e in et["effects"]:
+            if e.get("kind") == "carry":
+                location = self._moved_location(event.event_type)
+                target = event.binding["patient"]
+                for member in members[1:]:
+                    for key in self._row_pairs(location, member):
+                        found[key] = key[2] == target
+                continue
             if e.get("kind") == "ending":
                 # an automatic ending (stage d3a) writes the row and the column of its role's
-                # entity on its pair fluent and on every pair fluent included in it
-                entity = event.binding[e["role"]]
+                # entity on its pair fluent and on every pair fluent included in it; with a
+                # carry group (stage d3b) of every member
+                entities = members if group else [event.binding[e["role"]]]
                 for fluent in self._ended_fluents(e):
-                    for key in self._row_pairs(fluent, entity) | self._column_pairs(fluent, entity):
-                        found[key] = False
+                    for entity in entities:
+                        for key in self._row_pairs(fluent, entity) | self._column_pairs(
+                            fluent, entity
+                        ):
+                            found[key] = False
                 continue
             if e.get("kind") == "pair":
                 if self.total(e["pair_fluent"]):
@@ -531,6 +549,136 @@ class BruteForce:
         """The pair fluents an automatic ending writes: its own and those included in it."""
         fluent = str(effect["pair_fluent"])
         return [fluent, *self.links.included_in(fluent)]
+
+    # Carrying (stage d3b) ---------------------------------------------------------------------
+
+    def _carrying(self, event_type: str) -> list[str]:
+        """The carrying pair fluents of a move's carry effects, in effect order."""
+        return [
+            str(e["pair_fluent"])
+            for e in self.event_types[event_type]["effects"]
+            if e.get("kind") == "carry"
+        ]
+
+    def _moved_location(self, event_type: str) -> str:
+        """The location fluent a move writes."""
+        for e in self.event_types[event_type]["effects"]:
+            if e.get("kind") == "pair" and e["value"] and self.total(e["pair_fluent"]):
+                return str(e["pair_fluent"])
+        raise WorldError(f"{event_type} carries but writes no location fluent")
+
+    def carrier_first(self, fluent: str) -> bool:
+        return self.pair_profile[fluent]["carry"]["carrier"] == "first"
+
+    def carried_partners(self, fluent: str, carrier: str, pairs: BrutePairs) -> list[str]:
+        """The entities the carrier carries directly on the pair fluent in the pair sets (its
+        partners on its carrying side), in entity order."""
+        held = pairs[fluent]
+        if self.carrier_first(fluent):
+            partners = {b for a, b in held if a == carrier}
+        else:
+            partners = {a for a, b in held if b == carrier}
+        return [z for z in self.entity_labels if z in partners]
+
+    def carry_condition_holds(
+        self, fluent: str, carrier: str, carried: str, state: BruteState
+    ) -> bool:
+        """Whether the carrier takes the carried entity along: always under ``always``, and
+        under ``conditional`` when the pair fluent's condition holds for the roles ``carrier``
+        and ``carried`` in the state."""
+        carry = self.pair_profile[fluent]["carry"]
+        if carry["mode"] == "always":
+            return True
+        binding = {"carrier": carrier, "carried": carried}
+        return self.condition_holds({"condition": carry["condition"]}, binding, state)
+
+    def carry_group(
+        self,
+        event: BruteEvent,
+        state: BruteState | None,
+        pairs: BrutePairs | None,
+        every_condition: bool = False,
+    ) -> dict[str, str | None] | None:
+        """The carry group of a move in the state and the pair sets: each member to its direct
+        carrier, the mover to None, found breadth first from the mover over the carrying pair
+        fluents in effect order; None for an event without carry effects. With
+        ``every_condition`` every condition is taken to hold (the candidates the move's
+        non-interference reads)."""
+        carrying = self._carrying(event.event_type)
+        if not carrying:
+            return None
+        pairs = pairs if pairs is not None else (self._pairs or self.empty_pairs())
+        mover = event.binding["agent"]
+        group: dict[str, str | None] = {mover: None}
+        queue = [mover]
+        while queue:
+            carrier = queue.pop(0)
+            for fluent in carrying:
+                for carried in self.carried_partners(fluent, carrier, pairs):
+                    if carried in group:
+                        continue
+                    if not every_condition and (
+                        state is None
+                        or not self.carry_condition_holds(fluent, carrier, carried, state)
+                    ):
+                        continue
+                    group[carried] = carrier
+                    queue.append(carried)
+        return group
+
+    def _carry_reads(self, event: BruteEvent, pairs: BrutePairs | None) -> set[tuple]:
+        """What a move's carry group depends on: for every candidate member its carrying side
+        (row or column) on every carrying pair fluent, and for every conditional one the
+        condition's reads over the candidate and each of its carried partners."""
+        candidates = self.carry_group(event, None, pairs, every_condition=True)
+        if not candidates:
+            return set()
+        pairs = pairs if pairs is not None else (self._pairs or self.empty_pairs())
+        found: set[tuple] = set()
+        for x in candidates:
+            for fluent in self._carrying(event.event_type):
+                found |= (
+                    self._row_pairs(fluent, x)
+                    if self.carrier_first(fluent)
+                    else self._column_pairs(fluent, x)
+                )
+                carry = self.pair_profile[fluent]["carry"]
+                if carry["mode"] != "conditional":
+                    continue
+                for y in self.carried_partners(fluent, x, pairs):
+                    binding = {"carrier": x, "carried": y}
+                    for lit in carry["condition"]["literals"]:
+                        if lit["kind"] in PAIR_KINDS:
+                            found |= self._pair_literal_reads(lit, binding)
+                        elif lit["kind"] == "numeric":
+                            found.add((binding[lit["role"]], lit["symbol"]))
+                        elif lit["kind"] == "fluent":
+                            found |= self._fluent_reads(lit["symbol"], binding[lit["role"]])
+        return found
+
+    def check_carry(self, pairs: BrutePairs) -> str | None:
+        """Why a carried entity is not at its carrier's place (stage d3b), or None: for every
+        carrying pair fluent, each pair's two entities share their place on the location fluent
+        the pair fluent is scoped to."""
+        for fluent, profile in self.pair_profile.items():
+            if not profile.get("carry") or profile["carry"]["mode"] == "never":
+                continue
+            location = next(
+                (
+                    link.location
+                    for link in self.links
+                    if link.kind == "scope" and link.first == fluent and link.location
+                ),
+                None,
+            )
+            if location is None:
+                return f"{fluent} carries but is not scoped to a location fluent"
+            for x, y in sorted(pairs[fluent]):
+                carrier, carried = (x, y) if self.carrier_first(fluent) else (y, x)
+                at = {q for a, q in pairs[location] if a == carrier}
+                if not any(q in at for a, q in pairs[location] if a == carried):
+                    return f"{fluent}: {carrier} carries {carried}, which is not at its place"
+        return None
 
     def condition_holds(
         self,
@@ -575,8 +723,8 @@ class BruteForce:
         et = self.event_types[event.event_type]
         found: dict[tuple, bool | float] = {}
         for e in et["effects"]:
-            if e.get("kind") == "ending":
-                continue  # applied by ``step`` after every named effect (stage d3a)
+            if e.get("kind") in ("ending", "carry"):
+                continue  # applied by ``step`` after every named effect (stages d3a and d3b)
             if not self.condition_holds(e, event.binding, state):
                 continue
             if e.get("kind") == "pair":
@@ -653,13 +801,14 @@ class BruteForce:
             )
         return found
 
-    def reads(self, event: BruteEvent) -> set[tuple]:
+    def reads(self, event: BruteEvent, pairs: BrutePairs | None = None) -> set[tuple]:
         """The facts the precondition and the effects' conditions read, through the cones of
         derived fluents: base fluents (Boolean or numeric) of an entity, and ordered pairs (a
         pair, or every pair of a row or a column); a static literal reads nothing an event can
-        write."""
+        write. A move with carry effects (stage d3b) also reads what its carry group depends
+        on, in ``pairs`` (the evaluator's pair sets when none are given)."""
         et = self.event_types[event.event_type]
-        found: set[tuple] = set()
+        found: set[tuple] = self._carry_reads(event, pairs)
         for lit in et["precondition"]["literals"]:
             if lit.get("kind") in PAIR_KINDS:
                 found |= self._pair_literal_reads(lit, event.binding)
@@ -675,11 +824,29 @@ class BruteForce:
                 found |= self._fluent_reads(lit["symbol"], event.binding[lit["role"]])
         return found
 
-    def interfere(self, a: BruteEvent, b: BruteEvent) -> bool:
+    def interfere(
+        self,
+        a: BruteEvent,
+        b: BruteEvent,
+        state: BruteState | None = None,
+        pairs: BrutePairs | None = None,
+        numeric: BruteNumeric | None = None,
+    ) -> bool:
+        """Whether two events interfere: the same event, a shared write, or one's write among
+        the other's reads. In a world with carrying pair fluents (stage d3b) the writes of a
+        move depend on its carry group, so give the step's starting ``state`` and ``pairs``,
+        and ``numeric`` when a carry condition reads a numeric fluent."""
         if a.key() == b.key():
             return True
-        wa, wb = set(self.writes(a)), set(self.writes(b))
-        return bool(wa & wb) or bool(wa & self.reads(b)) or bool(wb & self.reads(a))
+        kept = self._numeric
+        if numeric is not None:
+            self._numeric = numeric
+        try:
+            wa, wb = set(self.writes(a, state, pairs)), set(self.writes(b, state, pairs))
+            reads_a, reads_b = self.reads(a, pairs), self.reads(b, pairs)
+        finally:
+            self._numeric = kept
+        return bool(wa & wb) or bool(wa & reads_b) or bool(wb & reads_a)
 
     def initial_numeric(self) -> BruteNumeric:
         """Every entity's initial numeric values, from the entities table (which the fixtures
@@ -752,6 +919,8 @@ class BruteForce:
         new = {e: set(v) for e, v in state.items()}
         new_pairs = {f: set(v) for f, v in pairs.items()}
         after_effects = {e: dict(v) for e, v in numeric.items()}
+        # the carry groups of the moves (stage d3b), in the starting state and pair sets
+        groups = [self.carry_group(event, state, pairs) for event in events]
         for event in events:
             for key, value in self.fired(event, state).items():
                 if len(key) == 3:
@@ -774,11 +943,34 @@ class BruteForce:
                     new[entity].add(fluent)
                 else:
                     new[entity].discard(fluent)
+        # the carried changes (stage d3b): every member of a move's carry group but the mover
+        # goes to the mover's new place, after the named effects and before the endings
+        for event, group in zip(events, groups, strict=True):
+            if not group:
+                continue
+            location = self._moved_location(event.event_type)
+            target = event.binding["patient"]
+            for member in list(group)[1:]:
+                new_pairs[location] = {p for p in new_pairs[location] if p[0] != member}
+                new_pairs[location].add((member, target))
         # the automatic endings (stage d3a), after every named effect of the step: every pair
-        # of the entity, as first and as second argument
-        for event in events:
-            for entity, fluent in self.endings(event):
-                new_pairs[fluent] = {p for p in new_pairs[fluent] if entity not in p}
+        # of the entity, as first and as second argument; with a carry group (stage d3b) every
+        # member's pairs, those between two members spared under a scope (they share the new
+        # place), none spared under an inclusion in another computed fact
+        for event, group in zip(events, groups, strict=True):
+            et = self.event_types[event.event_type]
+            for e in et["effects"]:
+                if e.get("kind") != "ending":
+                    continue
+                members = set(group) if group else {event.binding[e["role"]]}
+                spare = bool(group) and self.links[e["link"]].kind == "scope"
+                for fluent in self._ended_fluents(e):
+                    new_pairs[fluent] = {
+                        p
+                        for p in new_pairs[fluent]
+                        if (p[0] not in members and p[1] not in members)
+                        or (spare and p[0] in members and p[1] in members)
+                    }
         final = {
             e: {
                 f: clamp(v + self.numeric_drift[f], *self.numeric_range[f])
@@ -793,6 +985,11 @@ class BruteForce:
         violation = self.check_links(self._pairs_after)
         if violation is not None:
             raise WorldError(f"after the step a link does not hold: {violation}")
+        violation = self.check_carry(self._pairs_after)
+        if violation is not None:
+            raise WorldError(
+                f"after the step a carried entity is not at its carrier's: {violation}"
+            )
         return {e: frozenset(v) for e, v in new.items()}, final, after_effects
 
     def check_links(self, pairs: BrutePairs) -> str | None:
@@ -1348,7 +1545,10 @@ def check_fixture_brute(fixture: Mapping[str, Any]) -> FixtureReport:
         kinds = [
             k for k in (_brute_event_kind(brute, e, state, numeric, pairs) for e in events) if k
         ]
-        if not kinds and any(brute.interfere(a, b) for a, b in itertools.combinations(events, 2)):
+        if not kinds and any(
+            brute.interfere(a, b, state, pairs, numeric)
+            for a, b in itertools.combinations(events, 2)
+        ):
             kinds.append("interference")
         found = kinds[0] if kinds else None
         if error is not None and error["step"] == k:
@@ -1442,16 +1642,24 @@ def _rng_choice(rng: np.random.Generator, items: Sequence[Any]) -> Any:
 
 
 def _independent_set(
-    brute: BruteForce, candidates: Sequence[BruteEvent], rng: np.random.Generator, size: int
+    brute: BruteForce,
+    candidates: Sequence[BruteEvent],
+    rng: np.random.Generator,
+    size: int,
+    state: BruteState | None = None,
+    pairs: BrutePairs | None = None,
+    numeric: BruteNumeric | None = None,
 ) -> list[BruteEvent]:
-    """Up to ``size`` mutually non-interfering events, chosen greedily in a random order."""
+    """Up to ``size`` mutually non-interfering events, chosen greedily in a random order; the
+    interference is judged in ``state``, ``pairs``, and ``numeric`` (stage d3b: a move's carry
+    group, whose conditions may read a numeric fluent)."""
     order = rng.permutation(len(candidates))
     chosen: list[BruteEvent] = []
     for i in order:
         event = candidates[int(i)]
         if len(chosen) >= size:
             break
-        if all(not brute.interfere(event, other) for other in chosen):
+        if all(not brute.interfere(event, other, state, pairs, numeric) for other in chosen):
             chosen.append(event)
     return chosen
 
@@ -1511,7 +1719,7 @@ def generate_fixture(
             error_entry = {"step": k, "kind": error}
             break
         size = int(rng.integers(0, max_events + 1))
-        events = _independent_set(brute, candidates, rng, size)
+        events = _independent_set(brute, candidates, rng, size, state, pairs, numeric)
         state, numeric, _ = brute.step(state, numeric, events, pairs)
         pairs = brute.pairs_after
         entry = {
@@ -1563,10 +1771,14 @@ def _error_events(
             raise WorldError("every event is legal in the state; no illegal event to draw")
         return [_rng_choice(rng, illegal)]
     if kind == "interference":
-        pairs = [(a, b) for a, b in itertools.combinations(legal, 2) if brute.interfere(a, b)]
-        if not pairs:
+        interfering = [
+            (a, b)
+            for a, b in itertools.combinations(legal, 2)
+            if brute.interfere(a, b, state, pairs, numeric)
+        ]
+        if not interfering:
             raise WorldError("no two legal events interfere in the state")
-        return list(_rng_choice(rng, pairs))
+        return list(_rng_choice(rng, interfering))
     raise WorldError(f"unknown error kind {kind!r}; expected one of {', '.join(ERROR_KINDS)}")
 
 

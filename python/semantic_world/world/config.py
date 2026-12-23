@@ -176,6 +176,12 @@ class EffectsConfig:
     pair_share: float = DEFAULT_PAIR_SHARE
     """The share of the effects of two-place event types that are pair effects, when the world
     has pair fluents between entities (stage c2b)."""
+    computed_share: float = 0.0
+    """The share of drawn condition literals replaced by a computed literal (stage d3b, Jon's
+    ruling WM.108 on stage d2's question 2), from ``world:computed_conditions``, after the other
+    draws of the literal; the counterpart of ``preconditions.computed_share``. The
+    specification's default is 0.1; the code's default is 0 until stage d7, under which nothing
+    is drawn from the stream and every world is byte-identical to the world before."""
 
     def __post_init__(self) -> None:
         if self.condition_literals is None:
@@ -194,6 +200,7 @@ class EffectsConfig:
             "numeric_share": self.numeric_share,
             "numeric_amounts": list(self.numeric_amounts),
             "pair_share": self.pair_share,
+            "computed_share": self.computed_share,
         }
 
 
@@ -302,6 +309,26 @@ class LinksConfig:
 
 
 @dataclass(frozen=True)
+class CarryConfig:
+    """The ``pair_fluents.carry`` block (stage d3b of ``docs/specs/WORLD_PHASE_D.md``,
+    "Carrying", WM.85): the share of the scoped pair fluents between entities, apart from the
+    attachment pair fluent of stage d5, that carry conditionally (``conditional_share``); the
+    rest carry never. The specification's default is 0.25; the code's default is 0 until stage
+    d7 (WM.63's pattern), under which nothing is drawn from ``world:carry`` and the world is
+    byte-identical to the world of stage d3a. ``tiny_full.yaml`` and ``default_full.yaml``
+    carry the specification's value."""
+
+    conditional_share: float = 0.0
+
+    @property
+    def on(self) -> bool:
+        return self.conditional_share > 0
+
+    def resolved(self) -> dict[str, Any]:
+        return {"conditional_share": self.conditional_share}
+
+
+@dataclass(frozen=True)
 class PairFluentsConfig:
     """The ``pair_fluents`` block (stage c2b of ``docs/specs/WORLD_PHASE_C.md``,
     "Configuration"): how many pair fluents between entities (``count``) and location fluents
@@ -337,6 +364,8 @@ class PairFluentsConfig:
     ``tiny_full.yaml`` and ``default_full.yaml`` carry 1.0."""
     links: LinksConfig = LinksConfig()
     """The links between pair fluents (stage d3a, WM.82): see :class:`LinksConfig`."""
+    carry: CarryConfig = CarryConfig()
+    """The carry modes of the scoped pair fluents (stage d3b, WM.85): see :class:`CarryConfig`."""
 
     @property
     def labels(self) -> tuple[str, ...]:
@@ -366,6 +395,7 @@ class PairFluentsConfig:
             "backward_functional_rate": self.backward_functional_rate,
             "with_share": self.with_share,
             "links": self.links.resolved(),
+            "carry": self.carry.resolved(),
         }
 
 
@@ -860,6 +890,9 @@ def _read_pair_fluents(
         links_node.int("exclusions", 0, min=0),
     )
     links_node.finish()
+    carry_node = node.mapping("carry")
+    carry = CarryConfig(carry_node.probability("conditional_share", 0.0))
+    carry_node.finish()
     overrides: dict[str, PairFluentSetting] = {}
     entries = node.mapping("fluents")
     for label in list(entries.data):
@@ -900,6 +933,7 @@ def _read_pair_fluents(
         backward_functional_rate,
         with_share,
         links,
+        carry,
     )
 
 
@@ -968,6 +1002,7 @@ def _read_effects(node: _Node) -> EffectsConfig:
     if amounts[0] < 0:
         raise node.error("numeric_amounts", "the constants of numeric effects are positive")
     pair_share = node.probability("pair_share", DEFAULT_PAIR_SHARE)
+    computed_share = node.probability("computed_share", 0.0)
     node.finish()
     return EffectsConfig(
         count,
@@ -979,6 +1014,7 @@ def _read_effects(node: _Node) -> EffectsConfig:
         numeric_share,
         amounts,
         pair_share,
+        computed_share,
     )
 
 
