@@ -81,7 +81,7 @@ Each subcommand runs the layers up to its name:
 
 Word forms are English-like pseudowords. The generator learns English sound patterns from the CMU Pronouncing Dictionary, restricted to its common words (Zipf frequency 3 or above, about 29,000 words) without their regular inflections (about 19,000 words remain). Restricting to common words keeps out the unusual sound clusters of proper names, and leaving out the inflections (*walked*, *walking*, *walks*) keeps the pseudowords from ending in what sounds like an English affix: with the inflections in, 8% of the default words ended in *-ing*.
 
-A word is built syllable by syllable. The number of syllables and the stress pattern are drawn first. Each syllable then gets an onset (the consonants before the vowel) and a rime (the vowel plus the consonants after it), drawn from counts for that position in the word. A candidate is rejected when:
+A word is built syllable by syllable. The number of syllables and the stress pattern are drawn first. Each syllable then gets an onset (the consonants before the vowel) and a rime (the vowel plus the consonants after it), drawn from counts for that position in the word. An accepted word is then syllabified again by the maximal-onset rule, the rule the dictionary's words are split by, so that its syllables are those of the same phonemes read back from the bank (Jon's ruling WF.56); the phonemes and the stress stay as drawn. A candidate is rejected when:
 
 - it contains a sequence of three sounds that never occurs in a common English word;
 - it is a real English word, checked against the whole dictionary;

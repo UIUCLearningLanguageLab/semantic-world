@@ -15,6 +15,14 @@ bank`). The generator here is the bank's: all draws come from one stream, in a f
 a candidate is checked against the forms accepted before it only, so the first ``n`` forms of a
 bank of any larger count are the bank of count ``n`` (prefix stability). The slots of the real
 words of a ``mixed`` or ``english`` bank are fixed by the share alone, for the same reason.
+
+**Syllables.** The draw builds a pseudoword from an onset and a rime per syllable, but the
+accepted word is syllabified again by the maximal-onset rule (:func:`semantic_world.wordforms.
+english.syllabify`, the rule the dictionary's words, the inflected forms, and a bank read back
+from its folder are syllabified by), so that every run holds the same syllables for a form,
+whether it made the bank or loaded it (Jon's ruling WF.56). The split changes no phoneme and no
+stress, and the stress mark of the IPA and espeak strings stays after the stressed syllable's
+onset.
 """
 
 from __future__ import annotations
@@ -34,6 +42,7 @@ from semantic_world.wordforms.english import (
     position_of,
     rime_position_of,
     strip_stress,
+    syllabify,
 )
 from semantic_world.wordforms.labels import word_label
 from semantic_world.wordforms.phonemes import PhonemeTable, load_tables
@@ -244,7 +253,9 @@ def draw_pseudoword(
     rng: np.random.Generator, sampler: _Sampler, count: int, stressed_index: int
 ) -> tuple[Syllable, ...]:
     """One candidate pseudoword of ``count`` syllables with stress on ``stressed_index``:
-    syllables with stress digits 1 (stressed) and 0 (unstressed)."""
+    syllables with stress digits 1 (stressed) and 0 (unstressed), split as drawn. The caller
+    syllabifies an accepted candidate again by the maximal-onset rule (the module's
+    description)."""
     syllables = []
     for i in range(count):
         stressed = i == stressed_index
@@ -346,7 +357,9 @@ def generate_forms(
                     rejections.lexicon += 1
                     consecutive += 1
                     continue
-                form = WordForm(label, syllables, real_word=False)
+                # the syllables of the accepted form are the maximal-onset split, as those of a
+                # real word, an inflected form, and a form read back from the bank are (WF.56)
+                form = WordForm(label, syllabify(phones, english.onsets), real_word=False)
             break
         words.append(form)
         accepted.add(stripped)

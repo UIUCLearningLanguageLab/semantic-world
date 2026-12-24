@@ -9,6 +9,7 @@ import math
 import shutil
 from pathlib import Path
 
+import numpy as np
 import polars as pl
 import pytest
 import yaml
@@ -33,8 +34,8 @@ from semantic_world.wordforms.bank import (
     load_bank,
 )
 from semantic_world.wordforms.config import BankConfig, ConfigError, parse_config, real_word_slot
-from semantic_world.wordforms.english import strip_stress
-from semantic_world.wordforms.generate import GenerationError
+from semantic_world.wordforms.english import strip_stress, syllabify
+from semantic_world.wordforms.generate import GenerationError, _Sampler, draw_pseudoword
 from semantic_world.wordforms.io import WORD_COLUMNS
 
 pytestmark = [needs_cmudict, needs_wordfreq]
@@ -196,6 +197,33 @@ def test_the_bank_is_written_read_and_extended_in_place(tmp_path, english):
 
     read = load_bank(folder, english)
     assert forms_of(read) == forms_of(extended) and read.id == bank.id
+
+
+def test_a_form_drawn_into_the_bank_equals_the_form_read_back_from_it(tmp_path, english):
+    """Jon's ruling WF.56: the generator syllabifies every drawn content word by the
+    maximal-onset rule before the bank is written, as ``load_bank`` syllabifies the phonemes it
+    reads, so a run that makes the bank and a run that loads it hold the same forms, syllables
+    included (``WordForm`` equality compares them). The property is checked for every content
+    word and every short form of a test bank. The draw's own split differs from the
+    maximal-onset split for some candidates (the test shows one), which is why the generator
+    syllabifies again: without it, 9 of the 200 forms of this bank compared unequal."""
+    config = bank_config(tmp_path, 200, bank={"short_forms": 6, "affixes": {"suffixes": 2}})
+    made = generate_bank(config, english)
+    made.write()
+    read = load_bank(made.folder, english)
+    assert [w.label for w in read.words] == [w.label for w in made.words]
+    for drawn, loaded in zip(made.words, read.words, strict=True):
+        assert drawn.syllables == syllabify(drawn.phones, english.onsets), drawn.label
+        assert drawn == loaded, drawn.label
+    assert read.short_forms == made.short_forms
+    # the draw keeps a coda the maximal-onset rule would move to the next onset, for some
+    # candidates, so the two rules do differ and the re-syllabification does something
+    sampler, rng = _Sampler(english), np.random.default_rng(1)
+    candidates = [draw_pseudoword(rng, sampler, 2, 0) for _ in range(200)]
+    assert any(
+        syllables != syllabify(tuple(p for s in syllables for p in s.phones), english.onsets)
+        for syllables in candidates
+    ), "no drawn candidate distinguishes the two rules"
 
 
 def test_a_bank_that_is_not_a_prefix_of_its_regeneration_is_an_error(tmp_path, english):
