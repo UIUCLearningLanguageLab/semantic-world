@@ -39,6 +39,7 @@ from typing import Any
 
 import numpy as np
 
+from semantic_world.world.computed import ADJACENT
 from semantic_world.world.definition import (
     Definition,
     RuntimeDefinition,
@@ -49,7 +50,7 @@ from semantic_world.world.errors import StepError, WorldError
 from semantic_world.world.identity import read_json, rule_set_id, to_json, write_json
 from semantic_world.world.links import Link, links_from_symbols
 from semantic_world.world.locations import location_columns
-from semantic_world.world.numeric import clamp
+from semantic_world.world.numeric import DECIMALS, clamp
 from semantic_world.world.pair_fluents import initial_pairs_frame
 from semantic_world.world.places import places_frame
 from semantic_world.world.runtime import (
@@ -225,7 +226,22 @@ class BruteForce:
     def relation_holds(self, relation: str, first: str, second: str) -> bool:
         """A static relation between two individuals (stage d2): ``LOWER.<scalar>`` when the
         first's value is strictly below the second's, ``HIGHER.<scalar>`` when strictly
-        above, read from the individuals' rows."""
+        above, read from the individuals' rows; ``PLACERELATION.ADJACENT`` (stage d4) from
+        the places' coordinates and the space block's distance."""
+        if relation == ADJACENT:
+            # stage d4: two different places whose coordinates all differ by less than the
+            # distance, read from the space block and the places' rows
+            space = self.record.get("space")
+            if space is None:
+                raise WorldError(f"the relation {relation} needs a space block")
+            if first == second:
+                return False
+            row_a, row_b = self._row(first), self._row(second)
+            distance = float(space["distance"])
+            return all(
+                round(abs(float(row_a[c]) - float(row_b[c])), DECIMALS) < distance
+                for c in space["coordinates"]
+            )
         head, _, scalar = relation.partition(".")
         if head not in ("LOWER", "HIGHER") or scalar not in self.symbols:
             raise WorldError(f"the relation {relation} is not computed by the evaluator")
@@ -581,15 +597,23 @@ class BruteForce:
         return [z for z in self.entity_labels if z in partners]
 
     def carry_condition_holds(
-        self, fluent: str, carrier: str, carried: str, state: BruteState
+        self,
+        fluent: str,
+        carrier: str,
+        carried: str,
+        state: BruteState,
+        target: str | None = None,
     ) -> bool:
         """Whether the carrier takes the carried entity along: always under ``always``, and
         under ``conditional`` when the pair fluent's condition holds for the roles ``carrier``
-        and ``carried`` in the state."""
+        and ``carried`` (and, in a direction literal of stage d4, the move's ``target``) in the
+        state."""
         carry = self.pair_profile[fluent]["carry"]
         if carry["mode"] == "always":
             return True
         binding = {"carrier": carrier, "carried": carried}
+        if target is not None:
+            binding["target"] = target
         return self.condition_holds({"condition": carry["condition"]}, binding, state)
 
     def carry_group(
@@ -619,7 +643,9 @@ class BruteForce:
                         continue
                     if not every_condition and (
                         state is None
-                        or not self.carry_condition_holds(fluent, carrier, carried, state)
+                        or not self.carry_condition_holds(
+                            fluent, carrier, carried, state, event.binding.get("patient")
+                        )
                     ):
                         continue
                     group[carried] = carrier
@@ -646,7 +672,7 @@ class BruteForce:
                 if carry["mode"] != "conditional":
                     continue
                 for y in self.carried_partners(fluent, x, pairs):
-                    binding = {"carrier": x, "carried": y}
+                    binding = {"carrier": x, "carried": y, "target": event.binding["patient"]}
                     for lit in carry["condition"]["literals"]:
                         if lit["kind"] in PAIR_KINDS:
                             found |= self._pair_literal_reads(lit, binding)

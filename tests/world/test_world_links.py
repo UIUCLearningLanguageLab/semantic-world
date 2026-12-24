@@ -249,9 +249,10 @@ def _linked(definition: RuntimeDefinition) -> list[str]:
 
 
 def test_the_links_stream_comes_after_every_existing_stream(tiny_full: WorldResult) -> None:
-    # stage d3b's world:carry and world:computed_conditions follow it (test_world_carry.py)
-    assert STREAM_NAMES[-3] == "links"
-    assert list(WorldStreams(1).seeds())[-3] == "world:links"
+    # stage d3b's world:carry and world:computed_conditions follow it (test_world_carry.py),
+    # then stage d4's world:coordinates (test_world_space.py)
+    assert STREAM_NAMES[-4] == "links"
+    assert list(WorldStreams(1).seeds())[-4] == "world:links"
     assert "world:links" in tiny_full.stream_seeds
 
 

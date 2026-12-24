@@ -110,8 +110,10 @@ PHASE_D_OFF = {
         "links": {"scope_share": 0, "inclusions": 0, "exclusions": 0},
         "carry": {"conditional_share": 0},
     },
+    "places": {"space": None},
 }
-"""The three settings of stage d2 off, and stage d3a's links: the world of stage d1."""
+"""The three settings of stage d2 off, stage d3a's links, stage d3b's carrying, and stage d4's
+space: the world of stage d1."""
 HEAVY_SETTINGS: dict[str, Any] = {
     "event_types": {"preconditions": {"computed_share": 1.0}},
     "pair_fluents": {
@@ -258,10 +260,10 @@ def _brute_pairs(definition: RuntimeDefinition, state: State) -> dict[str, froze
 
 
 def test_the_two_streams_come_after_every_existing_stream(tiny_full: WorldResult) -> None:
-    # stage d3a added world:links after them, and stage d3b world:carry and
-    # world:computed_conditions
-    assert STREAM_NAMES[-6:-3] == ("pair_fluents_d", "computed", "with_rules")
-    assert list(WorldStreams(1).seeds())[-6:-3] == [
+    # stage d3a added world:links after them, stage d3b world:carry and
+    # world:computed_conditions, and stage d4 world:coordinates
+    assert STREAM_NAMES[-7:-4] == ("pair_fluents_d", "computed", "with_rules")
+    assert list(WorldStreams(1).seeds())[-7:-4] == [
         "world:pair_fluents_d",
         "world:computed",
         "world:with_rules",
@@ -1179,10 +1181,18 @@ def test_fact_from_label_rebuilds_the_declared_facts_of_the_hand_world() -> None
     pair_fluents = {
         s["label"]: PairFluent.from_record(s) for s in symbols if s["kind"] == "pair_fluent"
     }
-    scalar_sorts = {"SCALARDIM.1": "entity", "PLACESCALARDIM.1": "place"}
+    scalar_sorts = {
+        "SCALARDIM.1": "entity",
+        "PLACESCALARDIM.1": "place",
+        "PLACECOORDINATE.1": "place",
+        "PLACECOORDINATE.2": "place",
+        "PLACERELATION.ADJACENT": "place",
+    }
     feature_sorts = {"PROPERTY.1": "entity", "PROPERTY.2": "entity", "PLACEPROPERTY.1": "place"}
     computed = [s for s in symbols if s["kind"] == "computed"]
-    assert len(computed) == 6  # stage d3b added SAME.PAIRFL.9, the functional follow fluent's
+    # stage d3b added SAME.PAIRFL.9, the functional follow fluent's; stage d4 added the adjacency
+    # facts of PLACEEVENTTYPE.5 (VIA) and EVENTTYPE2.16 (PARTNERS)
+    assert len(computed) == 8
     for symbol in computed:
         fact = fact_from_label(symbol["label"], pair_fluents, scalar_sorts, feature_sorts)
         assert fact.symbol_record() == symbol, symbol["label"]

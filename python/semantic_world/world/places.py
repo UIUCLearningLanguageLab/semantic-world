@@ -52,6 +52,7 @@ from semantic_world.world.constraints import Constraint, _ConstraintSampler
 from semantic_world.world.dynamics import AnyLiteral, Effect, precondition_text
 from semantic_world.world.projections import project
 from semantic_world.world.sorts import ENTITY_SORT, PLACE_SORT
+from semantic_world.world.space import Space, draw_space
 from semantic_world.world.streams import WorldStreams
 
 PLACE_EVENT_TYPE = "PLACEEVENTTYPE"
@@ -240,6 +241,9 @@ class Places:
     habitat_strength: float = 1.0
     """``places.habitat_strength``: the exponent of the habitat weights (stage c3a), kept here
     so that the statistics can compute the expected habitats from the requirements (WM.69)."""
+    space: Space | None = None
+    """The places in space (stage d4): the coordinates and the adjacency, drawn from
+    ``world:coordinates`` under ``places.space``; None without the block."""
 
     @property
     def outside_band(self) -> tuple[str, ...]:
@@ -270,6 +274,26 @@ class Places:
             if et.label == label:
                 return et
         raise KeyError(f"unknown place event type {label!r}")
+
+    @property
+    def coordinate_labels(self) -> tuple[str, ...]:
+        """The coordinates' labels (stage d4), empty without ``places.space``."""
+        return self.space.labels if self.space is not None else ()
+
+    @property
+    def scalar_labels(self) -> tuple[str, ...]:
+        """Every place scalar's label: the place taxonomy's scalars, then the coordinates, the
+        order of the columns of ``places.csv`` and of ``place_scalar_values``."""
+        return tuple(self.taxonomy.features.scalar_labels) + self.coordinate_labels
+
+    @property
+    def scalar_values(self) -> np.ndarray:
+        """Every place scalar's values, ``(places, scalars)``: the place taxonomy's scalars, then
+        the coordinates."""
+        scalars = self.taxonomy.instances.scalars.reshape(self.count, -1)
+        if self.space is None:
+            return scalars
+        return np.hstack([scalars, self.space.coordinates])
 
     @property
     def performable(self) -> tuple[PlaceEventType, ...]:
@@ -375,6 +399,13 @@ def generate_places(
     if config.places is None:
         return None
     place_run = generate_taxonomy(config.places.taxonomy_run)
+    # the coordinates (stage d4), from a stream of their own after every earlier stream, so
+    # that with places.space null nothing else moves
+    space = (
+        draw_space(place_run, config.places.space, streams.coordinates)
+        if config.places.space is not None
+        else None
+    )
     explicit: dict[str, Constraint] = {}
     if event_file is not None:
         from semantic_world.world.requirements import place_requirement
@@ -487,6 +518,7 @@ def generate_places(
         tuple(warnings),
         density_band=band,
         habitat_strength=config.places.habitat_strength,
+        space=space,
     )
 
 
@@ -496,8 +528,9 @@ def generate_places(
 
 
 def places_frame(places: Places) -> pl.DataFrame:
-    """``places.csv``: one row per place with its label, its leaf, its free place features, and
-    its place scalars at full precision, as ``entities.csv`` holds the entities' base facts."""
+    """``places.csv``: one row per place with its label, its leaf, its free place features, its
+    place scalars at full precision, and (stage d4) its coordinates, as ``entities.csv`` holds
+    the entities' base facts."""
     instances = places.taxonomy.instances
     data: dict[str, Any] = {
         "label": list(instances.labels),
@@ -507,6 +540,10 @@ def places_frame(places: Places) -> pl.DataFrame:
         data[feature.label] = instances.values[:, feature.position].astype(np.int64).tolist()
     for j, label in enumerate(places.taxonomy.features.scalar_labels):
         data[label] = instances.scalars[:, j].astype(float).tolist()
+    if places.space is not None:
+        # the coordinates (stage d4), after the place scalars
+        for j, label in enumerate(places.space.labels):
+            data[label] = places.space.coordinates[:, j].astype(float).tolist()
     return pl.DataFrame(data, schema_overrides={"label": pl.Utf8, "leaf": pl.Utf8})
 
 

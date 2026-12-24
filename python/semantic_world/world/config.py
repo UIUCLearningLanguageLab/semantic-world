@@ -45,6 +45,9 @@ from semantic_world.taxonomy.config import config_from_mapping as taxonomy_from_
 from semantic_world.taxonomy.streams import stream_seed
 from semantic_world.world.pair_fluents import PAIR_PREFIX, SYMMETRIES
 
+COORDINATE_PREFIX = "PLACECOORDINATE"
+"""The label prefix of the places' coordinates (stage d4), as the place sort declares it."""
+
 ROLES = ("agent", "patient")
 REMOVED_BINARY_KEYS = ("projections",)
 """Keys of the old ``verbs`` block that the world does not take: exposure is replaced by views."""
@@ -148,10 +151,21 @@ class PreconditionsConfig:
         }
 
 
-CONDITION_KINDS = ("feature", "fluent", "numeric", "pair")
+CONDITION_KINDS = ("feature", "fluent", "numeric", "pair", "direction")
 """The kinds of a condition literal: a static feature, a Boolean fluent, a numeric threshold
 (stage b2), or a pair literal (stage c2b, F5)."""
-DEFAULT_CONDITION_KINDS = {"feature": 0.4, "fluent": 0.4, "numeric": 0.2, "pair": 0.2}
+DEFAULT_CONDITION_KINDS = {
+    "feature": 0.4,
+    "fluent": 0.4,
+    "numeric": 0.2,
+    "pair": 0.2,
+    "direction": 0.2,
+}
+"""The weights of the kinds of a drawn condition literal. ``direction`` (stage d4) is read by
+the carry conditions alone, in a world with adjacency: the move's direction toward the target
+(``VIA.PAIRFL.loc.ADJACENT``, ``LOWER.S``, or ``HIGHER.S`` of the carrier and the target),
+drawn as a replacement from the part ``world:coordinates:carry`` at the kind's share of the
+weights, so that with space off every carry condition is drawn as before."""
 """The ``pair`` weight (WM.47) is used only when the world has pair fluents, so a world without
 them draws its conditions as before."""
 
@@ -250,12 +264,20 @@ class NumericFluentsConfig:
         }
 
 
-PAIR_LITERAL_KINDS = ("pair", "same", "some")
+PAIR_LITERAL_KINDS = ("pair", "same", "some", "partners")
 """The kinds of a drawn pair literal (``pair_fluents.literal_kinds``): a pair literal, ``SAME``,
-or ``some``, which covers ``SOME`` and ``SOMEOF`` (WM.52)."""
+``some``, which covers ``SOME`` and ``SOMEOF`` (WM.52), and ``partners`` (stage d4)."""
+DRAWN_PAIR_LITERAL_KINDS = ("pair", "same", "some")
+"""The kinds the pair literal draw itself picks among; ``partners`` replaces a drawn literal
+afterwards, from a stream of its own, so that its weight leaves the draw as it was."""
 DEFAULT_PAIR_SYMMETRY = {"symmetric": 1.0, "asymmetric": 1.0, "general": 1.0}
 DEFAULT_PAIR_INITIAL_RATES = (0.0, 0.05, 0.2)
-DEFAULT_PAIR_LITERAL_KINDS = {"pair": 0.6, "same": 0.1, "some": 0.3}
+DEFAULT_PAIR_LITERAL_KINDS = {"pair": 0.6, "same": 0.1, "some": 0.3, "partners": 0.05}
+"""The kinds of a drawn pair literal. ``partners`` (stage d4, WM.98) is
+``PARTNERS.PAIRFL.loc.ADJACENT(agent, patient)``, the two at neighboring places, drawn only in a
+world with adjacency, as a replacement of a drawn pair literal from the part
+``world:coordinates:partners`` at the kind's share of the weights, so that with space off every
+pair literal is drawn as before."""
 
 
 @dataclass(frozen=True)
@@ -366,6 +388,11 @@ class PairFluentsConfig:
     """The links between pair fluents (stage d3a, WM.82): see :class:`LinksConfig`."""
     carry: CarryConfig = CarryConfig()
     """The carry modes of the scoped pair fluents (stage d3b, WM.85): see :class:`CarryConfig`."""
+    adjacent_rules: int = 1
+    """The quota of two-place event types that require ``PARTNERS.PAIRFL.loc.ADJACENT(agent,
+    patient)``, the two at neighboring places (stage d4, WM.98), drawn as ``same_rules`` is
+    from the part ``world:coordinates:adjacent_rules``; nothing without ``places.space``. The
+    specification's default is 1, the tiny world's 0."""
 
     @property
     def labels(self) -> tuple[str, ...]:
@@ -396,6 +423,7 @@ class PairFluentsConfig:
             "with_share": self.with_share,
             "links": self.links.resolved(),
             "carry": self.carry.resolved(),
+            "adjacent_rules": self.adjacent_rules,
         }
 
 
@@ -542,15 +570,67 @@ class BinaryConfig:
         }
 
 
+SPACE_DIMENSIONS = (2, 3)
+DISTANCE_CONNECT = "connect"
+DEFAULT_SPACE = {
+    "dimensions": 3,
+    "distance": DISTANCE_CONNECT,
+    "category_spread": 1.0,
+    "place_spread": 0.25,
+}
+"""The specification's ``places.space`` (stage d4, WM.83, WM.98): the values a ``space`` block
+takes for the keys it leaves out. The code's default is no block (``space: null``) until stage
+d7 (WM.63's pattern), under which the world has no coordinates and nothing is drawn from
+``world:coordinates``; ``tiny_full.yaml`` and ``default_full.yaml`` carry the block."""
+
+
+@dataclass(frozen=True)
+class SpaceConfig:
+    """The ``places.space`` block (stage d4 of ``docs/specs/WORLD_PHASE_D.md``, "Places in
+    space"): the coordinates' dimensions (2: east-west and north-south; 3: height too), the
+    adjacency distance (``connect``: the smallest distance at which the adjacency graph of the
+    world's places is connected, WM.98; or a fixed number), the spread of a superordinate's
+    mean about the origin (halved at each level below), and the spread of a place about its
+    leaf category's mean."""
+
+    dimensions: int = 3
+    distance: str | float = DISTANCE_CONNECT
+    category_spread: float = 1.0
+    place_spread: float = 0.25
+
+    @property
+    def connect(self) -> bool:
+        return self.distance == DISTANCE_CONNECT
+
+    @property
+    def coordinate_labels(self) -> tuple[str, ...]:
+        return tuple(f"{COORDINATE_PREFIX}.{i}" for i in range(1, self.dimensions + 1))
+
+    @property
+    def height(self) -> str | None:
+        """The height coordinate (``PLACECOORDINATE.3``), or None with two dimensions."""
+        return f"{COORDINATE_PREFIX}.3" if self.dimensions == 3 else None
+
+    def resolved(self) -> dict[str, Any]:
+        return {
+            "dimensions": self.dimensions,
+            "distance": self.distance,
+            "category_spread": self.category_spread,
+            "place_spread": self.place_spread,
+        }
+
+
 @dataclass(frozen=True)
 class PlacesConfig:
-    """The ``places`` block (stage c1): the place taxonomy, and the habitat strength that stage
-    c3 uses."""
+    """The ``places`` block (stage c1): the place taxonomy, the habitat strength that stage
+    c3 uses, and (stage d4) the places' coordinates and adjacency, or None without them."""
 
     taxonomy: TaxonomySetting
     habitat_strength: float
     taxonomy_run: TaxonomyRunConfig
     """The validated place taxonomy configuration, with its seed resolved."""
+    space: SpaceConfig | None = None
+    """The coordinates and the adjacency (stage d4); None gives the world without them."""
 
     @property
     def seed(self) -> int:
@@ -564,6 +644,7 @@ class PlacesConfig:
                 "resolved": self.taxonomy_run.resolved(),
             },
             "habitat_strength": self.habitat_strength,
+            "space": None if self.space is None else self.space.resolved(),
         }
 
 
@@ -585,6 +666,15 @@ class PlaceEventTypesConfig:
     band off, and then only a degenerate requirement is drawn again. The code's default is
     ``DEFAULT_PLACE_DENSITY`` since stage c4a (WM.63, WM.67); the key written ``null`` is the
     band off."""
+    adjacent_share: float = 1.0
+    """The share of moves that need the target next to the mover's place (stage d4, WM.83):
+    the compiled literal ``VIA.PAIRFL.loc.ADJACENT(agent, patient)``, drawn from
+    ``world:coordinates``; nothing without ``places.space``."""
+    vertical_share: float = 0.25
+    """The share of moves that need the target higher or lower than the mover's place on a
+    place scalar (stage d4, WM.83): ``VIA.PAIRFL.loc.LOWER.S(agent, patient)`` (up) or
+    ``HIGHER.S`` (down), with equal chance, ``S`` uniformly among height and the ordinary place
+    scalars; nothing without ``places.space``."""
 
     @property
     def labels(self) -> tuple[str, ...]:
@@ -605,6 +695,8 @@ class PlaceEventTypesConfig:
             "constraint_families": dict(self.constraint_families),
             "rules": self.rules.resolved(),
             "density": None if self.density is None else list(self.density),
+            "adjacent_share": self.adjacent_share,
+            "vertical_share": self.vertical_share,
         }
 
 
@@ -893,6 +985,7 @@ def _read_pair_fluents(
     carry_node = node.mapping("carry")
     carry = CarryConfig(carry_node.probability("conditional_share", 0.0))
     carry_node.finish()
+    adjacent_rules = node.int("adjacent_rules", 1, min=0)
     overrides: dict[str, PairFluentSetting] = {}
     entries = node.mapping("fluents")
     for label in list(entries.data):
@@ -934,6 +1027,7 @@ def _read_pair_fluents(
         with_share,
         links,
         carry,
+        adjacent_rules,
     )
 
 
@@ -1156,6 +1250,7 @@ def _read_places(root: _Node, source: str, master_seed: int) -> PlacesConfig | N
     setting_node.get("resolved", None, nullable=True)  # written by a run's config.yaml; ignored
     setting_node.finish()
     strength = float(node.number("habitat_strength", DEFAULT_HABITAT_STRENGTH, min=0))
+    space = _read_space(node)
     node.finish()
     setting = TaxonomySetting(path, seed)
     # The seed of the stream world:places, as the taxonomy takes it (its low 64 bits), when the
@@ -1169,7 +1264,39 @@ def _read_places(root: _Node, source: str, master_seed: int) -> PlacesConfig | N
             "taxonomy.config",
             f"{path} must set labels.kind: place; a place taxonomy writes the place labels",
         )
-    return PlacesConfig(setting, strength, run)
+    return PlacesConfig(setting, strength, run, space)
+
+
+def _read_space(node: _Node) -> SpaceConfig | None:
+    """The ``places.space`` block (stage d4): None when absent or null (the code's default
+    until stage d7, WM.63's pattern); a mapping takes ``DEFAULT_SPACE`` for the keys it leaves
+    out, so that ``space: {}`` is the specification's default space."""
+    value = node.get("space", None, nullable=True)
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise node.error("space", f"expected a mapping or null, found {_describe(value)}")
+    space = _Node(node.source, node.field("space"), value)
+    dimensions = space.int("dimensions", DEFAULT_SPACE["dimensions"], min=2, max=3)
+    distance_value = space.get("distance", DEFAULT_SPACE["distance"])
+    distance: str | float
+    if distance_value == DISTANCE_CONNECT:
+        distance = DISTANCE_CONNECT
+    elif isinstance(distance_value, (int, float)) and not isinstance(distance_value, bool):
+        distance = float(space.check_number("distance", distance_value, min=0))
+        if distance <= 0:
+            raise space.error("distance", "a fixed distance is positive")
+    else:
+        found = _describe(distance_value)
+        raise space.error(
+            "distance", f"expected {DISTANCE_CONNECT!r} or a positive number, found {found}"
+        )
+    category_spread = float(
+        space.number("category_spread", DEFAULT_SPACE["category_spread"], min=0)
+    )
+    place_spread = float(space.number("place_spread", DEFAULT_SPACE["place_spread"], min=0))
+    space.finish()
+    return SpaceConfig(dimensions, distance, category_spread, place_spread)
 
 
 def _read_place_event_types(
@@ -1228,8 +1355,12 @@ def _read_place_event_types(
         if low > high:
             raise node.error("density", f"low {low} exceeds high {high}")
         band = (low, high)
+    adjacent_share = node.probability("adjacent_share", 1.0)
+    vertical_share = node.probability("vertical_share", 0.25)
     node.finish()
-    return PlaceEventTypesConfig(count, move_share, constraints, families, sampling, band)
+    return PlaceEventTypesConfig(
+        count, move_share, constraints, families, sampling, band, adjacent_share, vertical_share
+    )
 
 
 def _read_event_types(node: _Node, taxonomy: TaxonomyRunConfig) -> EventTypesConfig:

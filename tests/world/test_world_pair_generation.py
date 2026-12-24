@@ -335,7 +335,8 @@ def test_the_code_defaults_follow_default_yaml_and_the_specification() -> None:
         "symmetry": {"symmetric": 1.0, "asymmetric": 1.0, "general": 1.0},
         "functional_rate": 0.25,
         "initial_rates": [0.0, 0.05, 0.2],
-        "literal_kinds": {"pair": 0.6, "same": 0.1, "some": 0.3},
+        # stage d4: partners replaces a drawn literal, only in a world with places in space
+        "literal_kinds": {"pair": 0.6, "same": 0.1, "some": 0.3, "partners": 0.05},
         "same_rules": 2,
         "derived_rules": 1,
         "rule_weight": 1.0,
@@ -347,6 +348,9 @@ def test_the_code_defaults_follow_default_yaml_and_the_specification() -> None:
         "links": {"scope_share": 0.0, "inclusions": 0, "exclusions": 0},
         # stage d3b: and the carry modes (WM.85)
         "carry": {"conditional_share": 0.0},
+        # stage d4: the quota of two-place event types across a border (WM.98), which gives
+        # nothing without places in space
+        "adjacent_rules": 1,
     }
     assert defaults.event_types.preconditions.pair_share == 0.2
     assert defaults.event_types.effects.pair_share == 0.2
@@ -424,8 +428,9 @@ def test_the_pair_fluents_block_is_validated() -> None:
 def test_the_three_new_streams_come_after_every_existing_stream() -> None:
     # stage c3a's world:habitats and stage c3b's world:place_dynamics follow them
     # (test_world_locations.py, test_world_location_generation.py), then stage d2's three
-    # streams (test_world_computed.py), stage d3a's world:links, and stage d3b's two
-    assert STREAM_NAMES[-13:-8] == (
+    # streams (test_world_computed.py), stage d3a's world:links, stage d3b's two, and stage d4's
+    # world:coordinates
+    assert STREAM_NAMES[-14:-9] == (
         "pair_fluents",
         "pair_initial",
         "pair_preconditions",
@@ -433,7 +438,7 @@ def test_the_three_new_streams_come_after_every_existing_stream() -> None:
         "pair_conditions",
     )
     seeds = WorldStreams(1).seeds()
-    assert list(seeds)[-11:-8] == [
+    assert list(seeds)[-12:-9] == [
         "world:pair_preconditions",
         "world:pair_effects",
         "world:pair_conditions",

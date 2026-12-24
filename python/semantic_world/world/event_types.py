@@ -56,7 +56,13 @@ from semantic_world.common.boolean import TruthTable, dnf_literal_count
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.taxonomy.expressions import Cmp, Const, Expr, Gt, Not, Op, Var
 from semantic_world.taxonomy.rules import MAX_TRIES, Rule, _draw, input_key
-from semantic_world.world.computed import ComputedFact
+from semantic_world.world.computed import (
+    ADJACENT,
+    ComputedFact,
+    parse_label,
+    partners_label,
+    relation_symmetric,
+)
 from semantic_world.world.computed_literals import (
     ComputedPool,
     computed_pool,
@@ -64,6 +70,7 @@ from semantic_world.world.computed_literals import (
     resolve_fact,
 )
 from semantic_world.world.config import (
+    DRAWN_PAIR_LITERAL_KINDS,
     Config,
     EffectsConfig,
     PairFluentsConfig,
@@ -287,6 +294,10 @@ class EventTypes:
     computed_stats: dict[str, int] = field(default_factory=dict)
     """Counts of the computed literal draws of stage d2 (``computed.fix_ups`` of
     ``world_stats.yaml``); empty when ``computed_share`` is 0."""
+    adjacent_quota: dict[str, PairLiteral] = field(default_factory=dict)
+    """The ``PARTNERS.PAIRFL.loc.ADJACENT`` literals the quota ``pair_fluents.adjacent_rules``
+    gave (stage d4, WM.98), by event type; kept, as the ``same_rules`` literals are, when a
+    precondition is drawn again."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "_constraints", {c.label: c for c in self.constraints})
@@ -393,8 +404,10 @@ def pair_literal_key(literal: PairLiteral, fluent: PairFluent) -> tuple:
     a pair (both directions of a symmetric one), the row of a role (``SOME``; ``SOMEOF`` of a
     symmetric pair fluent names the same set), the column of a role (``SOMEOF``), or the rows of
     two roles (``SAME``, in either order). A computed literal (stage d2) is about its fact
-    over its roles in order: the relations of stage d2 are asymmetric, so ``PARTNERS`` and
-    ``VIA`` over the roles the other way round are about something else."""
+    over its roles in order: the comparisons are asymmetric, so ``PARTNERS`` and ``VIA`` over
+    the roles the other way round are about something else; ``PARTNERS`` over a symmetric
+    relation (``PLACERELATION.ADJACENT``, stage d4, WM.112) is about its roles in either
+    order, as ``SAME`` is."""
     if literal.kind == PAIR_KIND:
         assert literal.second is not None
         return ("pair", fluent.label, _ordered(fluent, literal.first, literal.second))
@@ -403,6 +416,17 @@ def pair_literal_key(literal: PairLiteral, fluent: PairFluent) -> tuple:
     if literal.kind == PAIR_SOMEOF:
         return ("row" if fluent.symmetric else "column", fluent.label, literal.first)
     if literal.computed:
+        assert literal.fact is not None
+        parsed = parse_label(literal.fact)
+        if (
+            parsed is not None
+            and parsed.relation is not None
+            and literal.kind == COMPUTED_PARTNERS
+            and relation_symmetric(parsed.relation)
+        ):
+            # stage d4 (WM.112): PARTNERS over a symmetric relation is the same fact in either
+            # order of its roles, as SAME is, so the key is unordered
+            return ("fact", literal.fact, frozenset(literal.roles))
         return ("fact", literal.fact, literal.roles)
     assert literal.second is not None
     return ("same", fluent.label, frozenset((literal.first, literal.second)))
@@ -823,12 +847,15 @@ def random_pair_literal(
     if not fluents and not locations:
         return None
     same_pool = [f for f in fluents if f.functional and not f.symmetric]
+    # the ``partners`` kind (stage d4) is never drawn here: it replaces a drawn literal from a
+    # stream of its own, so that its weight leaves these draws as they were
+    drawn = {k: w for k, w in literal_kinds.items() if k in DRAWN_PAIR_LITERAL_KINDS}
     if len(roles) == 1:
-        kinds = {k: w for k, w in literal_kinds.items() if k == "some" and w > 0 and fluents}
+        kinds = {k: w for k, w in drawn.items() if k == "some" and w > 0 and fluents}
     else:
         kinds = {
             k: w
-            for k, w in literal_kinds.items()
+            for k, w in drawn.items()
             if w > 0 and (k == "same" and (same_pool or locations) or k != "same" and fluents)
         }
     if not kinds:
@@ -1004,6 +1031,21 @@ class _Dynamics:
         """The part of ``world:pair_preconditions`` the quota ``same_rules`` draws from (stage
         c3b); read only in a world with location fluents."""
         self.same_quota: dict[str, PairLiteral] = {}
+        self.space_on = (
+            places is not None and places.space is not None and bool(self.pair_fluents.locations)
+        )
+        """Whether the world has adjacency (stage d4): places with coordinates and a location
+        fluent, under which the ``partners`` kind and the quota ``adjacent_rules`` draw."""
+        self.rng_partners: np.random.Generator | None = (
+            streams.part("coordinates", "partners") if self.space_on else None
+        )
+        """The part of ``world:coordinates`` that replaces a drawn pair literal by
+        ``PARTNERS.PAIRFL.loc.ADJACENT`` at the ``partners`` kind's share (stage d4, WM.98);
+        None without adjacency, under which nothing is read."""
+        self.rng_adjacent_rules: np.random.Generator | None = (
+            streams.part("coordinates", "adjacent_rules") if self.space_on else None
+        )
+        self.adjacent_quota: dict[str, PairLiteral] = {}
         self.event_file = event_file
         self.base_labels = fluents.base_labels
         self.all_labels = fluents.labels
@@ -1051,6 +1093,17 @@ class _Dynamics:
                 "pair_deletes_redrawn_dead": 0,
                 "pair_deletes_dropped_dead": 0,
                 "pair_effects_redrawn_reverse": 0,
+                **(
+                    {
+                        "partners_replacement_draws": 0,
+                        "partners_replacements": 0,
+                        "partners_replacements_failed": 0,
+                        "adjacent_rules_added": 0,
+                        "adjacent_rules_short": 0,
+                    }
+                    if self.space_on
+                    else {}
+                ),
                 **(
                     {
                         "same_location_replacements": 0,
@@ -1318,8 +1371,60 @@ class _Dynamics:
                 roles, rng, forbidden, effects, kept, self.rng_location_same
             )
             if candidate is not None:
-                return candidate
+                return self._maybe_partners_literal(candidate, roles, forbidden, effects, kept)
             self.pair_stats["precondition_replacements_failed"] += 1
+        return literal
+
+    def _maybe_partners_literal(
+        self,
+        literal: PairLiteral,
+        roles: tuple[str, ...],
+        forbidden: set[tuple],
+        effects: Sequence[Effect],
+        kept: Sequence[AnyLiteral] = (),
+    ) -> PairLiteral:
+        """The drawn pair literal of a two-place event type, or ``PARTNERS.PAIRFL.loc.ADJACENT
+        (agent, patient)``, the two at neighboring places (stage d4, WM.98), in its place: a
+        draw from the part ``world:coordinates:partners`` at the ``partners`` kind's share of
+        the kind weights (so that the kinds come out at their weights, as if ``partners`` had
+        been drawn with the others), its location fluent and its polarity uniform from the
+        same part, drawn again up to ``MAX_TRIES`` times while it fills a slot the precondition
+        already fills, clashes with a pair condition of the effects, or is implied by,
+        contradicts, or implies a literal of ``kept``; the drawn literal is kept when none
+        fits. Nothing is read without adjacency or with the kind's weight at 0."""
+        rng = self.rng_partners
+        weights = {k: w for k, w in self.pair_config.literal_kinds.items() if w > 0}
+        weight = weights.get("partners", 0.0)
+        if rng is None or len(roles) != 2 or weight <= 0:
+            return literal
+        self.pair_stats["partners_replacement_draws"] += 1
+        if rng.random() >= weight / sum(weights.values()):
+            return literal
+        locations = list(self.pair_fluents.locations)
+        adds, deletes = self.pair_adds_and_deletes()
+        for _ in range(MAX_TRIES):
+            fluent = locations[int(rng.integers(len(locations)))]
+            value = bool(rng.integers(2))
+            candidate = PairLiteral(
+                COMPUTED_PARTNERS,
+                fluent.label,
+                roles[0],
+                roles[1],
+                value,
+                fact=partners_label(fluent.label, ADJACENT),
+            )
+            if (
+                pair_literal_key(candidate, fluent) in forbidden
+                or not pair_literal_achievable(candidate, fluent, adds, deletes)
+                or not precondition_literal_fits_conditions(
+                    candidate, effects, self.pair_fluents, roles
+                )
+                or implied_conflict(candidate, kept, self.pair_fluents, roles)
+            ):
+                continue
+            self.pair_stats["partners_replacements"] += 1
+            return candidate
+        self.pair_stats["partners_replacements_failed"] += 1
         return literal
 
     def _draw_literal(
@@ -2527,7 +2632,7 @@ class _Dynamics:
         kinds = self.pair_config.literal_kinds
         if len(roles) == 1:
             return kinds.get("some", 0) > 0
-        return any(w > 0 for w in kinds.values())
+        return any(w > 0 for k, w in kinds.items() if k in DRAWN_PAIR_LITERAL_KINDS)
 
     def pair_stats_count(self, key: str, condition: Sequence[AnyLiteral]) -> None:
         """Count a rejected condition under ``key`` when it holds a pair literal."""
@@ -2788,6 +2893,84 @@ class _Dynamics:
             self.same_quota[draft.event_type.label] = literal
             self.pair_stats["same_rules_added"] += 1
 
+    def apply_adjacent_quota(self) -> None:
+        """Give ``pair_fluents.adjacent_rules`` two-place event types the precondition literal
+        ``PARTNERS.PAIRFL.loc.ADJACENT(agent, patient)``, the two at neighboring places (stage
+        d4, WM.98), drawn from the part ``world:coordinates:adjacent_rules`` as ``same_rules``
+        draws: uniformly without replacement among the two-place leaves without an explicit
+        precondition that have an able binding, carry neither ``SAME`` on a location fluent
+        nor such a literal, and whose other literals and conditions leave it free, in label
+        order; each gets its location fluent drawn uniformly. Nothing is drawn without
+        adjacency, and the shortfall is recorded."""
+        quota = self.pair_config.adjacent_rules
+        rng = self.rng_adjacent_rules
+        locations = list(self.pair_fluents.locations)
+        if rng is None or quota <= 0 or not locations:
+            return
+        candidates: list[_Draft] = []
+        for draft in self.drafts.values():
+            et = draft.event_type
+            if et.arity != 2 or et.category:
+                continue
+            if draft.explicit is not None and draft.explicit.precondition is not None:
+                continue
+            if not self.able_bindings(et).any():
+                continue
+            if any(
+                isinstance(lit, PairLiteral)
+                and (
+                    (lit.kind == PAIR_SAME and self.pair_fluents[lit.pair_fluent].location)
+                    or (
+                        lit.kind == COMPUTED_PARTNERS
+                        and lit.fact is not None
+                        and lit.fact.endswith(f".{ADJACENT}")
+                    )
+                )
+                for lit in draft.precondition
+            ):
+                continue
+            probes = [
+                PairLiteral(
+                    COMPUTED_PARTNERS,
+                    f.label,
+                    et.roles[0],
+                    et.roles[1],
+                    True,
+                    fact=partners_label(f.label, ADJACENT),
+                )
+                for f in locations
+            ]
+            kept = list(draft.precondition) + self.virtual_compiled(draft)
+            if all(
+                precondition_literal_fits_conditions(
+                    probe, draft.effects, self.pair_fluents, et.roles
+                )
+                and not implied_conflict(probe, kept, self.pair_fluents, et.roles)
+                for probe in probes
+            ):
+                candidates.append(draft)
+        count = min(quota, len(candidates))
+        self.pair_stats["adjacent_rules_short"] = quota - count
+        if count == 0:
+            return
+        chosen = sorted(int(i) for i in rng.choice(len(candidates), size=count, replace=False))
+        for index in chosen:
+            draft = candidates[index]
+            fluent = locations[int(rng.integers(len(locations)))]
+            literal = PairLiteral(
+                COMPUTED_PARTNERS,
+                fluent.label,
+                draft.roles[0],
+                draft.roles[1],
+                True,
+                fact=partners_label(fluent.label, ADJACENT),
+            )
+            key = _literal_slot(literal, self.pair_fluents)
+            draft.precondition = draft.precondition + (literal,)
+            draft.quota_literal_keys.add(key)
+            self.adjacent_quota[draft.event_type.label] = literal
+            self.pair_stats["adjacent_rules_added"] += 1
+
     # The whole procedure ----------------------------------------------------------------------
 
     def run(self) -> EventTypes:
@@ -2807,6 +2990,7 @@ class _Dynamics:
         for draft in self.drafts.values():
             self.resolve_preconditions(draft)
         self.apply_same_quota()
+        self.apply_adjacent_quota()
         for _ in range(MAX_FIX_ROUNDS):
             changed = False
             for draft in self.drafts.values():
@@ -2855,6 +3039,7 @@ class _Dynamics:
             dict(self.pair_stats),
             dict(self.same_quota),
             dict(self.computed_stats),
+            dict(self.adjacent_quota),
         )
 
 
@@ -3050,9 +3235,9 @@ def redraw_preconditions(
         for lit in et.precondition:
             if isinstance(lit, PairLiteral) and lit.compiled:
                 kept[_literal_slot(lit, pair_fluents)] = lit
-        quota = event_types.same_quota.get(label)
-        if quota is not None:
-            kept[_literal_slot(quota, pair_fluents)] = quota
+        for quota in (event_types.same_quota.get(label), event_types.adjacent_quota.get(label)):
+            if quota is not None:
+                kept[_literal_slot(quota, pair_fluents)] = quota
 
         pair_draw = (pair_fluents, config, et.roles, pair_rng)
         pair_sets = (adds, deletes, empty_pairs)

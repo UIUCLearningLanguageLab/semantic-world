@@ -43,6 +43,7 @@ import yaml
 from semantic_world.taxonomy.config import ConfigError, _Node
 from semantic_world.taxonomy.similarity import similarity_matrix
 from semantic_world.taxonomy.streams import stream_seed
+from semantic_world.world.computed import ADJACENT
 from semantic_world.world.definition import RuntimeDefinition, load_definition
 from semantic_world.world.derived import DERIVED_DIR, load_derived_csv
 from semantic_world.world.errors import WorldError
@@ -71,6 +72,7 @@ from semantic_world.world.runtime import (
     legal_bindings,
     link_relations,
     place_able_table,
+    relation_matrix,
 )
 from semantic_world.world.sorts import ENTITY_SORT
 from semantic_world.world.statics import StaticWorld
@@ -82,6 +84,8 @@ STATS_STREAM = "world:stats"
 STATS_EPISODES = 1000
 PARTICIPANT_WEIGHTS = ("thematic", "taxonomic", "constant")
 INITIAL_MODES = ("keep", "redraw")
+NEIGHBORS = "neighbors"
+"""``scene.extra_places: neighbors`` (stage d4): the neighbors of the participants' places."""
 PLACES_MODES = ("episode", "all")
 """``scene.places`` (stage c3a): the participants' places plus the extra places, or every
 place."""
@@ -111,8 +115,10 @@ class EpisodeSettings:
     """A weight per event type; an event type left out has the weight 1."""
     policy: str = DEFAULT_POLICY
     initial: str = "keep"
-    extra_places: int = 1
-    """The places drawn beside the participants' places (stage c3a)."""
+    extra_places: int | str | None = None
+    """The places beside the participants' places (stage c3a): a number drawn uniformly from
+    the others, or ``neighbors`` (stage d4), the neighbors of the participants' places in a
+    world with adjacency; None (the default) is ``neighbors`` with adjacency and 1 without."""
     places: str = "episode"
     initial_location: str = "world"
 
@@ -129,8 +135,11 @@ class EpisodeSettings:
             raise WorldError(f"scene.places must be one of {', '.join(PLACES_MODES)}")
         if self.initial_location not in LOCATION_MODES:
             raise WorldError(f"scene.initial_location must be one of {', '.join(LOCATION_MODES)}")
-        if self.extra_places < 0:
-            raise WorldError("scene.extra_places is 0 or more")
+        if self.extra_places is not None and self.extra_places != NEIGHBORS:
+            if isinstance(self.extra_places, bool) or not isinstance(self.extra_places, int):
+                raise WorldError(f"scene.extra_places is a number or {NEIGHBORS!r}")
+            if self.extra_places < 0:
+                raise WorldError("scene.extra_places is 0 or more")
 
     def resolved(self) -> dict[str, Any]:
         return {
@@ -217,12 +226,23 @@ def read_scene_settings(
         event_type_weights=_event_type_weights(node, definition),
         policy=node.choice("policy", DEFAULT_POLICY, _policy_names()),
         initial=node.choice("initial", "keep", INITIAL_MODES),
-        extra_places=node.int("extra_places", 1, min=0),
+        extra_places=_read_extra_places(node),
         places=node.choice("places", "episode", PLACES_MODES),
         initial_location=node.choice("initial_location", "world", LOCATION_MODES),
     )
     node.finish()
     return settings
+
+
+def _read_extra_places(node: _Node) -> int | str | None:
+    """``scene.extra_places``: a number of places (0 or more), ``neighbors`` (stage d4), or
+    absent (None: the world's default)."""
+    value = node.get("extra_places", None, nullable=True)
+    if value is None:
+        return None
+    if value == NEIGHBORS:
+        return NEIGHBORS
+    return node.int("extra_places", None, min=0)
 
 
 def _policy_names() -> tuple[str, ...]:
@@ -397,6 +417,11 @@ class EpisodeGenerator:
                 )
         if definition.has_location_fluents and definition.initial_pairs is None:
             raise WorldError("the definition carries no initial places; episodes need them")
+        if self.settings.extra_places == NEIGHBORS and definition.space is None:
+            raise WorldError(
+                f"scene.extra_places: {NEIGHBORS} needs a world with adjacency (places.space); "
+                f"this world has no coordinates"
+            )
         if definition.initial_values is not None:
             self.start = initial_state(definition)
         elif self.settings.initial == "redraw":
@@ -487,8 +512,9 @@ class EpisodeGenerator:
     ) -> tuple[int, ...]:
         """The episode's places (F2): the distinct places of the participants at ``TIME.1``
         on every location fluent, plus ``scene.extra_places`` places drawn uniformly without
-        replacement from the others (one draw), in place order; every place with
-        ``scene.places: all``; none in a world without location fluents."""
+        replacement from the others (one draw), or their neighbors under ``neighbors`` (stage
+        d4, no draw), in place order; every place with ``scene.places: all``; none in a world
+        without location fluents."""
         definition = self.definition
         if not definition.has_location_fluents:
             return ()
@@ -499,12 +525,28 @@ class EpisodeGenerator:
             found |= {
                 int(q) for q in np.flatnonzero(state.pairs[k][list(participants)].any(axis=0))
             }
+        setting = self.extra_places
+        if setting == NEIGHBORS:
+            # stage d4: the neighbors of the participants' places, so that moves are possible
+            adjacency = relation_matrix(definition, ADJACENT)
+            if found:
+                found |= {int(q) for q in np.flatnonzero(adjacency[sorted(found)].any(axis=0))}
+            return tuple(sorted(found))
         others = [q for q in range(definition.place_count) if q not in found]
-        extra = min(self.settings.extra_places, len(others))
+        extra = min(int(setting), len(others))
         if extra > 0:
             drawn = rng.choice(len(others), size=extra, replace=False)
             found |= {others[int(i)] for i in drawn}
         return tuple(sorted(found))
+
+    @property
+    def extra_places(self) -> int | str:
+        """``scene.extra_places`` in effect: the setting, or with none given ``neighbors`` in a
+        world with adjacency and 1 otherwise (stage d4)."""
+        setting = self.settings.extra_places
+        if setting is None:
+            return NEIGHBORS if self.definition.space is not None else 1
+        return setting
 
     # Steps -----------------------------------------------------------------------------------
 

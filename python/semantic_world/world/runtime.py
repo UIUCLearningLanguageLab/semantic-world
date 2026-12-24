@@ -53,9 +53,10 @@ from dataclasses import dataclass
 import numpy as np
 
 from semantic_world.world.carry import carry_candidates, carry_group
-from semantic_world.world.computed import parse_relation
+from semantic_world.world.computed import ADJACENT, parse_relation
 from semantic_world.world.definition import EventTypeRecord, RuntimeDefinition
 from semantic_world.world.dynamics import (
+    CARRY_CONDITION_ROLES,
     CARRY_ROLES,
     COMPUTED_PARTNERS,
     COMPUTED_VIA,
@@ -64,6 +65,7 @@ from semantic_world.world.dynamics import (
     PAIR_SAME,
     PAIR_SOME,
     PAIR_SOMEOF,
+    TARGET_ROLE,
     Effect,
     PairLiteral,
 )
@@ -568,7 +570,8 @@ def feature_column(definition: RuntimeDefinition, sort: str, feature: str) -> np
 def relation_matrix(definition: RuntimeDefinition, relation: str) -> np.ndarray:
     """A static relation over the individuals of its sort (stage d2), ``R[z1, z2]``, computed
     once per definition and cached: ``LOWER.<scalar>`` and ``HIGHER.<scalar>`` from the scalar's
-    values, strictly, as ``greater`` compares."""
+    values, strictly, as ``greater`` compares; ``PLACERELATION.ADJACENT`` (stage d4) from the
+    places' coordinates and the world's distance."""
     cache = definition.cache.setdefault("relations", {})
     found = cache.get(relation)
     if found is not None:
@@ -577,9 +580,15 @@ def relation_matrix(definition: RuntimeDefinition, relation: str) -> np.ndarray:
         label: definition.signature(label)[0]
         for label in (*definition.scalars, *definition.place_scalars)
     }
+    if definition.space is not None:
+        scalar_sorts[ADJACENT] = PLACE_SORT
     spec = parse_relation(relation, scalar_sorts)
-    assert spec.scalar is not None
-    matrix = spec.matrix(_dimension_column(definition, spec.scalar, None))
+    if spec.adjacent:
+        # the adjacency relation (stage d4), from the coordinates and the distance in effect
+        matrix = spec.matrix(definition.coordinate_values, definition.adjacency_distance)
+    else:
+        assert spec.scalar is not None
+        matrix = spec.matrix(_dimension_column(definition, spec.scalar, None))
     cache[relation] = matrix
     return matrix
 
@@ -1587,16 +1596,29 @@ def _carried_partners(definition: RuntimeDefinition, state: State):
 
 
 def carry_condition_holds(
-    definition: RuntimeDefinition, state: State, fluent, carrier: int, carried: int
+    definition: RuntimeDefinition,
+    state: State,
+    fluent,
+    carrier: int,
+    carried: int,
+    target: int | None = None,
 ) -> bool:
     """Whether a conditional carrying pair fluent's condition holds over a carrier and a
     carried entity in ``state``: every literal has its value, over the roles ``carrier`` and
-    ``carried``, as an effect's condition is judged. A pair fluent without a condition (one
-    that carries always) carries."""
+    ``carried``, as an effect's condition is judged; a direction literal (stage d4, WM.85)
+    reads the move's ``target`` too. A pair fluent without a condition (one that carries
+    always) carries."""
     condition = fluent.carry_condition or ()
     if not condition:
         return True
-    binding = (carrier, carried)
+    if target is None:
+        if any(isinstance(lit, PairLiteral) and TARGET_ROLE in lit.roles for lit in condition):
+            raise WorldError(
+                f"the carry condition of {fluent.label} reads the move's target, which was not "
+                f"given"
+            )
+        target = 0
+    binding = (carrier, carried, target)
     facts = None
     if any(
         not lit.pair and lit.kind == "fluent" and not definition.is_base_fluent(lit.symbol)
@@ -1606,7 +1628,7 @@ def carry_condition_holds(
     statics = static_facts(definition)
     for lit in condition:
         if isinstance(lit, PairLiteral):
-            if not _pair_literal_value(definition, state, lit, CARRY_ROLES, binding):
+            if not _pair_literal_value(definition, state, lit, CARRY_CONDITION_ROLES, binding):
                 return False
             continue
         row = CARRY_ROLES.index(lit.role)
@@ -1643,7 +1665,9 @@ def carry_group_of(
         int(event.binding[0]),
         carrying,
         _carried_partners(definition, state),
-        lambda fluent, x, y: carry_condition_holds(definition, state, fluent, x, y),
+        lambda fluent, x, y: carry_condition_holds(
+            definition, state, fluent, x, y, int(event.binding[1])
+        ),
     )
 
 
@@ -1668,7 +1692,10 @@ def _carry_reads(
             for y in partners(fluent, x):
                 for lit in fluent.carry_condition:
                     if isinstance(lit, PairLiteral):
-                        found.extend(_pair_reads(definition, lit, CARRY_ROLES, (x, y)))
+                        target = int(event.binding[1])
+                        found.extend(
+                            _pair_reads(definition, lit, CARRY_CONDITION_ROLES, (x, y, target))
+                        )
                         continue
                     if lit.kind == "feature":
                         continue

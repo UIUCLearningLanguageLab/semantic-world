@@ -230,8 +230,9 @@ def test_the_event_file_defines_pair_fluents_and_the_world_has_them(
 
 def test_the_pair_streams_come_after_every_earlier_stream(pairs_world: WorldResult) -> None:
     # stage c2b's three streams follow, then stage c3a's and c3b's (test_world_pair_generation.py)
-    # and stage d2's two (test_world_computed.py), stage d3a's one, and stage d3b's two
-    assert STREAM_NAMES[-15:-11] == ("places", "place_event_types", "pair_fluents", "pair_initial")
+    # and stage d2's two (test_world_computed.py), stage d3a's one, stage d3b's two, and stage
+    # d4's world:coordinates
+    assert STREAM_NAMES[-16:-12] == ("places", "place_event_types", "pair_fluents", "pair_initial")
     assert "world:pair_fluents" in pairs_world.stream_seeds
     assert "world:pair_initial" in pairs_world.stream_seeds
 

@@ -301,9 +301,10 @@ def _brute_interferes(
 
 
 def test_the_two_streams_come_after_every_existing_stream(carry: WorldResult) -> None:
-    assert STREAM_NAMES[-3:] == ("links", "carry", "computed_conditions")
+    # stage d4's world:coordinates follows them (test_world_space.py)
+    assert STREAM_NAMES[-4:-1] == ("links", "carry", "computed_conditions")
     seeds = list(WorldStreams(1).seeds())
-    assert seeds[-2:] == ["world:carry", "world:computed_conditions"]
+    assert seeds[-3:-1] == ["world:carry", "world:computed_conditions"]
     assert "world:carry" in carry.stream_seeds
     assert "world:computed_conditions" in carry.stream_seeds
 

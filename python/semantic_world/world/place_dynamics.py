@@ -61,7 +61,14 @@ from semantic_world.taxonomy.config import ConfigError
 from semantic_world.taxonomy.features import FeatureSet
 from semantic_world.taxonomy.rules import MAX_TRIES, _draw
 from semantic_world.world.carry import carry_effects, carry_literals, check_carry_effect
-from semantic_world.world.computed import ComputedFact
+from semantic_world.world.computed import (
+    ADJACENT,
+    FORWARD,
+    HIGHER,
+    LOWER,
+    ComputedFact,
+    via_label,
+)
 from semantic_world.world.computed_literals import (
     ComputedPool,
     random_computed_literal,
@@ -70,9 +77,13 @@ from semantic_world.world.computed_literals import (
 from semantic_world.world.config import Config
 from semantic_world.world.dynamics import (
     ACT_ORIGIN,
+    ADJACENT_ORIGIN,
+    COMPUTED_VIA,
     PAIR_KIND,
     PAIR_SOME,
     PAIR_SOMEOF,
+    SPACE_ORIGINS,
+    VERTICAL_ORIGIN,
     AnyConditionLiteral,
     AnyLiteral,
     ConditionLiteral,
@@ -671,6 +682,20 @@ PLACE_CONDITION_STATS = (
     "condition_replacements_redrawn",
     "condition_replacements_failed",
 )
+PLACE_SPACE_STATS = (
+    "adjacent_draws",
+    "adjacent_added",
+    "vertical_draws",
+    "vertical_added",
+    "vertical_up",
+    "vertical_down",
+    "vertical_dropped",
+)
+"""The counts of the moves' space literals (stage d4, WM.83), added to the dynamics statistics
+only in a world with adjacency: the draws against ``adjacent_share`` and the neighbor literals
+added, the draws against ``vertical_share`` and the vertical literals added (up and down), and
+the vertical literals dropped because a drawn literal of the move already reads the same
+comparison (a duplicate or a contradiction)."""
 """The counts of the computed literals in the place event types' drawn conditions (stage d3b,
 WM.108), added to the dynamics statistics only when ``effects.computed_share`` is positive."""
 """The counts of the computed literal draws of the place event types (stage d2), added to
@@ -1236,16 +1261,143 @@ class _PlaceDrawer:
             and lit.pair_fluent == location
         )
         kept: dict[tuple, AnyLiteral] = {pair_literal_key(fixed, fluent): fixed}
+        # the space literals of stage d4 stay too, and the redrawn literals avoid them
+        space = tuple(
+            lit
+            for lit in et.precondition
+            if isinstance(lit, PairLiteral) and lit.origin in SPACE_ORIGINS
+        )
+        for lit in space:
+            kept[pair_literal_key(lit, self.pair_fluents[lit.pair_fluent])] = lit
         self.draw_literals(rng, kept, et.effects, location)
-        return dataclasses.replace(et, precondition=_ordered_precondition(kept, fixed, fluent))
+        return dataclasses.replace(
+            et, precondition=_ordered_precondition(kept, fixed, fluent, space)
+        )
 
 
 def _ordered_precondition(
-    kept: Mapping[tuple, AnyLiteral], fixed: PairLiteral, fluent
+    kept: Mapping[tuple, AnyLiteral],
+    fixed: PairLiteral,
+    fluent,
+    trailing: Sequence[AnyLiteral] = (),
 ) -> tuple[AnyLiteral, ...]:
-    """The further literals in draw order, then the location literal last."""
+    """The further literals in draw order, then the location literal, then ``trailing`` (the
+    space literals of stage d4, which follow the location literal)."""
     key = pair_literal_key(fixed, fluent)
-    return tuple(lit for k, lit in kept.items() if k != key) + (fixed,)
+    skip = {key} | {
+        pair_literal_key(lit, fluent) for lit in trailing if isinstance(lit, PairLiteral)
+    }
+    return tuple(lit for k, lit in kept.items() if k not in skip) + (fixed,) + tuple(trailing)
+
+
+def vertical_scalars(places: Places) -> tuple[str, ...]:
+    """The place scalars a vertical move may compare on (stage d4, WM.83): height
+    (``PLACECOORDINATE.3``, with three dimensions) and the ordinary place scalars, the two map
+    coordinates left out; a scalar on which every place has one value is left out too, since
+    no move could then go up or down on it. In label order: the ordinary scalars, then
+    height."""
+    space = places.space
+    if space is None:
+        return ()
+    labels = list(places.taxonomy.features.scalar_labels)
+    values = places.taxonomy.instances.scalars.reshape(places.count, -1)
+    found = [label for j, label in enumerate(labels) if np.unique(values[:, j]).size >= 2]
+    if space.height is not None and np.unique(space.coordinates[:, 2]).size >= 2:
+        found.append(space.height)
+    return tuple(found)
+
+
+def with_space_literals(
+    places: Places | None,
+    config: Config,
+    pair_fluents: PairFluents | None,
+    rng: np.random.Generator,
+) -> Places | None:
+    """The places with the space literals of stage d4 (WM.83) appended to every drawn move, in
+    label order, from ``rng`` (``world:coordinates``, after the coordinates): at
+    ``place_event_types.adjacent_share`` the neighbor literal ``VIA.PAIRFL.loc.ADJACENT(agent,
+    patient)`` (origin ``adjacent``), then at ``place_event_types.vertical_share`` a vertical
+    literal (origin ``vertical``): up (``VIA.PAIRFL.loc.LOWER.S(agent, patient)``, the mover's
+    place lower than the target) or down (``HIGHER.S``) with equal chance, ``S`` uniform among
+    ``vertical_scalars``. A vertical literal that reads a comparison a drawn literal of the move
+    already reads (a duplicate or a contradiction) is dropped and counted. The literals follow
+    the location literal; the carry literals (``with_carries``) come after them. A move an
+    event file gave keeps the file's precondition. Nothing is drawn without ``places.space``,
+    without location fluents, or with both shares at 0; the counts go to
+    ``Places.dynamics_stats``."""
+    if places is None or places.space is None or pair_fluents is None:
+        return places
+    if not pair_fluents.locations:
+        return places
+    settings = config.place_event_types
+    assert settings is not None
+    stats = dict(places.dynamics_stats)
+    stats.update(dict.fromkeys(PLACE_SPACE_STATS, 0))
+    scalars = vertical_scalars(places)
+    event_types = []
+    for et in places.event_types:
+        if not et.move or et.explicit:
+            event_types.append(et)
+            continue
+        location = et.location
+        assert location is not None
+        fluent = pair_fluents[location]
+        added: list[PairLiteral] = []
+        stats["adjacent_draws"] += 1
+        if rng.random() < settings.adjacent_share:
+            added.append(
+                PairLiteral(
+                    COMPUTED_VIA,
+                    location,
+                    "agent",
+                    "patient",
+                    True,
+                    ADJACENT_ORIGIN,
+                    via_label(location, FORWARD, ADJACENT),
+                )
+            )
+            stats["adjacent_added"] += 1
+        if scalars:
+            stats["vertical_draws"] += 1
+            if rng.random() < settings.vertical_share:
+                up = bool(rng.integers(2) == 0)
+                scalar = scalars[int(rng.integers(len(scalars)))]
+                relation = f"{LOWER if up else HIGHER}.{scalar}"
+                literal = PairLiteral(
+                    COMPUTED_VIA,
+                    location,
+                    "agent",
+                    "patient",
+                    True,
+                    VERTICAL_ORIGIN,
+                    via_label(location, FORWARD, relation),
+                )
+                taken = {
+                    pair_literal_key(lit, fluent)
+                    for lit in et.precondition
+                    if isinstance(lit, PairLiteral) and lit.pair_fluent == location
+                }
+                reads_same_scalar = any(
+                    isinstance(lit, PairLiteral)
+                    and lit.computed
+                    and lit.fact is not None
+                    and lit.fact.endswith(f".{scalar}")
+                    and lit.fact.startswith(f"VIA.{location}.")
+                    for lit in et.precondition
+                )
+                if pair_literal_key(literal, fluent) in taken or reads_same_scalar:
+                    stats["vertical_dropped"] += 1
+                else:
+                    added.append(literal)
+                    stats["vertical_added"] += 1
+                    stats["vertical_up" if up else "vertical_down"] += 1
+        if not added:
+            event_types.append(et)
+            continue
+        event_types.append(
+            dataclasses.replace(et, precondition=tuple(et.precondition) + tuple(added))
+        )
+    return dataclasses.replace(places, event_types=tuple(event_types), dynamics_stats=stats)
 
 
 def _drawer(
@@ -1357,6 +1509,7 @@ def redraw_place_preconditions(
 __all__ = [
     "PLACE_CONDITION_STATS",
     "PLACE_DYNAMICS_STATS",
+    "PLACE_SPACE_STATS",
     "apply_place_dynamics",
     "check_place_dynamics",
     "draw_place_dynamics",
@@ -1364,5 +1517,7 @@ __all__ = [
     "place_signs",
     "random_place_pair_literal",
     "redraw_place_preconditions",
+    "vertical_scalars",
     "with_endings",
+    "with_space_literals",
 ]

@@ -34,6 +34,11 @@ from typing import Any
 
 ROLES = ("agent", "patient")
 CARRY_ROLES = ("carrier", "carried")
+TARGET_ROLE = "target"
+"""The third role a carry condition may read since stage d4 (WM.85): the move's target place,
+in a direction literal ``VIA.PAIRFL.loc.R(carrier, target)`` (the carrier's place next to,
+lower than, or higher than the target)."""
+CARRY_CONDITION_ROLES = (*CARRY_ROLES, TARGET_ROLE)
 """The roles of a carry condition (stage d3b, WM.85): the condition of conditional carrying is
 about the two entities of a pair of the carrying pair fluent, the one that carries and the one
 carried, not about the roles of the move that reads it."""
@@ -113,7 +118,26 @@ CARRY_ORIGIN = "carry"
 takes the mover's carried entities along, and the literal ``NOT SOME.PAIRFL.k(agent)`` or ``NOT
 SOMEOF.PAIRFL.k(agent)`` of an always-carrying pair fluent, under which a carried entity cannot
 move by itself."""
-ORIGINS = (PROFILE_ORIGIN, MOVE_ORIGIN, ACT_ORIGIN, LINK_ORIGIN, SCOPE_ORIGIN, CARRY_ORIGIN)
+ADJACENT_ORIGIN = "adjacent"
+"""The origin of a move's neighbor literal (stage d4, WM.83): ``VIA.PAIRFL.loc.ADJACENT(agent,
+patient)``, the mover's place next to the target, drawn at ``place_event_types.adjacent_share``
+from ``world:coordinates``."""
+VERTICAL_ORIGIN = "vertical"
+"""The origin of a move's vertical literal (stage d4, WM.83): ``VIA.PAIRFL.loc.LOWER.S(agent,
+patient)`` (up: the mover's place lower than the target on the place scalar ``S``) or
+``VIA.PAIRFL.loc.HIGHER.S(agent, patient)`` (down), drawn at ``place_event_types.vertical_share``
+from ``world:coordinates``."""
+SPACE_ORIGINS = (ADJACENT_ORIGIN, VERTICAL_ORIGIN)
+ORIGINS = (
+    PROFILE_ORIGIN,
+    MOVE_ORIGIN,
+    ACT_ORIGIN,
+    LINK_ORIGIN,
+    SCOPE_ORIGIN,
+    CARRY_ORIGIN,
+    ADJACENT_ORIGIN,
+    VERTICAL_ORIGIN,
+)
 ENDING_KIND = "ending"
 """The kind of an automatic ending in an effect record (stage d3): an effect that ends pairs
 the event does not name."""

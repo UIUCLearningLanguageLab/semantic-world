@@ -38,14 +38,25 @@ from typing import TYPE_CHECKING, Any
 
 from semantic_world.world.carry import carry_stats
 from semantic_world.world.computed import BUILT_FORMS, ComputedFact
-from semantic_world.world.dynamics import COMPUTED_KINDS
+from semantic_world.world.dynamics import (
+    ADJACENT_ORIGIN,
+    COMPUTED_KINDS,
+    SPACE_ORIGINS,
+    VERTICAL_ORIGIN,
+    PairLiteral,
+)
 from semantic_world.world.event_types import EventTypes
 from semantic_world.world.fluents import Fluents
 from semantic_world.world.history import History
 from semantic_world.world.links import Links
 from semantic_world.world.numeric import NumericFluents
 from semantic_world.world.pair_fluents import PairFluents
-from semantic_world.world.place_dynamics import PLACE_COMPUTED_STATS, PLACE_CONDITION_STATS
+from semantic_world.world.place_dynamics import (
+    PLACE_COMPUTED_STATS,
+    PLACE_CONDITION_STATS,
+    PLACE_SPACE_STATS,
+    vertical_scalars,
+)
 from semantic_world.world.places import Places, places_stats
 from semantic_world.world.planning_graph import Reachability
 from semantic_world.world.roles import roles_summary
@@ -145,6 +156,7 @@ def episode_stats(
     place_kinds: Mapping[str, str | None] | None = None,
     links_present: bool = False,
     carrying_present: bool = False,
+    move_space: Mapping[str, tuple[str, ...]] | None = None,
 ) -> dict[str, Any]:
     """The statistics of a set of histories with legal counts recorded: per event type, the share
     of steps with a legal binding and the share at which it occurred; the mean number of changes
@@ -158,7 +170,10 @@ def episode_stats(
     ``links_present`` (stage d3a) also the pairs the automatic endings of the moves ended per
     move (``ending_changes_per_move``) and the pair changes by cause; with ``carrying_present``
     (stage d3b) also the carried changes of place per move (``carried_changes_per_move``) and
-    the share of moves that carried someone (``moves_carrying_share``)."""
+    the share of moves that carried someone (``moves_carrying_share``). With ``move_space``
+    (stage d4: for each move, which of ``adjacent``, ``up``, and ``down`` its space literals
+    require) also the ``space`` block: the moves that went to a neighbor, up, and down, as
+    counts and as shares of the moves."""
     steps = [step for history in histories for step in history.steps]
     total = len(steps)
     legal_steps = dict.fromkeys(event_types, 0)
@@ -214,7 +229,7 @@ def episode_stats(
             )
             pairs["carried_changes_per_move"] = round(carried_adds / moves, 6) if moves else 0.0
             pairs["moves_carrying_share"] = round(carrying_moves / moves, 6) if moves else 0.0
-    shares: dict[str, float] = {}
+    shares: dict[str, Any] = {}
     if place_kinds is not None:
         moves = sum(1 for e in events if place_kinds.get(e.type) == "move")
         acts = sum(1 for e in events if place_kinds.get(e.type) == "act")
@@ -224,6 +239,20 @@ def episode_stats(
             "act_share": _share(acts, len(events)),
             "two_place_share_entities": _share(between, len(events)),
         }
+        if move_space is not None:
+            counts = {
+                kind: sum(1 for e in events if kind in move_space.get(e.type, ()))
+                for kind in ("adjacent", "up", "down")
+            }
+            shares["space"] = {
+                "moves": moves,
+                "moves_to_neighbors": counts["adjacent"],
+                "moves_up": counts["up"],
+                "moves_down": counts["down"],
+                "moves_to_neighbors_share": _share(counts["adjacent"], moves),
+                "moves_up_share": _share(counts["up"], moves),
+                "moves_down_share": _share(counts["down"], moves),
+            }
     return {
         "count": len(histories),
         "steps": total,
@@ -251,6 +280,112 @@ def episode_stats(
             for label, reason in reasons.items()
         ],
     }
+
+
+def move_directions(precondition: Sequence[Any]) -> tuple[str, ...]:
+    """Which directions a move's space literals require (stage d4): ``adjacent`` for the
+    neighbor literal, ``up`` for a vertical literal over ``LOWER`` (the mover's place lower
+    than the target), ``down`` for one over ``HIGHER``."""
+    found: list[str] = []
+    for lit in precondition:
+        if not isinstance(lit, PairLiteral) or lit.origin not in SPACE_ORIGINS:
+            continue
+        if lit.origin == ADJACENT_ORIGIN:
+            found.append("adjacent")
+        elif lit.fact is not None and ".LOWER." in lit.fact:
+            found.append("up")
+        else:
+            found.append("down")
+    return tuple(found)
+
+
+def space_stats(
+    places: Places | None,
+    pair_fluents: PairFluents | None,
+    episodes: Mapping[str, Any] | None,
+    event_types: EventTypes | None = None,
+) -> dict[str, Any] | None:
+    """The ``space`` block of ``world_stats.yaml`` (stage d4, WM.83, WM.98), or None without
+    coordinates: the dimensions and the coordinate labels, the distance in effect and its
+    setting, the adjacency degree of each place with its mean, the components and the islands
+    (places without a neighbor), the expected distance between two places of one leaf
+    category and between two places of different superordinates from the configured spreads
+    beside the means of the drawn coordinates, the moves with a neighbor literal and with a
+    vertical literal (up and down, and by scalar), the draws (``PLACE_SPACE_STATS``), the
+    two-place event types that require ``PARTNERS.PAIRFL.loc.ADJACENT`` (the quota and the
+    ``partners`` kind together), and from the statistics episodes the moves to neighbors, up,
+    and down."""
+    if places is None or places.space is None:
+        return None
+    from semantic_world.world.space import expected_distances, mean_distances
+
+    space = places.space
+    degrees = space.degrees
+    labels = places.labels
+    moves = [et for et in places.moves if et.performable]
+    adjacent = [
+        et.label
+        for et in moves
+        if any(isinstance(x, PairLiteral) and x.origin == ADJACENT_ORIGIN for x in et.precondition)
+    ]
+    vertical: dict[str, dict[str, Any]] = {}
+    for et in moves:
+        for lit in et.precondition:
+            if isinstance(lit, PairLiteral) and lit.origin == VERTICAL_ORIGIN and lit.fact:
+                up = ".LOWER." in lit.fact
+                scalar = lit.fact.split(".LOWER." if up else ".HIGHER.")[1]
+                vertical[et.label] = {"direction": "up" if up else "down", "scalar": scalar}
+    by_scalar: dict[str, int] = {}
+    for entry in vertical.values():
+        by_scalar[entry["scalar"]] = by_scalar.get(entry["scalar"], 0) + 1
+    expected = expected_distances(places.taxonomy, space.config)
+    observed = mean_distances(space, places.taxonomy)
+    block: dict[str, Any] = {
+        "dimensions": space.dimensions,
+        "coordinates": list(space.labels),
+        "distance": space.distance,
+        "distance_setting": space.config.distance,
+        "category_spread": space.config.category_spread,
+        "place_spread": space.config.place_spread,
+        "degrees": {label: int(d) for label, d in zip(labels, degrees, strict=True)},
+        "mean_degree": round(float(degrees.mean()), 6) if len(degrees) else 0.0,
+        "components": len(space.components),
+        "connected": space.connected,
+        "islands": [labels[i] for i in space.islands],
+        "expected_distance": {k: round(v, 6) for k, v in expected.items()},
+        "mean_distance": {k: (round(v, 6) if v == v else None) for k, v in observed.items()},
+        "vertical_scalars": list(vertical_scalars(places)),
+        "moves": len(moves),
+        "moves_to_neighbors": len(adjacent),
+        "moves_to_neighbors_labels": adjacent,
+        "moves_vertical": len(vertical),
+        "moves_up": sum(1 for v in vertical.values() if v["direction"] == "up"),
+        "moves_down": sum(1 for v in vertical.values() if v["direction"] == "down"),
+        "moves_vertical_by_scalar": dict(sorted(by_scalar.items())),
+        "moves_vertical_labels": vertical,
+        "draws": {k: places.dynamics_stats.get(k, 0) for k in PLACE_SPACE_STATS},
+    }
+    if event_types is not None:
+        requiring = [
+            et.label
+            for et in event_types.leaves
+            if et.arity == 2
+            and any(
+                isinstance(x, PairLiteral)
+                and x.computed
+                and x.fact is not None
+                and x.fact.startswith("PARTNERS.")
+                and x.fact.endswith(".PLACERELATION.ADJACENT")
+                for x in et.precondition
+            )
+        ]
+        block["two_place_requiring_adjacent"] = len(requiring)
+        block["two_place_requiring_adjacent_labels"] = requiring
+        block["adjacent_rules_added"] = len(event_types.adjacent_quota)
+        block["adjacent_rules_short"] = event_types.pair_stats.get("adjacent_rules_short", 0)
+    if episodes is not None and isinstance(episodes.get("space"), dict):
+        block["episodes"] = dict(episodes["space"])
+    return block
 
 
 def relation_stats(statics: StaticWorld) -> dict[str, Any] | None:
@@ -785,6 +920,11 @@ def world_stats(
         **(
             {"links": link_stats(links, event_types, places, link_draws)}
             if links is not None and len(links)
+            else {}
+        ),
+        **(
+            {"space": space_block}
+            if (space_block := space_stats(places, pair_fluents, episodes, event_types)) is not None
             else {}
         ),
         **(

@@ -117,7 +117,13 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
     # (world:computed_conditions, WM.108), on in tiny_full and default_full alone until stage d7
     "carry_off": {"pair_fluents": {"carry": {"conditional_share": 0}}},
     "computed_conditions_off": {"event_types": {"effects": {"computed_share": 0}}},
+    # stage d4: the places in space (world:coordinates), on in tiny_full and default_full alone
+    # until stage d7; with places.space null no coordinate is drawn, no move gets a space
+    # literal, and the partners kind, the adjacent_rules quota, and the direction kind read
+    # nothing
+    "space_off": {"places": {"space": None}},
     "phase_d_off": {
+        "places": {"space": None},
         "pair_fluents": {
             "backward_functional_rate": 0,
             "with_share": 0,
@@ -159,7 +165,9 @@ them in ``phase_d_off`` too. Stage d3b adds the carry modes (``carry_off``: with
 share at 0 nothing is drawn from ``world:carry``) and the computed literals in drawn conditions
 (``computed_conditions_off``: with the effects' computed share at 0 nothing is drawn from
 ``world:computed_conditions``), each of which alone off gives the world of stage d3a with the
-other on, and both in ``phase_d_off``."""
+other on, and both in ``phase_d_off``. Stage d4 adds the places in space (``space_off``: with
+``places.space`` null nothing is drawn from ``world:coordinates``, so ``tiny_full`` and
+``default_full`` are the worlds of stage d3b) and puts it in ``phase_d_off`` too."""
 
 _MARKER = re.compile(
     r"<!--figure:(?P<key>[A-Za-z0-9_.]+)(?:\|(?P<format>[^>]*?))?-->(?P<text>.*?)<!--/figure-->",
@@ -435,6 +443,12 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
         # numbers, not the pair fluents' entries
         figures["carry"] = json.loads(
             json.dumps({k: v for k, v in stats["carry"].items() if k != "fluents"})
+        )
+    if stats.get("space"):
+        # the places in space of stage d4, only in a world with coordinates: the summary
+        # numbers, not the label lists
+        figures["space"] = json.loads(
+            json.dumps({k: v for k, v in stats["space"].items() if not k.endswith("labels")})
         )
     # the reachability, dependency, and role analyses of stage d2 run in every world
     figures["reachability"] = json.loads(json.dumps(stats["reachability"]))
