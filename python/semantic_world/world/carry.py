@@ -50,8 +50,10 @@ from semantic_world.world.computed_literals import ComputedPool, random_computed
 from semantic_world.world.dynamics import (
     CARRY_ORIGIN,
     CARRY_ROLES,
+    COMPUTED_VIA,
     PAIR_SOME,
     PAIR_SOMEOF,
+    TARGET_ROLE,
     AnyConditionLiteral,
     ConditionLiteral,
     Effect,
@@ -418,6 +420,8 @@ def draw_carry_conditions(
     pool: ComputedPool | None,
     adds: set[str],
     deletes: set[str],
+    direction_rng: np.random.Generator | None = None,
+    direction_pool: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[PairFluents, dict[str, int]]:
     """The pair fluents with a condition drawn from ``rng`` (``world:carry``) for every
     conditional carrying pair fluent that has none, in label order, as an effect's condition
@@ -432,7 +436,16 @@ def draw_carry_conditions(
     ``computed_rng`` (the part ``world:computed_conditions:carry``), so that with the share at 0
     nothing is read; a computed literal whose static side is fixed, whose pair side cannot
     hold, or that names what another literal names is drawn again, up to ``MAX_TRIES`` times,
-    and the drawn literal kept when none fits (Jon's ruling WM.127). Returns the pair fluents
+    and the drawn literal kept when none fits (Jon's ruling WM.127). Then, in a world with
+    adjacency (stage d4, WM.85), each literal is replaced at the ``direction`` kind's share of
+    the condition kinds' weights by a direction literal ``VIA.PAIRFL.loc.R(carrier, target)``
+    over the carrier and the move's target (the carrier's place next to the target, or lower
+    or higher than it on a place scalar), ``R`` uniform over ``direction_pool`` (the fact
+    labels by location fluent, the scope's, less the facts every move fixes itself,
+    ``direction_facts``) and its polarity uniform, from ``direction_rng``
+    (the part ``world:coordinates:carry``), so that with no adjacency nothing is read; a
+    direction literal that names what another literal names is drawn again, up to
+    ``MAX_TRIES`` times, and the drawn literal kept when none fits. Returns the pair fluents
     and the counts of the draws."""
     stats = {
         "conditions_drawn": 0,
@@ -443,6 +456,14 @@ def draw_carry_conditions(
         "computed_replacements_redrawn": 0,
         "computed_replacements_failed": 0,
     }
+    if direction_rng is not None and direction_pool:
+        stats.update(
+            {
+                "direction_replacement_draws": 0,
+                "direction_replacements": 0,
+                "direction_replacements_failed": 0,
+            }
+        )
     wanted = [
         f
         for f in carrying_fluents(pair_fluents, links)
@@ -467,6 +488,12 @@ def draw_carry_conditions(
         if weight > 0 and pools.get(kind)
     }
     share = float(getattr(effects_config, "computed_share", 0.0))
+    direction_weight = float(effects_config.condition_kinds.get("direction", 0.0))
+    direction_share = (
+        direction_weight / (sum(weights.values()) + direction_weight)
+        if direction_rng is not None and direction_pool and direction_weight > 0 and weights
+        else 0.0
+    )
     fluents = list(pair_fluents)
     for fluent in wanted:
         condition = None
@@ -507,6 +534,14 @@ def draw_carry_conditions(
                 numeric_achievable,
                 stats,
             )
+        if condition is not None and direction_share > 0:
+            scope = scope_of(fluent.label, links)
+            assert direction_rng is not None and direction_pool is not None
+            facts = direction_pool.get(scope.location, ()) if scope is not None else ()
+            if facts and scope is not None:
+                condition = _replace_direction_literals(
+                    condition, direction_rng, scope.location, facts, direction_share, stats
+                )
         if condition is None:
             stats["conditions_failed"] += 1
             continue
@@ -555,6 +590,93 @@ def _replace_carry_literals(
         else:
             stats["computed_replacements_failed"] += 1
     return tuple(literals)
+
+
+def _replace_direction_literals(
+    condition: tuple[AnyConditionLiteral, ...],
+    rng: np.random.Generator,
+    location: str,
+    facts: Sequence[str],
+    share: float,
+    stats: dict[str, int],
+) -> tuple[AnyConditionLiteral, ...]:
+    """The accepted carry condition with each literal replaced at ``share`` by a direction
+    literal (stage d4, WM.85) over the carrier and the move's target: ``VIA.<location>.R
+    (carrier, target)`` with ``R`` uniform among ``facts`` and the polarity uniform; one that
+    names what another literal names is drawn again, up to ``MAX_TRIES`` times, and the drawn
+    literal kept when none fits."""
+    literals = list(condition)
+    for i in range(len(literals)):
+        stats["direction_replacement_draws"] += 1
+        if rng.random() >= share:
+            continue
+        replaced = False
+        for _ in range(MAX_TRIES):
+            fact = facts[int(rng.integers(len(facts)))]
+            value = bool(rng.integers(2))
+            candidate = PairLiteral(
+                COMPUTED_VIA, location, CARRY_ROLES[0], TARGET_ROLE, value, None, fact
+            )
+            keys = {
+                (lit.role, lit.symbol)
+                if isinstance(lit, ConditionLiteral)
+                else (lit.first, lit.key)
+                for j, lit in enumerate(literals)
+                if j != i
+            }
+            if (candidate.first, candidate.key) not in keys:
+                literals[i] = candidate
+                replaced = True
+                break
+        if replaced:
+            stats["direction_replacements"] += 1
+        else:
+            stats["direction_replacements_failed"] += 1
+    return tuple(literals)
+
+
+def direction_facts(places, pair_fluents: PairFluents) -> dict[str, list[str]]:
+    """The direction facts a carry condition may read (stage d4), by location fluent: the
+    neighbor fact ``VIA.PAIRFL.loc.ADJACENT`` and the vertical facts ``VIA.PAIRFL.loc.LOWER.S``
+    and ``HIGHER.S`` over the vertical scalars of the world, less the facts every move on the
+    location fluent fixes itself (Jon's ruling WM.130 on stage d4's question 3: a condition
+    reading one would always hold or never hold, the principle of WM.68): a move's literal on a
+    fact fixes it, and a positive literal on ``LOWER.S`` or ``HIGHER.S`` fixes the other too.
+    So adjacency is offered only when some move does not require it, and the vertical facts
+    only when some move does not climb that way. Empty without adjacency, and empty for a
+    location fluent without moves."""
+    from semantic_world.world.computed import ADJACENT, FORWARD, HIGHER, LOWER, via_label
+    from semantic_world.world.place_dynamics import vertical_scalars
+
+    if places is None or places.space is None:
+        return {}
+    found: dict[str, list[str]] = {}
+    for fluent in pair_fluents.locations:
+        labels = [via_label(fluent.label, FORWARD, ADJACENT)]
+        for scalar in vertical_scalars(places):
+            labels.append(via_label(fluent.label, FORWARD, f"{LOWER}.{scalar}"))
+            labels.append(via_label(fluent.label, FORWARD, f"{HIGHER}.{scalar}"))
+        moves = [et for et in places.moves if et.location == fluent.label]
+        if not moves:
+            found[fluent.label] = []
+            continue
+        fixed_by_every_move = set(labels)
+        for et in moves:
+            fixed: set[str] = set()
+            for lit in et.precondition:
+                if not (isinstance(lit, PairLiteral) and lit.computed and lit.fact):
+                    continue
+                if lit.pair_fluent != fluent.label or lit.first != "agent":
+                    continue
+                fixed.add(lit.fact)
+                if lit.value:
+                    converse = ((f".{LOWER}.", f".{HIGHER}."), (f".{HIGHER}.", f".{LOWER}."))
+                    for one, other in converse:
+                        if one in lit.fact:
+                            fixed.add(lit.fact.replace(one, other, 1))
+            fixed_by_every_move &= fixed
+        found[fluent.label] = [label for label in labels if label not in fixed_by_every_move]
+    return found
 
 
 def _computed_ok(
@@ -670,6 +792,7 @@ __all__ = [
     "CARRIED_CAUSE",
     "CARRY_PART",
     "CARRY_ROLE_SORTS",
+    "direction_facts",
     "CARRY_STREAM",
     "COMPUTED_CONDITIONS_STREAM",
     "PLACES_PART",

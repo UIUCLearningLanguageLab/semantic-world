@@ -37,7 +37,7 @@ import polars as pl
 
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.taxonomy.rules import _draw
-from semantic_world.world.dynamics import CARRY_ROLES
+from semantic_world.world.dynamics import CARRY_ROLES, COMPUTED_VIA, TARGET_ROLE
 from semantic_world.world.errors import WorldError
 from semantic_world.world.sorts import ENTITY_SORT, PLACE_SORT, SIGNATURE_KEY
 
@@ -154,10 +154,20 @@ class PairFluent:
                 raise WorldError(f"{self.label}: a carry condition has at least one literal")
             for literal in self.carry_condition or ():
                 roles = {literal.role, getattr(literal, "second", None)} - {None}
-                if not roles <= set(CARRY_ROLES):
+                # a direction literal of stage d4 (VIA.PAIRFL.loc.R(carrier, target)) reads
+                # the move's target too
+                allowed = set(CARRY_ROLES)
+                if getattr(literal, "kind", None) == COMPUTED_VIA:
+                    allowed.add(TARGET_ROLE)
+                if not roles <= allowed:
                     raise WorldError(
                         f"{self.label}: the carry condition literal {literal.text} names a role "
                         f"that is not carrier or carried"
+                        + (
+                            " (or the target of a direction literal)"
+                            if TARGET_ROLE in roles
+                            else ""
+                        )
                     )
         elif self.carrier is not None or self.carry_condition is not None:
             raise WorldError(f"{self.label}: a carrier or a carry condition without a carry mode")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -538,6 +539,10 @@ def test_quiescence_ends_an_episode() -> None:
         "PAIRFL.9",
         "LINK.4",
         "LINK.5",
+        # stage d4: step (PLACEEVENTTYPE.5) and wave (EVENTTYPE2.16) read the location fluent
+        # through the adjacency facts, which go with it
+        "PLACEEVENTTYPE.5",
+        "EVENTTYPE2.16",
     }
     record["symbols"] = [
         s
@@ -587,7 +592,10 @@ def test_scene_settings_defaults_and_corpus_file(tiny: WorldResult) -> None:
     definition = tiny.definition.runtime()
     defaults = EpisodeSettings()
     from_corpus = load_scene_settings("data/corpus/default.yaml", definition)
-    assert from_corpus == defaults
+    # stage d4: the code's extra_places is None (the neighbors in a world with adjacency, 1
+    # otherwise), and the corpus file keeps 1 until the corpus runs on worlds in space
+    assert defaults.extra_places is None
+    assert from_corpus == dataclasses.replace(defaults, extra_places=1)
     assert defaults.resolved()["event_type_weights"] == "uniform"
     settings = read_scene_settings(
         {

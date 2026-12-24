@@ -11,7 +11,13 @@
 # between pair fluents (pair_fluents.links, WM.82), drawn from world:links. Stage d3b adds the
 # carry modes of the scoped pair fluents (pair_fluents.carry, WM.85), drawn from world:carry, and
 # the computed literals in drawn conditions (event_types.effects.computed_share, WM.108), drawn
-# from world:computed_conditions.
+# from world:computed_conditions. Stage d4 adds the places in space (places.space, WM.83): three
+# coordinates drawn from world:coordinates by the place tree, adjacency at the distance that just
+# connects the places, the neighbor literal on every drawn move (place_event_types.adjacent_share)
+# and a vertical literal on a share of them (vertical_share: up or down on height or an ordinary
+# place scalar), the partners kind among the pair literal kinds (PARTNERS.PAIRFL.loc.PLACERELATION
+# .ADJACENT, WM.98) with the quota pair_fluents.adjacent_rules, and the direction kind among the
+# condition kinds, which the carry conditions alone read (WM.85).
 
 name: default_full
 seed: 1
@@ -55,7 +61,7 @@ event_types:
     roles: {agent: 0.4, patient: 0.6}
     conditional_share: 0.2
     condition_literals: {1: 0.7, 2: 0.3}
-    condition_kinds: {feature: 0.4, fluent: 0.4, numeric: 0.2, pair: 0.2}
+    condition_kinds: {feature: 0.4, fluent: 0.4, numeric: 0.2, pair: 0.2, direction: 0.2}   # direction (stage d4, WM.85): read by the carry conditions alone, a literal over the carrier's place and the move's target (next to it, or lower or higher on a place scalar), from world:coordinates
     computed_share: 0.1                       # the share of drawn condition literals replaced by a computed literal (stage d3b, WM.108), after the other draws of the literal; the carry conditions share the draw
     numeric_share: 0.3
     numeric_amounts: [0.1, 0.5]
@@ -65,6 +71,7 @@ event_types:
 places:
   taxonomy: {config: data/taxonomy/places_default.yaml, seed: null}
   habitat_strength: 2
+  space: {dimensions: 3, distance: connect, category_spread: 1.0, place_spread: 0.25}   # the places in space (stage d4, WM.83): PLACECOORDINATE.1 to 3 drawn from world:coordinates by the place tree (a category's mean at category_spread over its parent's, halved per level; a place at place_spread over its leaf's mean), and adjacency at the distance that just connects the places (connect) or at a fixed distance
 
 place_event_types:
   count: 4
@@ -73,6 +80,9 @@ place_event_types:
   constraint_families: {agent: 1, patient: 1, cross: 1, key_lock: 1}
   rules: {}
   density: [0.05, 0.5]
+  adjacent_share: 1.0                         # the share of drawn moves that need the mover's place next to the target (stage d4): the neighbor literal VIA.PAIRFL.loc.PLACERELATION.ADJACENT(agent, patient) after the compiled literal
+  vertical_share: 0.25                        # the share of drawn moves that go up or down (stage d4): a vertical literal VIA.PAIRFL.loc.LOWER.S or HIGHER.S over height (PLACECOORDINATE.3) or an ordinary place scalar, never the two map coordinates
+  vertical_rules: 1                          # the quota of drawn moves that must go up or down (the stage d4 follow-up, WM.131): drawn as same_rules and adjacent_rules are, from the part world:coordinates:vertical_rules, after the share draws; 0 by default
 
 pair_fluents:
   count: 4
@@ -81,13 +91,14 @@ pair_fluents:
   functional_rate: 0.25
   backward_functional_rate: 0.25              # the probability that a pair fluent that is not symmetric is backward functional (stage d2, WM.80)
   initial_rates: [0.0, 0.05, 0.2]
-  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3}
+  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3, partners: 0.05}   # partners (stage d4, WM.98): a two-place event type's pair literal replaced by PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT, the two at neighboring places, from world:coordinates
   same_rules: 2
   derived_rules: 1
   rule_weight: 1.0
   with_share: 1.0                             # the share of derived rules one input of which is replaced by a form-2 computed literal (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F), by a second draw from world:with_rules after the effects, over pair fluents that can hold (stage d2 follow-up, WM.109 and WM.110)
   links: {scope_share: 0.5, inclusions: 1, exclusions: 1}   # the links between pair fluents (stage d3a, WM.82): each pair fluent between entities is scoped with probability scope_share, then one inclusion and one exclusion are drawn among them, from world:links
   carry: {conditional_share: 0.25}            # the carry modes (stage d3b, WM.85): each scoped pair fluent between entities that is not symmetric carries conditionally with this probability, from world:carry, else never
+  adjacent_rules: 1                           # the quota of two-place event types that need PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT, the two at neighboring places (stage d4, WM.98), drawn from world:coordinates as same_rules draws
   fluents: {}
 
 analysis:

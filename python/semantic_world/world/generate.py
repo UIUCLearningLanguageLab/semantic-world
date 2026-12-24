@@ -26,6 +26,7 @@ from semantic_world.world.carry import (
     CARRY_PART,
     COMPUTED_CONDITIONS_STREAM,
     PLACES_PART,
+    direction_facts,
     draw_carry_conditions,
     draw_carry_modes,
     never_conditional_without_condition,
@@ -84,6 +85,7 @@ from semantic_world.world.place_dynamics import (
     place_signs,
     redraw_place_preconditions,
     with_endings,
+    with_space_literals,
 )
 from semantic_world.world.places import (
     PLACE_CAPACITIES_FILE,
@@ -107,9 +109,15 @@ from semantic_world.world.relation_stats import (
 )
 from semantic_world.world.roles import ROLES_FILE, role_rows, roles_frame
 from semantic_world.world.sorts import ENTITY_SORT
+from semantic_world.world.space import ADJACENCY_FILE, adjacency_frame
 from semantic_world.world.statics import StaticWorld, build_statics
-from semantic_world.world.stats import episode_stats, world_stats
+from semantic_world.world.stats import episode_stats, move_directions, world_stats
 from semantic_world.world.streams import WorldStreams
+
+COORDINATES_STREAM = "coordinates"
+VERTICAL_RULES_PART = "vertical_rules"
+"""The part of ``world:coordinates`` the quota ``place_event_types.vertical_rules`` draws from
+(stage d4 follow-up, WM.131)."""
 
 TAXONOMY_DIR = "taxonomy"
 STATS_FILE = "world_stats.yaml"
@@ -171,13 +179,22 @@ class WorldResult:
             STATIC_FEATURES_FILE: static_features_frame(self.taxonomy),
             CAPACITIES_FILE: capacities_frame(self.statics, places),
             CAPACITY_ROLES_FILE: capacity_roles_frame(self.statics),
-            COMPARISON_CLASSES_FILE: comparison_classes_frame(self.taxonomy, place_taxonomy),
+            COMPARISON_CLASSES_FILE: comparison_classes_frame(
+                self.taxonomy,
+                place_taxonomy,
+                (places.space.labels, places.space.coordinates)
+                if places is not None and places.space is not None
+                else None,
+            ),
         }
         relation_stats = self.statics.relation_stats
         if relation_stats is not None:
             frames.update(relation_stats.frames())
         if places is not None:
             frames[PLACE_CAPACITIES_FILE] = place_capacities_frame(places)
+            if places.space is not None:
+                # the adjacency relation (stage d4)
+                frames[ADJACENCY_FILE] = adjacency_frame(places.space, places.labels)
             with_density = (
                 self.statics.relations is not None
                 and self.statics.relations.event_type_density is not None
@@ -404,6 +421,15 @@ def define(config: Config) -> WorldResult:
     # the automatic endings of the moves (stage d3a, WM.82): a move ends the mover's pairs of
     # every pair fluent scoped on its location fluent
     places = with_endings(places, links, facts)
+    # the space literals of the moves (stage d4, WM.83): the neighbor literal at adjacent_share
+    # and the vertical literal at vertical_share, from world:coordinates after the coordinates
+    places = with_space_literals(
+        places,
+        config,
+        pair_fluents,
+        streams.coordinates,
+        streams.part(COORDINATES_STREAM, VERTICAL_RULES_PART),
+    )
     # the carry conditions (stage d3b, WM.85), drawn from world:carry once every effect of the
     # world is known, and the carry effects and literals of the moves
     pair_fluents, carry_condition_draws = _carry_conditions(
@@ -630,6 +656,9 @@ def _carry_conditions(
         f.label: taxonomy.instances.values[:, f.position].astype(bool)
         for f in taxonomy.features.features
     }
+    # the direction literals of stage d4 (WM.85), from the part world:coordinates:carry, in a
+    # world with adjacency
+    directions = direction_facts(places, pair_fluents)
     found, draws = draw_carry_conditions(
         pair_fluents,
         links,
@@ -646,6 +675,8 @@ def _carry_conditions(
         pool,
         adds,
         deletes,
+        streams.part(COORDINATES_STREAM, CARRY_PART) if directions else None,
+        directions,
     )
     missing = never_conditional_without_condition(found)
     if missing:
@@ -813,6 +844,16 @@ def statistics_episodes(
         if runtime.has_location_fluents
         else None
     )
+    # the moves' space literals (stage d4): which moves go to a neighbor, up, or down
+    move_space = (
+        {
+            et.label: move_directions(et.precondition)
+            for et in runtime.event_types
+            if et.place and et.performable and et.place_kind == "move"
+        }
+        if runtime.space is not None
+        else None
+    )
     return episode_stats(
         histories,
         generator.performable,
@@ -821,6 +862,7 @@ def statistics_episodes(
         place_kinds,
         bool(definition.links),
         any(f.carries for f in runtime.pair_fluents),
+        move_space,
     )
 
 

@@ -52,6 +52,7 @@ from semantic_world.common.boolean import TruthTable
 from semantic_world.taxonomy.rules import Rule, Threshold, input_key
 from semantic_world.world.carry import check_carry, never_conditional_without_condition
 from semantic_world.world.computed import (
+    ADJACENT,
     COMPUTED_KIND,
     PARTNER_WITH,
     ComputedFact,
@@ -69,6 +70,7 @@ from semantic_world.world.constraints import (
 from semantic_world.world.dynamics import (
     CARRY_KIND,
     CARRY_ORIGIN,
+    CARRY_ROLES,
     COMPUTED_KINDS,
     COMPUTED_PARTNERS,
     COMPUTED_VIA,
@@ -81,6 +83,7 @@ from semantic_world.world.dynamics import (
     PAIR_SOME,
     PAIR_SOMEOF,
     ROLES,
+    TARGET_ROLE,
     TWO_ARGUMENT_KINDS,
     ConditionLiteral,
     Effect,
@@ -143,6 +146,7 @@ from semantic_world.world.sorts import (
     Sorts,
     world_sorts,
 )
+from semantic_world.world.space import COORDINATE_KIND
 from semantic_world.world.statics import StaticWorld
 
 DEFINITION_FILE = "definition.json"
@@ -251,12 +255,18 @@ def world_sort_tables(
     statics: StaticWorld, places: Places | None
 ) -> tuple[dict[str, str], dict[str, str]]:
     """The sorts of the world's scalars and of its static Boolean features, by label (stage
-    d2): what ``fact_from_label`` checks a computed fact's relation and feature against."""
+    d2): what ``fact_from_label`` checks a computed fact's relation and feature against. The
+    scalar table holds the coordinates (stage d4) after the place scalars, and
+    ``PLACERELATION.ADJACENT`` when the world has coordinates."""
     scalar_sorts = {label: ENTITY_SORT for label in statics.taxonomy.features.scalar_labels}
     feature_sorts = {f.label: ENTITY_SORT for f in statics.taxonomy.features.features}
     if places is not None:
-        scalar_sorts.update({label: PLACE_SORT for label in places.taxonomy.features.scalar_labels})
+        scalar_sorts.update({label: PLACE_SORT for label in places.scalar_labels})
         feature_sorts.update({f.label: PLACE_SORT for f in places.taxonomy.features.features})
+        if places.space is not None:
+            # the adjacency relation (stage d4), listed under its own label with the sort of
+            # its arguments, which is how parse_relation learns that the world has it
+            scalar_sorts[ADJACENT] = PLACE_SORT
     return scalar_sorts, feature_sorts
 
 
@@ -265,6 +275,57 @@ def spatial_identity(block: Mapping[str, Any]) -> str:
     import hashlib
 
     return hashlib.sha256(canonical_json(dict(block)).encode("utf-8")).hexdigest()
+
+
+def check_space_block(block: Any, coordinates: Sequence[str], has_places: bool) -> dict[str, Any]:
+    """The form of a ``space`` block (stage d4): ``dimensions`` (2 or 3), ``coordinates`` (the
+    labels of the coordinate symbols, in order), ``distance`` (the positive distance in
+    effect), ``distance_setting`` (``connect`` or the fixed number), and ``relation``
+    (``PLACERELATION.ADJACENT``)."""
+    if not isinstance(block, Mapping):
+        raise DefinitionError("the space block is not a mapping")
+    if not has_places:
+        raise DefinitionError("the definition has a space block but no places")
+    expected = {"dimensions", "coordinates", "distance", "distance_setting", "relation"}
+    if set(block) != expected:
+        raise DefinitionError(
+            f"the space block has the keys {sorted(block)}; it has exactly {sorted(expected)}"
+        )
+    dimensions = block["dimensions"]
+    if dimensions not in (2, 3) or isinstance(dimensions, bool):
+        raise DefinitionError(f"the space block has {dimensions!r} dimensions; 2 or 3 are defined")
+    if list(block["coordinates"]) != list(coordinates) or len(coordinates) != dimensions:
+        raise DefinitionError(
+            f"the space block lists the coordinates {list(block['coordinates'])}, and the "
+            f"symbols declare {list(coordinates)} for {dimensions} dimensions"
+        )
+    distance = block["distance"]
+    if isinstance(distance, bool) or not isinstance(distance, (int, float)) or distance <= 0:
+        raise DefinitionError(
+            f"the space block's distance is {distance!r}; it is a positive number"
+        )
+    setting = block["distance_setting"]
+    if setting != "connect" and (
+        isinstance(setting, bool) or not isinstance(setting, (int, float)) or setting <= 0
+    ):
+        raise DefinitionError(
+            f"the space block's distance_setting is {setting!r}; it is connect or a positive number"
+        )
+    if setting != "connect" and float(setting) != float(distance):
+        raise DefinitionError(
+            f"the space block fixes the distance {setting!r} but reports {distance!r} in effect"
+        )
+    if block["relation"] != ADJACENT:
+        raise DefinitionError(
+            f"the space block's relation is {block['relation']!r}; it is {ADJACENT}"
+        )
+    return {
+        "dimensions": int(dimensions),
+        "coordinates": [str(c) for c in block["coordinates"]],
+        "distance": float(distance),
+        "distance_setting": setting if setting == "connect" else float(setting),
+        "relation": ADJACENT,
+    }
 
 
 def check_spatial_block(block: Any, pair_fluents: Sequence[str]) -> dict[str, dict[str, Any]]:
@@ -569,13 +630,21 @@ class Definition:
 
     def record(self) -> dict[str, Any]:
         """The contents of ``definition.json``. The ``sorts`` block (stage d1) follows the
-        identity and is not hashed: the signatures on the symbols are. The ``spatial`` block
-        and its ``spatial_id`` (F6) are written only when the definition has the block; neither
-        is hashed."""
+        identity and is not hashed: the signatures on the symbols are. The ``space`` block
+        (stage d4) follows it in a world with coordinates, and is not hashed either. The
+        ``spatial`` block and its ``spatial_id`` (F6) are written only when the definition has
+        the block; neither is hashed."""
         record = {
             "version": DEFINITION_VERSION,
             "rule_set_id": self.rule_set_id,
             SORTS_KEY: self.sorts.record(),
+        }
+        if self.places is not None and self.places.space is not None:
+            # the places in space (stage d4): the coordinates' labels and the distance, not
+            # hashed, as the sorts block is not: the symbols and the places table carry what
+            # the identity covers, and the block says how to recompute the adjacency
+            record[SPACE_KEY] = self.places.space.record()
+        record |= {
             "symbols": list(self.symbols),
             "literals": self.literals_record(),
             "rules": self.rules_record(),
@@ -796,8 +865,8 @@ class Definition:
 
 
 def _place_symbols(places: Places) -> list[dict[str, Any]]:
-    """The place symbols (stage c1): the place features, the place scalars, and the place event
-    types, after every entity symbol."""
+    """The place symbols (stage c1): the place features, the place scalars, the coordinates
+    (stage d4), and the place event types, after every entity symbol."""
     symbols: list[dict[str, Any]] = []
     for feature in places.taxonomy.features.features:
         symbols.append(
@@ -815,6 +884,19 @@ def _place_symbols(places: Places) -> list[dict[str, Any]]:
             {
                 "label": label,
                 "kind": PLACE_SCALAR_KIND,
+                "derived": False,
+                "fluent": False,
+                "arity": 1,
+                SIGNATURE_KEY: [PLACE_SORT],
+            }
+        )
+    for label in places.coordinate_labels:
+        # the coordinates (stage d4): place scalars in every other respect, declared by a
+        # kind of their own after the place taxonomy's scalars
+        symbols.append(
+            {
+                "label": label,
+                "kind": COORDINATE_KIND,
                 "derived": False,
                 "fluent": False,
                 "arity": 1,
@@ -1062,8 +1144,18 @@ def build_definition(
     # declared when something reads it), rebuilt from the literals' labels
     literal_facts: list[ComputedFact] = []
     place_event_types = places.event_types if places is not None else ()
-    for et in (*event_types.event_types, *place_event_types):
-        literals = list(et.precondition) + [lit for e in et.effects for lit in e.condition]
+    readers: list[tuple[str, list[Any]]] = [
+        (et.label, list(et.precondition) + [lit for e in et.effects for lit in e.condition])
+        for et in (*event_types.event_types, *place_event_types)
+    ]
+    # the carry conditions read computed facts too (stage d3b, WM.108; the direction literals
+    # of stage d4)
+    readers += [
+        (f"the carry condition of {f.label}", list(f.carry_condition))
+        for f in pair_fluents
+        if f.carry_condition
+    ]
+    for label, literals in readers:
         for lit in literals:
             if isinstance(lit, PairLiteral) and lit.computed:
                 assert lit.fact is not None
@@ -1072,7 +1164,7 @@ def build_definition(
                         fact_from_label(lit.fact, by_pair_label, scalar_sorts, feature_sorts)
                     )
                 except WorldError as error:
-                    raise WorldError(f"{et.label} reads {lit.key}: {error}") from None
+                    raise WorldError(f"{label} reads {lit.key}: {error}") from None
     link_facts: list[ComputedFact] = []
     for link in links:
         if link.computed and link.kind != "scope":
@@ -1347,6 +1439,7 @@ SYMBOL_KINDS = STATIC_KINDS + (
     "event_type_category",
     *PLACE_STATIC_KINDS,
     PLACE_SCALAR_KIND,
+    COORDINATE_KIND,
     PLACE_EVENT_TYPE_KIND,
     PAIR_FLUENT_KIND,
     COMPUTED_KIND,
@@ -1360,9 +1453,14 @@ WHAT_OF_KIND = {
     "place_property": "property",
     "place_part": "part",
     PLACE_SCALAR_KIND: "scalar",
+    COORDINATE_KIND: "coordinate",
 }
 """What a one-argument static symbol is, by its kind (stage d1): the kind names the sort too,
-and the loader checks that it agrees with the signature."""
+and the loader checks that it agrees with the signature. A coordinate (stage d4) is a place
+scalar in every other respect: the loader lists it among the place scalars."""
+SCALAR_KINDS = ("scalar", PLACE_SCALAR_KIND, COORDINATE_KIND)
+"""The kinds a threshold or a comparison may read."""
+SPACE_KEY = "space"
 KIND_OF_SORT = {
     ("property", ENTITY_SORT): "property",
     ("part", ENTITY_SORT): "part",
@@ -1370,6 +1468,7 @@ KIND_OF_SORT = {
     ("property", PLACE_SORT): "place_property",
     ("part", PLACE_SORT): "place_part",
     ("scalar", PLACE_SORT): PLACE_SCALAR_KIND,
+    ("coordinate", PLACE_SORT): COORDINATE_KIND,
 }
 SCOPE_SORTS = {
     "entity": (ENTITY_SORT,),
@@ -1528,10 +1627,16 @@ class RuntimeDefinition:
     place_free_features: tuple[str, ...] = ()
     place_derived_features: tuple[str, ...] = ()
     place_scalars: tuple[str, ...] = ()
+    """The place scalars, the coordinates (stage d4) after the place taxonomy's scalars."""
     place_free_values: np.ndarray | None = None
     """Shape ``(places, free place features)``, uint8."""
     place_scalar_values: np.ndarray | None = None
-    """Shape ``(places, place scalars)``, float64."""
+    """Shape ``(places, place scalars)``, float64, the coordinates in the last columns."""
+    place_coordinates: tuple[str, ...] = ()
+    """The coordinates (stage d4), ``PLACECOORDINATE.1`` and on; empty without a space block."""
+    space: dict[str, Any] | None = None
+    """The ``space`` block (stage d4): the dimensions, the coordinate labels, the distance in
+    effect, the setting it came from, and the relation; None without coordinates."""
     place_rules: tuple[RuleSpec, ...] = ()
     place_binding_rules: tuple[RuleSpec, ...] = ()
     place_matrices: RuleMatrices | None = None
@@ -1631,8 +1736,23 @@ class RuntimeDefinition:
             return self.place_leaves
         raise WorldError(f"{sort!r} is not a sort of the definition")
 
+    @property
+    def adjacency_distance(self) -> float | None:
+        """The adjacency distance in effect (stage d4), or None without coordinates."""
+        return None if self.space is None else float(self.space["distance"])
+
+    @property
+    def coordinate_values(self) -> np.ndarray:
+        """The places' coordinates, ``(places, dimensions)`` (stage d4); empty without them."""
+        if not self.place_coordinates:
+            return np.zeros((len(self.place_labels), 0))
+        assert self.place_scalar_values is not None
+        columns = [self.place_scalars.index(label) for label in self.place_coordinates]
+        return self.place_scalar_values[:, columns]
+
     def scalars_of(self, sort: str) -> tuple[tuple[str, ...], np.ndarray]:
-        """The static scalars of a sort and their values, ``(individuals, scalars)``."""
+        """The static scalars of a sort and their values, ``(individuals, scalars)``; a place's
+        include its coordinates (stage d4)."""
         if sort == ENTITY_SORT:
             return self.scalars, self.scalar_values
         if sort == PLACE_SORT:
@@ -1946,6 +2066,7 @@ def _runtime_definition(
     place_free: list[str] = []
     place_derived: list[str] = []
     place_scalars: list[str] = []
+    place_coordinates: list[str] = []
     place_event_types: list[str] = []
     pair_fluents: list[PairFluent] = []
     link_symbols: list[Link] = []
@@ -1967,8 +2088,10 @@ def _runtime_definition(
                 f"the symbol {label} has the kind {kind!r} and the signature {list(signature)}; "
                 f"a {what} of {an(sort)} has the kind {expected_kind!r}",
             )
-            if what == "scalar":
+            if what in ("scalar", "coordinate"):
                 scalars_by_sort[sort].append(label)
+                if what == "coordinate":
+                    place_coordinates.append(label)
             else:
                 (derived_by_sort if symbol["derived"] else free_by_sort)[sort].append(label)
         elif kind in EVENT_TYPE_KINDS:
@@ -2097,13 +2220,24 @@ def _runtime_definition(
     loader_scalar_sorts = {
         label: signatures[label][0]
         for label, sym in symbols.items()
-        if sym.get("kind") in ("scalar", PLACE_SCALAR_KIND)
+        if sym.get("kind") in SCALAR_KINDS
     }
     loader_feature_sorts = {
         label: signatures[label][0]
         for label, sym in symbols.items()
         if sym.get("kind") in STATIC_KINDS + PLACE_STATIC_KINDS
     }
+    # The space block (stage d4): the coordinates and the adjacency distance.
+    space_block = None
+    if SPACE_KEY in record:
+        space_block = check_space_block(record[SPACE_KEY], place_coordinates, has_places)
+        loader_scalar_sorts[ADJACENT] = PLACE_SORT
+    else:
+        _expect(
+            not place_coordinates,
+            f"the definition declares the coordinates {place_coordinates} but has no "
+            f"{SPACE_KEY} block",
+        )
     for fact in computed:
         _expect(
             fact.pair_fluent in by_pair_label,
@@ -2137,6 +2271,34 @@ def _runtime_definition(
             f"{same_label(fluent_spec.label)}",
         )
     links = Links(link_symbols)
+    # a carry condition's computed literal (stage d3b; the direction literals of stage d4 read
+    # the move's target, a place) names a declared fact of its pair fluent
+    for fluent_spec in pair_fluents:
+        for lit in fluent_spec.carry_condition or ():
+            if not isinstance(lit, PairLiteral) or not lit.computed:
+                continue
+            assert lit.fact is not None
+            _expect(
+                lit.fact in by_fact_label,
+                f"the carry condition of {fluent_spec.label} reads {lit.key}, but {lit.fact} is "
+                f"not a declared computed fact",
+            )
+            _expect(
+                by_fact_label[lit.fact].pair_fluent == lit.pair_fluent,
+                f"the carry condition of {fluent_spec.label} reads {lit.key} on "
+                f"{lit.pair_fluent}, but {lit.fact} reads {by_fact_label[lit.fact].pair_fluent}",
+            )
+            target_sort = by_pair_label[lit.pair_fluent].signature[1]  # type: ignore[index]
+            problem = pair_literal_sort_problem(
+                lit,
+                by_pair_label[lit.pair_fluent],
+                {**dict.fromkeys(CARRY_ROLES, ENTITY_SORT), TARGET_ROLE: target_sort},
+                by_fact_label[lit.fact],
+            )
+            _expect(
+                problem is None,
+                f"the carry condition of {fluent_spec.label} reads {lit.key}, which {problem}",
+            )
     try:
         check_links(links, by_pair_label, by_fact_label)
         check_carry(pair_fluents, links)
@@ -2179,7 +2341,7 @@ def _runtime_definition(
             _expect(role in (None, *ROLES), f"the literal {key} has the role {role!r}")
             scalar_kind = symbols.get(entry["scalar"], {}).get("kind")
             _expect(
-                scalar_kind in ("scalar", PLACE_SCALAR_KIND),
+                scalar_kind in SCALAR_KINDS,
                 f"the literal {key} reads {entry['scalar']}, which is not a scalar",
             )
             _expect(
@@ -2221,7 +2383,7 @@ def _runtime_definition(
         elif kind == "comparison":
             _expect(role == "binding", f"the literal {key} is a comparison with the role {role!r}")
             _expect(
-                symbols.get(entry["agent_scalar"], {}).get("kind") in ("scalar", PLACE_SCALAR_KIND),
+                symbols.get(entry["agent_scalar"], {}).get("kind") in SCALAR_KINDS,
                 f"the literal {key} compares {entry['agent_scalar']}, which is not a scalar",
             )
             _expect(
@@ -2231,8 +2393,7 @@ def _runtime_definition(
                 f"{' or '.join(an(s) for s in agent_sorts)}",
             )
             _expect(
-                symbols.get(entry["patient_scalar"], {}).get("kind")
-                in ("scalar", PLACE_SCALAR_KIND),
+                symbols.get(entry["patient_scalar"], {}).get("kind") in SCALAR_KINDS,
                 f"the literal {key} compares {entry['patient_scalar']}, which is not a scalar",
             )
             _expect(
@@ -2915,6 +3076,8 @@ def _runtime_definition(
         place_scalars=tuple(place_scalars),
         place_free_values=place_free_values,
         place_scalar_values=place_scalar_values,
+        place_coordinates=tuple(place_coordinates),
+        space=space_block,
         place_rules=tuple(place_rules),
         place_binding_rules=tuple(place_binding_rules),
         place_matrices=matrices["place"],

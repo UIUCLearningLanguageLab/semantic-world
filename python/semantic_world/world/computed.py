@@ -18,7 +18,7 @@ stage d6).
 The static relations of forms 1 and 3 (``StaticRelation``) are between individuals of one sort:
 in stage d2 the comparisons ``LOWER.<scalar>`` and ``HIGHER.<scalar>``, the existing ``GREATER``
 read one way or the other on a scalar of that sort (strict, as ``GREATER`` is: two equal values
-give false both ways); ``PLACERELATION.ADJACENT`` has its slot here and arrives in stage d4.
+give false both ways); ``PLACERELATION.ADJACENT`` (stage d4) is symmetric.
 The feature of form 2 is a static Boolean feature (a property or a part, free or derived) of the
 partner's sort.
 
@@ -76,8 +76,11 @@ CHAIN_PREFIX = "CHAIN."
 LOWER = "LOWER"
 HIGHER = "HIGHER"
 ADJACENT = "PLACERELATION.ADJACENT"
-"""The adjacency relation of stage d4: its slot is here, and a label that names it is refused
-until the stage builds it."""
+"""The adjacency relation of stage d4 (WM.83, WM.98): two different places whose coordinates all
+differ by less than the world's distance. Symmetric; the first symmetric relation (WM.112). A
+world has it when ``places.space`` is set: the sort table that ``parse_relation`` reads then
+lists it under its own label with the sort of its arguments."""
+ADJACENT_KIND = "adjacent"
 COMPARISON_RELATIONS = (LOWER, HIGHER)
 
 _LABEL = re.compile(r"^[A-Z]+(?:\.(?:[A-Z]+|\d+))*$")
@@ -97,10 +100,25 @@ class StaticRelation:
     scalar: str | None = None
     """The scalar a comparison reads."""
 
-    def matrix(self, values: np.ndarray) -> np.ndarray:
+    @property
+    def symmetric(self) -> bool:
+        return self.symmetry == "symmetric"
+
+    @property
+    def adjacent(self) -> bool:
+        return self.kind == ADJACENT_KIND
+
+    def matrix(self, values: np.ndarray, distance: float | None = None) -> np.ndarray:
         """The relation over the individuals of its sort as a Boolean matrix, ``R[z1, z2]``,
         from the scalar's column over those individuals: ``LOWER`` when ``z1``'s value is
-        strictly below ``z2``'s, ``HIGHER`` when it is strictly above."""
+        strictly below ``z2``'s, ``HIGHER`` when it is strictly above; for ``ADJACENT`` (stage
+        d4) from the coordinates, ``(places, dimensions)``, and the distance."""
+        if self.adjacent:
+            from semantic_world.world.space import adjacency_matrix
+
+            if distance is None:
+                raise WorldError(f"the relation {self.label} needs the world's distance")
+            return adjacency_matrix(np.asarray(values, dtype=float), distance)
         column = np.asarray(values, dtype=float).reshape(-1)
         if self.kind == "lower":
             return column[:, None] < column[None, :]
@@ -109,22 +127,34 @@ class StaticRelation:
         raise WorldError(f"the relation {self.label} is not computed in this stage")
 
     def holds(self, first: float, second: float) -> bool:
-        """The relation between two values of the scalar."""
+        """A comparison between two values of the scalar."""
         if self.kind == "lower":
             return first < second
         if self.kind == "higher":
             return first > second
-        raise WorldError(f"the relation {self.label} is not computed in this stage")
+        raise WorldError(f"the relation {self.label} is not a comparison of two values")
+
+
+def relation_symmetric(label: str) -> bool:
+    """Whether a static relation's label names a symmetric relation (stage d4, WM.112): the
+    comparisons are asymmetric, ``PLACERELATION.ADJACENT`` symmetric. Read from the label, so
+    that a literal's key can be formed without the world's sort table."""
+    return label == ADJACENT
 
 
 def parse_relation(label: str, scalar_sorts: Mapping[str, str]) -> StaticRelation:
     """The static relation a label names: ``LOWER.<scalar>`` or ``HIGHER.<scalar>`` on a scalar
-    of ``scalar_sorts`` (a scalar's label to the sort of its argument). ``PLACERELATION.ADJACENT``
-    is refused with a message that names stage d4; anything else is not a relation."""
+    of ``scalar_sorts`` (a scalar's label to the sort of its argument), or
+    ``PLACERELATION.ADJACENT`` (stage d4) when the table lists it under its own label with the
+    sort of its arguments (a world with ``places.space``); anything else is not a relation."""
     if label == ADJACENT:
-        raise WorldError(
-            f"the relation {label} is not built: adjacency between places arrives in stage d4"
-        )
+        sort = scalar_sorts.get(ADJACENT)
+        if sort is None:
+            raise WorldError(
+                f"the relation {label} is not in this world: it has no coordinates "
+                f"(places.space is null)"
+            )
+        return StaticRelation(label, sort, "symmetric", ADJACENT_KIND)
     head, _, scalar = label.partition(".")
     if head in COMPARISON_RELATIONS and scalar:
         sort = scalar_sorts.get(scalar)
@@ -134,8 +164,8 @@ def parse_relation(label: str, scalar_sorts: Mapping[str, str]) -> StaticRelatio
             )
         return StaticRelation(label, sort, "asymmetric", head.lower(), scalar)
     raise WorldError(
-        f"{label} is not a static relation: the relations are LOWER.<scalar> and "
-        f"HIGHER.<scalar> (and PLACERELATION.ADJACENT from stage d4)"
+        f"{label} is not a static relation: the relations are LOWER.<scalar>, "
+        f"HIGHER.<scalar>, and PLACERELATION.ADJACENT"
     )
 
 
@@ -534,6 +564,8 @@ def declared_facts(
 
 __all__ = [
     "ADJACENT",
+    "ADJACENT_KIND",
+    "relation_symmetric",
     "BACKWARD",
     "BUILT_FORMS",
     "CHAIN",

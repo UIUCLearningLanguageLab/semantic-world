@@ -156,8 +156,9 @@ def test_the_places_block_is_read_validated_and_defaulted() -> None:
 
 def test_the_two_place_streams_come_after_every_earlier_stream() -> None:
     # then the pair streams of stages c2a and c2b, the habitats of stage c3a, the place
-    # dynamics of stage c3b, the three streams of stage d2, stage d3a's, and stage d3b's two
-    assert STREAM_NAMES[-15:-13] == ("places", "place_event_types")
+    # dynamics of stage c3b, the three streams of stage d2, stage d3a's, stage d3b's two, and
+    # stage d4's world:coordinates
+    assert STREAM_NAMES[-16:-14] == ("places", "place_event_types")
 
 
 def test_the_place_run_is_byte_identical_to_the_taxonomy_run_alone(

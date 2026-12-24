@@ -12,13 +12,27 @@
 # carry modes of the scoped pair fluents (pair_fluents.carry, WM.85), drawn from world:carry, and
 # the computed literals in drawn conditions (event_types.effects.computed_share, WM.108), drawn
 # from world:computed_conditions; this world's one scoped pair fluent is symmetric, so it draws
-# no carry mode, and tiny_carry.yaml exercises the carrying.
+# no carry mode, and tiny_carry.yaml exercises the carrying. Stage d4 adds the places in space
+# (places.space, WM.83): two coordinates drawn from world:coordinates by the place tree, adjacency
+# at the distance that just connects the places, the neighbor literal on every drawn move
+# (place_event_types.adjacent_share) and a vertical literal on a share of them (vertical_share,
+# over the ordinary place scalar, since two dimensions have no height), and no adjacency quota
+# (pair_fluents.adjacent_rules 0); the partners kind keeps its default weight.
 
 name: tiny_full
 seed: 1
 taxonomy: {config: data/taxonomy/tiny_relations.yaml}
-places: {taxonomy: {config: data/taxonomy/places_tiny.yaml}, habitat_strength: 2}
-place_event_types: {count: 2, constraint_families: {patient: 1, cross: 1, key_lock: 1}, density: [0.05, 0.5]}
+places:
+  taxonomy: {config: data/taxonomy/places_tiny.yaml}
+  habitat_strength: 2
+  space: {dimensions: 2}                      # the places in space (stage d4, WM.83): two coordinates (PLACECOORDINATE.1 and 2), drawn from world:coordinates by the place tree; distance connect, category_spread 1.0, and place_spread 0.25 by default
+place_event_types:
+  count: 2
+  constraint_families: {patient: 1, cross: 1, key_lock: 1}
+  density: [0.05, 0.5]
+  adjacent_share: 1.0                         # the share of drawn moves that need the mover's place next to the target (stage d4): the neighbor literal VIA.PAIRFL.loc.PLACERELATION.ADJACENT(agent, patient)
+  vertical_share: 0.25                        # the share of drawn moves that go up or down on a place scalar (stage d4): a vertical literal over LOWER or HIGHER; with two dimensions the ordinary place scalar alone
+  vertical_rules: 1                          # the quota of drawn moves that must go up or down (the stage d4 follow-up, WM.131): one move without a vertical literal gets one, from world:coordinates:vertical_rules, so that the world has a move up or down beside its plain moves; 0 by default
 
 fluents:
   count: 4
@@ -40,6 +54,7 @@ pair_fluents:
   with_share: 1.0                             # the share of derived rules one input of which is replaced by a form-2 computed literal (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F), by a second draw from world:with_rules after the effects, over pair fluents that can hold (stage d2 follow-up, WM.109 and WM.110)
   links: {scope_share: 0.5, inclusions: 1, exclusions: 0}   # the links between pair fluents (stage d3a, WM.82): each pair fluent between entities is scoped with probability scope_share, then one inclusion is drawn among them, from world:links
   carry: {conditional_share: 0.25}            # the carry modes (stage d3b, WM.85): each scoped pair fluent between entities that is not symmetric carries conditionally with this probability, from world:carry, else never
+  adjacent_rules: 0                           # the quota of two-place event types that need PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT, the two at neighboring places (stage d4, WM.98); 1 by default, 0 in the tiny world, which has four places
 
 analysis:
   reachability: individual                    # the level of the reachability analysis (stage d2): symbol (the default) or individual, which also writes derived/reachability_individual.csv and the depth by individual (WM.111)

@@ -51,7 +51,15 @@ conditions of conditional carrying, WM.85) and ``world:computed_conditions`` (th
 literals that replace drawn condition literals at ``event_types.effects.computed_share``, WM.108;
 the place event types draw from the part ``world:computed_conditions:places`` and the carry
 conditions from ``world:computed_conditions:carry``), both after every earlier stream, so that
-with the share at 0 nothing is read from them.
+with the share at 0 nothing is read from them. Stage d4 adds ``world:coordinates`` (the places'
+coordinates, drawn by the place tree when ``places.space`` is set, WM.83; then, in label order,
+each move's draws against ``place_event_types.adjacent_share`` and ``vertical_share`` with the
+direction and the scalar of a vertical move), after every earlier stream, with the parts
+``world:coordinates:adjacent_rules`` (the quota of two-place event types that require
+``PARTNERS.PAIRFL.loc.ADJACENT``, WM.98), ``world:coordinates:partners`` (the ``partners`` kind
+of a drawn pair literal, as a replacement at its share of the kind weights), and
+``world:coordinates:carry`` (the ``direction`` kind of a carry condition literal, as a
+replacement at its share); without the block nothing is read from any of them.
 """
 
 from __future__ import annotations
@@ -93,6 +101,7 @@ STREAM_NAMES = (
     "links",
     "carry",
     "computed_conditions",
+    "coordinates",
 )
 """The order is the order of creation: the two place streams of stage c1 (``world:places``, the
 place taxonomy's seed, and ``world:place_event_types``, the requirements of the place event types
@@ -144,6 +153,7 @@ class WorldStreams:
     links: np.random.Generator
     carry: np.random.Generator
     computed_conditions: np.random.Generator
+    coordinates: np.random.Generator
 
     def __init__(self, master_seed: int) -> None:
         self.master_seed = master_seed

@@ -28,8 +28,8 @@ from typing import Any
 
 import numpy as np
 
-from semantic_world.world.computed import BACKWARD as BACKWARD_DIRECTION
 from semantic_world.world.computed import (
+    ADJACENT,
     BUILT_FORMS,
     HIGHER,
     LOWER,
@@ -44,6 +44,7 @@ from semantic_world.world.computed import (
     via_fact,
     with_fact,
 )
+from semantic_world.world.computed import BACKWARD as BACKWARD_DIRECTION
 from semantic_world.world.computed import FORWARD as FORWARD_DIRECTION
 from semantic_world.world.dynamics import (
     COMPUTED_PARTNERS,
@@ -99,6 +100,11 @@ class ComputedPool:
     """Every scalar of the world, by label, to its sort."""
     relations: dict[str, tuple[StaticRelation, ...]]
     """The static relations of each sort that hold between some two of its individuals."""
+    held_relations: frozenset[str] = frozenset()
+    """The relations that hold between some two individuals but are never drawn from the pool
+    (stage d4): ``PLACERELATION.ADJACENT`` and ``LOWER`` and ``HIGHER`` on the coordinates,
+    which the moves and the ``partners`` kind read from their own stream, so that the pool's
+    draws stay what they were without space."""
     _candidates: dict[tuple, dict[str, tuple[Candidate, ...]]] = field(default_factory=dict)
 
     def fact(self, label: str) -> ComputedFact:
@@ -140,6 +146,8 @@ class ComputedPool:
                 )
             return None
         if fact.relation is None:
+            return None
+        if fact.relation in self.held_relations:
             return None
         sort = self.pair_fluents[fact.pair_fluent].signature[fact.partner_position]  # type: ignore[index]
         if not any(r.label == fact.relation for r in self.relations.get(sort, ())):
@@ -253,6 +261,28 @@ def computed_pool(
         relations[PLACE_SORT] = _relations_of(
             place_taxonomy.features.scalar_labels, place_taxonomy.instances.scalars, PLACE_SORT
         )
+        if places.space is not None:
+            # stage d4: the coordinates are place scalars for a fact's resolution, and the
+            # adjacency relation is known by its sort; neither is drawn from the pool, so the
+            # relations of the place sort stay what they were without space (WM.109's
+            # pattern). A literal over them from an event file or from the space draws is
+            # accepted when its relation holds between two places: those relations are held.
+            scalar_sorts.update(dict.fromkeys(places.space.labels, PLACE_SORT))
+            scalar_sorts[ADJACENT] = PLACE_SORT
+            held = {
+                r.label
+                for r in _relations_of(places.space.labels, places.space.coordinates, PLACE_SORT)
+            }
+            if places.space.adjacency.any():
+                held.add(ADJACENT)
+            return ComputedPool(
+                pair_fluents,
+                feature_sorts,
+                feature_values,
+                scalar_sorts,
+                relations,
+                frozenset(held),
+            )
     return ComputedPool(pair_fluents, feature_sorts, feature_values, scalar_sorts, relations)
 
 

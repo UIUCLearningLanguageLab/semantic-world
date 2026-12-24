@@ -366,10 +366,11 @@ class SceneConfig:
     initial: str
     """``keep``: every scene starts from the entities' initial values. ``redraw``: each scene
     draws its participants' initial values afresh, at each fluent's initial rate."""
-    extra_places: int = 1
+    extra_places: int | str = 1
     """The places drawn beside the participants' places in a world with location fluents
     (stage c3a of ``docs/specs/WORLD_PHASE_C.md``, "Episodes"); read and validated here, used
-    once the corpus runs on such a world (stage c4)."""
+    once the corpus runs on such a world (stage c4). Since stage d4 of phase (d) also
+    ``neighbors``: the neighbors of the participants' places in a world with adjacency."""
     places: str = "episode"
     """``episode``: the participants' places plus the extra places; ``all``: every place."""
     initial_location: str = "world"
@@ -900,7 +901,11 @@ def _read_scene(node: _Node) -> SceneConfig:
         participant_weights={k: float(participants.get(k, 0.0)) for k in PARTICIPANT_WEIGHTS},
         policy=node.choice("policy", DEFAULT_POLICY, policy_names()),
         initial=node.choice("initial", "keep", INITIAL_MODES),
-        extra_places=node.int("extra_places", 1, min=0),
+        extra_places=(
+            "neighbors"
+            if node.get("extra_places", None, nullable=True) == "neighbors"
+            else node.int("extra_places", 1, min=0)
+        ),
         places=node.choice("places", "episode", PLACES_MODES),
         initial_location=node.choice("initial_location", "world", LOCATION_MODES),
     )
