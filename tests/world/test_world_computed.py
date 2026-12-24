@@ -1093,8 +1093,9 @@ def test_the_individual_level_adds_the_exceptions_and_changes_nothing_else(
     individuals = set(runtime.entity_labels) | set(runtime.place_labels)
     for row in frame.iter_rows(named=True):
         assert facts[row["fact"]].can(bool(row["value"])), row
-        for individual in str(row["individual"]).split("|"):
-            assert individual in individuals or individual in runtime.entity_labels, row
+        # a pair of individuals is written "A, B" (the guide, "reachability_individual.csv")
+        for individual in str(row["individual"]).split(", "):
+            assert individual in individuals, row
     assert analyze(runtime, "individual").exceptions == reach.exceptions
     with pytest.raises(WorldError, match="symbol or individual"):
         analyze(runtime, "everything")

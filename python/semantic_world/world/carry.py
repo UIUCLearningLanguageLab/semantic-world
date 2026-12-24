@@ -441,7 +441,8 @@ def draw_carry_conditions(
     the condition kinds' weights by a direction literal ``VIA.PAIRFL.loc.R(carrier, target)``
     over the carrier and the move's target (the carrier's place next to the target, or lower
     or higher than it on a place scalar), ``R`` uniform over ``direction_pool`` (the fact
-    labels by location fluent, the scope's) and its polarity uniform, from ``direction_rng``
+    labels by location fluent, the scope's, less the facts every move fixes itself,
+    ``direction_facts``) and its polarity uniform, from ``direction_rng``
     (the part ``world:coordinates:carry``), so that with no adjacency nothing is read; a
     direction literal that names what another literal names is drawn again, up to
     ``MAX_TRIES`` times, and the drawn literal kept when none fits. Returns the pair fluents
@@ -637,7 +638,13 @@ def _replace_direction_literals(
 def direction_facts(places, pair_fluents: PairFluents) -> dict[str, list[str]]:
     """The direction facts a carry condition may read (stage d4), by location fluent: the
     neighbor fact ``VIA.PAIRFL.loc.ADJACENT`` and the vertical facts ``VIA.PAIRFL.loc.LOWER.S``
-    and ``HIGHER.S`` over the vertical scalars of the world; empty without adjacency."""
+    and ``HIGHER.S`` over the vertical scalars of the world, less the facts every move on the
+    location fluent fixes itself (Jon's ruling WM.130 on stage d4's question 3: a condition
+    reading one would always hold or never hold, the principle of WM.68): a move's literal on a
+    fact fixes it, and a positive literal on ``LOWER.S`` or ``HIGHER.S`` fixes the other too.
+    So adjacency is offered only when some move does not require it, and the vertical facts
+    only when some move does not climb that way. Empty without adjacency, and empty for a
+    location fluent without moves."""
     from semantic_world.world.computed import ADJACENT, FORWARD, HIGHER, LOWER, via_label
     from semantic_world.world.place_dynamics import vertical_scalars
 
@@ -649,7 +656,26 @@ def direction_facts(places, pair_fluents: PairFluents) -> dict[str, list[str]]:
         for scalar in vertical_scalars(places):
             labels.append(via_label(fluent.label, FORWARD, f"{LOWER}.{scalar}"))
             labels.append(via_label(fluent.label, FORWARD, f"{HIGHER}.{scalar}"))
-        found[fluent.label] = labels
+        moves = [et for et in places.moves if et.location == fluent.label]
+        if not moves:
+            found[fluent.label] = []
+            continue
+        fixed_by_every_move = set(labels)
+        for et in moves:
+            fixed: set[str] = set()
+            for lit in et.precondition:
+                if not (isinstance(lit, PairLiteral) and lit.computed and lit.fact):
+                    continue
+                if lit.pair_fluent != fluent.label or lit.first != "agent":
+                    continue
+                fixed.add(lit.fact)
+                if lit.value:
+                    converse = ((f".{LOWER}.", f".{HIGHER}."), (f".{HIGHER}.", f".{LOWER}."))
+                    for one, other in converse:
+                        if one in lit.fact:
+                            fixed.add(lit.fact.replace(one, other, 1))
+            fixed_by_every_move &= fixed
+        found[fluent.label] = [label for label in labels if label not in fixed_by_every_move]
     return found
 
 

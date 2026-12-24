@@ -82,6 +82,7 @@ place_event_types:
   density: [0.05, 0.5]
   adjacent_share: 1.0                         # the share of drawn moves that need the mover's place next to the target (stage d4): the neighbor literal VIA.PAIRFL.loc.PLACERELATION.ADJACENT(agent, patient) after the compiled literal
   vertical_share: 0.25                        # the share of drawn moves that go up or down (stage d4): a vertical literal VIA.PAIRFL.loc.LOWER.S or HIGHER.S over height (PLACECOORDINATE.3) or an ordinary place scalar, never the two map coordinates
+  vertical_rules: 1                          # the quota of drawn moves that must go up or down (the stage d4 follow-up, WM.131): drawn as same_rules and adjacent_rules are, from the part world:coordinates:vertical_rules, after the share draws; 0 by default
 
 pair_fluents:
   count: 4

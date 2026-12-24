@@ -167,7 +167,10 @@ share at 0 nothing is drawn from ``world:carry``) and the computed literals in d
 ``world:computed_conditions``), each of which alone off gives the world of stage d3a with the
 other on, and both in ``phase_d_off``. Stage d4 adds the places in space (``space_off``: with
 ``places.space`` null nothing is drawn from ``world:coordinates``, so ``tiny_full`` and
-``default_full`` are the worlds of stage d3b) and puts it in ``phase_d_off`` too."""
+``default_full`` were the worlds of stage d3b; since the stage's follow-up of December 23,
+2026, they are those worlds with the quotas placed before the replacement draws, WM.132, which
+moved ``default_full``'s and left ``tiny_full``'s as it was) and puts it in ``phase_d_off``
+too."""
 
 _MARKER = re.compile(
     r"<!--figure:(?P<key>[A-Za-z0-9_.]+)(?:\|(?P<format>[^>]*?))?-->(?P<text>.*?)<!--/figure-->",

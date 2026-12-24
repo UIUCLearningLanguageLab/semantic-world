@@ -2,10 +2,10 @@
  "version": 1,
  "name": "tiny_full_seed2",
  "description": "6 random steps of the tiny_full world from its initial state, fixture seed 2: at each step, up to three non-interfering legal events.",
- "rule_set_id": "04b2159b6495a1f4bd040ffc326bec23ba8bd517db5d57d030beafb9abf0a96b",
+ "rule_set_id": "fd9bf8f07314b2cf8c455acb47e95bf3ebfd609541aa48d8b51bc6438d985e30",
  "definition": {
   "version": 1,
-  "rule_set_id": "04b2159b6495a1f4bd040ffc326bec23ba8bd517db5d57d030beafb9abf0a96b",
+  "rule_set_id": "fd9bf8f07314b2cf8c455acb47e95bf3ebfd609541aa48d8b51bc6438d985e30",
   "sorts": [
    {
     "label": "SORT.ENTITY",
@@ -133,6 +133,18 @@
     "functional": false,
     "total": false,
     "rule": {"form": "partners_related", "pair_fluent": "PAIRFL.3", "relation": null}
+   },
+   {
+    "label": "VIA.PAIRFL.3.HIGHER.PLACESCALARDIM.1",
+    "kind": "computed",
+    "derived": true,
+    "fluent": true,
+    "arity": 2,
+    "signature": ["entity", "place"],
+    "symmetry": "general",
+    "functional": false,
+    "total": false,
+    "rule": {"form": "partner_related_to", "pair_fluent": "PAIRFL.3", "relation": "HIGHER.PLACESCALARDIM.1", "direction": "forward"}
    },
    {
     "label": "VIA.PAIRFL.3.PLACERELATION.ADJACENT",
@@ -651,9 +663,10 @@
     "precondition": {
      "literals": [
       {"kind": "pair", "pair_fluent": "PAIRFL.3", "first": "agent", "second": "patient", "value": false, "origin": "move"},
-      {"kind": "via", "fact": "VIA.PAIRFL.3.PLACERELATION.ADJACENT", "pair_fluent": "PAIRFL.3", "first": "agent", "second": "patient", "value": true, "origin": "adjacent"}
+      {"kind": "via", "fact": "VIA.PAIRFL.3.PLACERELATION.ADJACENT", "pair_fluent": "PAIRFL.3", "first": "agent", "second": "patient", "value": true, "origin": "adjacent"},
+      {"kind": "via", "fact": "VIA.PAIRFL.3.HIGHER.PLACESCALARDIM.1", "pair_fluent": "PAIRFL.3", "first": "agent", "second": "patient", "value": true, "origin": "vertical"}
      ],
-     "expression": "NOT PAIRFL.3(agent, patient) AND VIA.PAIRFL.3.PLACERELATION.ADJACENT(agent, patient)"
+     "expression": "NOT PAIRFL.3(agent, patient) AND VIA.PAIRFL.3.PLACERELATION.ADJACENT(agent, patient) AND VIA.PAIRFL.3.HIGHER.PLACESCALARDIM.1(agent, patient)"
     },
     "effects": [
      {"kind": "pair", "pair_fluent": "PAIRFL.3", "first": "agent", "second": "patient", "value": true, "expression": "PAIRFL.3(agent, patient) := 1"},
@@ -745,12 +758,12 @@
      "binding": {"agent": "INSTANCE.1.1.1"}
     },
     {
-     "event_type": "EVENTTYPE2.2.2",
-     "binding": {"agent": "INSTANCE.2.1.2", "patient": "INSTANCE.1.1.2"}
+     "event_type": "EVENTTYPE1.4",
+     "binding": {"agent": "INSTANCE.2.1.3"}
     },
     {
-     "event_type": "EVENTTYPE2.1.2",
-     "binding": {"agent": "INSTANCE.2.1.1", "patient": "INSTANCE.1.1.2"}
+     "event_type": "EVENTTYPE2.2.1",
+     "binding": {"agent": "INSTANCE.1.2.3", "patient": "INSTANCE.1.2.2"}
     }
    ],
    "legal": {
@@ -859,15 +872,13 @@
     ],
     "PLACEEVENTTYPE.1": [
      {"agent": "INSTANCE.2.1.1", "patient": "PLACE.1.1"},
-     {"agent": "INSTANCE.2.1.1", "patient": "PLACE.2.2"},
      {"agent": "INSTANCE.2.1.3", "patient": "PLACE.2.1"},
-     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.1.1"},
-     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.2.2"}
+     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.1.1"}
     ],
     "PLACEEVENTTYPE.2": []
    },
    "derived": {"INSTANCE.1.1.1": [], "INSTANCE.1.1.2": [], "INSTANCE.1.1.3": [], "INSTANCE.1.2.1": [], "INSTANCE.1.2.2": [], "INSTANCE.1.2.3": [], "INSTANCE.2.1.1": [], "INSTANCE.2.1.2": [], "INSTANCE.2.1.3": [], "INSTANCE.2.2.1": [], "INSTANCE.2.2.2": [], "INSTANCE.2.2.3": []},
-   "state": {"INSTANCE.1.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.1.2": ["BOOLFL.2"], "INSTANCE.1.1.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.1": ["BOOLFL.3"], "INSTANCE.1.2.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.3": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.2.2": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.3": ["BOOLFL.1", "BOOLFL.3"]},
+   "state": {"INSTANCE.1.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.1.2": ["BOOLFL.3"], "INSTANCE.1.1.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.1": ["BOOLFL.3"], "INSTANCE.1.2.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.3": ["BOOLFL.1"], "INSTANCE.2.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.3": ["BOOLFL.1", "BOOLFL.2"], "INSTANCE.2.2.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.2.2": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.3": ["BOOLFL.1", "BOOLFL.3"]},
    "numeric": {
     "INSTANCE.1.1.1": {"NUMFL.1": 0.39119999999999999, "NUMFL.2": 0.37479999999999997},
     "INSTANCE.1.1.2": {"NUMFL.1": 0.60770000000000002, "NUMFL.2": 0.2054},
@@ -875,7 +886,7 @@
     "INSTANCE.1.2.1": {"NUMFL.1": 0.27100000000000002, "NUMFL.2": 0.67200000000000004},
     "INSTANCE.1.2.2": {"NUMFL.1": 0.84099999999999997, "NUMFL.2": 0.99890000000000001},
     "INSTANCE.1.2.3": {"NUMFL.1": 0.9698, "NUMFL.2": 0.65960000000000008},
-    "INSTANCE.2.1.1": {"NUMFL.1": 1.0, "NUMFL.2": 0.10729999999999999},
+    "INSTANCE.2.1.1": {"NUMFL.1": 0.89090000000000003, "NUMFL.2": 0.10729999999999999},
     "INSTANCE.2.1.2": {"NUMFL.1": 0.79969999999999997, "NUMFL.2": 0.95410000000000006},
     "INSTANCE.2.1.3": {"NUMFL.1": 0.96850000000000003, "NUMFL.2": 0.55970000000000009},
     "INSTANCE.2.2.1": {"NUMFL.1": 0.75600000000000001, "NUMFL.2": 0.049700000000000001},
@@ -888,15 +899,7 @@
    "events": [
     {
      "event_type": "PLACEEVENTTYPE.1",
-     "binding": {"agent": "INSTANCE.2.2.1", "patient": "PLACE.1.1"}
-    },
-    {
-     "event_type": "EVENTTYPE1.4",
-     "binding": {"agent": "INSTANCE.2.2.3"}
-    },
-    {
-     "event_type": "EVENTTYPE2.2.2",
-     "binding": {"agent": "INSTANCE.1.1.3", "patient": "INSTANCE.1.1.1"}
+     "binding": {"agent": "INSTANCE.2.1.1", "patient": "PLACE.1.1"}
     }
    ],
    "legal": {
@@ -910,6 +913,7 @@
     ],
     "EVENTTYPE1.2": [
      {"agent": "INSTANCE.1.1.1"},
+     {"agent": "INSTANCE.1.1.2"},
      {"agent": "INSTANCE.1.1.3"},
      {"agent": "INSTANCE.1.2.1"},
      {"agent": "INSTANCE.1.2.2"},
@@ -996,15 +1000,15 @@
     ],
     "PLACEEVENTTYPE.1": [
      {"agent": "INSTANCE.2.1.1", "patient": "PLACE.1.1"},
-     {"agent": "INSTANCE.2.1.1", "patient": "PLACE.2.2"},
      {"agent": "INSTANCE.2.1.3", "patient": "PLACE.2.1"},
-     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.1.1"},
-     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.2.2"}
+     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.1.1"}
     ],
-    "PLACEEVENTTYPE.2": []
+    "PLACEEVENTTYPE.2": [
+     {"agent": "INSTANCE.1.2.3", "patient": "PLACE.2.1"}
+    ]
    },
    "derived": {"INSTANCE.1.1.1": [], "INSTANCE.1.1.2": [], "INSTANCE.1.1.3": [], "INSTANCE.1.2.1": [], "INSTANCE.1.2.2": [], "INSTANCE.1.2.3": [], "INSTANCE.2.1.1": [], "INSTANCE.2.1.2": [], "INSTANCE.2.1.3": [], "INSTANCE.2.2.1": [], "INSTANCE.2.2.2": [], "INSTANCE.2.2.3": []},
-   "state": {"INSTANCE.1.1.1": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.1.1.2": ["BOOLFL.2"], "INSTANCE.1.1.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.1": ["BOOLFL.3"], "INSTANCE.1.2.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.3": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.2.2": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.3": ["BOOLFL.1"]},
+   "state": {"INSTANCE.1.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.1.2": ["BOOLFL.3"], "INSTANCE.1.1.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.1": ["BOOLFL.3"], "INSTANCE.1.2.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.3": ["BOOLFL.1"], "INSTANCE.2.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.3": ["BOOLFL.1", "BOOLFL.2"], "INSTANCE.2.2.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.2.2": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.3": ["BOOLFL.1", "BOOLFL.3"]},
    "numeric": {
     "INSTANCE.1.1.1": {"NUMFL.1": 0.46399999999999997, "NUMFL.2": 0.38039999999999996},
     "INSTANCE.1.1.2": {"NUMFL.1": 0.68049999999999999, "NUMFL.2": 0.21099999999999999},
@@ -1012,14 +1016,14 @@
     "INSTANCE.1.2.1": {"NUMFL.1": 0.34379999999999999, "NUMFL.2": 0.67760000000000009},
     "INSTANCE.1.2.2": {"NUMFL.1": 0.91379999999999995, "NUMFL.2": 1.0},
     "INSTANCE.1.2.3": {"NUMFL.1": 1.0, "NUMFL.2": 0.66520000000000012},
-    "INSTANCE.2.1.1": {"NUMFL.1": 1.0, "NUMFL.2": 0.11289999999999999},
+    "INSTANCE.2.1.1": {"NUMFL.1": 0.9637, "NUMFL.2": 0.11289999999999999},
     "INSTANCE.2.1.2": {"NUMFL.1": 0.87249999999999994, "NUMFL.2": 0.95970000000000011},
     "INSTANCE.2.1.3": {"NUMFL.1": 1.0, "NUMFL.2": 0.56530000000000014},
     "INSTANCE.2.2.1": {"NUMFL.1": 0.82879999999999998, "NUMFL.2": 0.055300000000000002},
     "INSTANCE.2.2.2": {"NUMFL.1": 0.23190000000000002, "NUMFL.2": 0.94790000000000008},
     "INSTANCE.2.2.3": {"NUMFL.1": 0.54720000000000002, "NUMFL.2": 0.63350000000000006}
    },
-   "pairs": [["PAIRFL.2", "INSTANCE.1.1.2", "INSTANCE.2.1.1"], ["PAIRFL.2", "INSTANCE.1.1.3", "INSTANCE.2.2.3"], ["PAIRFL.2", "INSTANCE.1.2.1", "INSTANCE.2.1.1"], ["PAIRFL.2", "INSTANCE.2.1.1", "INSTANCE.1.1.2"], ["PAIRFL.2", "INSTANCE.2.1.1", "INSTANCE.1.2.1"], ["PAIRFL.2", "INSTANCE.2.2.3", "INSTANCE.1.1.3"], ["PAIRFL.3", "INSTANCE.1.1.1", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.1.1.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.1.3", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.1.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.2.1.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.1.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.2.1", "PLACE.1.1"], ["PAIRFL.3", "INSTANCE.2.2.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.2.3", "PLACE.2.1"]]
+   "pairs": [["PAIRFL.2", "INSTANCE.1.1.3", "INSTANCE.2.2.3"], ["PAIRFL.2", "INSTANCE.1.2.1", "INSTANCE.2.2.1"], ["PAIRFL.2", "INSTANCE.1.2.2", "INSTANCE.2.2.1"], ["PAIRFL.2", "INSTANCE.2.2.1", "INSTANCE.1.2.1"], ["PAIRFL.2", "INSTANCE.2.2.1", "INSTANCE.1.2.2"], ["PAIRFL.2", "INSTANCE.2.2.1", "INSTANCE.2.2.3"], ["PAIRFL.2", "INSTANCE.2.2.3", "INSTANCE.1.1.3"], ["PAIRFL.2", "INSTANCE.2.2.3", "INSTANCE.2.2.1"], ["PAIRFL.3", "INSTANCE.1.1.1", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.1.1.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.1.3", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.1.1", "PLACE.1.1"], ["PAIRFL.3", "INSTANCE.2.1.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.1.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.2.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.2.2.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.2.3", "PLACE.2.1"]]
   },
   {
    "events": [
@@ -1038,6 +1042,8 @@
      {"agent": "INSTANCE.2.2.3"}
     ],
     "EVENTTYPE1.2": [
+     {"agent": "INSTANCE.1.1.1"},
+     {"agent": "INSTANCE.1.1.2"},
      {"agent": "INSTANCE.1.1.3"},
      {"agent": "INSTANCE.1.2.1"},
      {"agent": "INSTANCE.1.2.2"},
@@ -1064,13 +1070,11 @@
      {"agent": "INSTANCE.2.2.3"}
     ],
     "EVENTTYPE2.1.1": [
-     {"agent": "INSTANCE.1.1.2", "patient": "INSTANCE.2.1.1"},
-     {"agent": "INSTANCE.1.1.3", "patient": "INSTANCE.2.1.1"},
-     {"agent": "INSTANCE.1.2.2", "patient": "INSTANCE.2.1.1"}
+     {"agent": "INSTANCE.1.1.2", "patient": "INSTANCE.2.2.1"},
+     {"agent": "INSTANCE.1.1.3", "patient": "INSTANCE.2.2.1"},
+     {"agent": "INSTANCE.1.2.2", "patient": "INSTANCE.2.2.1"}
     ],
-    "EVENTTYPE2.1.2": [
-     {"agent": "INSTANCE.2.1.1", "patient": "INSTANCE.1.1.2"}
-    ],
+    "EVENTTYPE2.1.2": [],
     "EVENTTYPE2.2.1": [
      {"agent": "INSTANCE.1.1.1", "patient": "INSTANCE.1.1.3"},
      {"agent": "INSTANCE.1.1.1", "patient": "INSTANCE.1.2.2"},
@@ -1118,18 +1122,16 @@
      {"agent": "INSTANCE.2.1.2", "patient": "INSTANCE.2.1.1"}
     ],
     "PLACEEVENTTYPE.1": [
-     {"agent": "INSTANCE.2.1.1", "patient": "PLACE.1.1"},
-     {"agent": "INSTANCE.2.1.1", "patient": "PLACE.2.2"},
+     {"agent": "INSTANCE.2.1.1", "patient": "PLACE.1.2"},
      {"agent": "INSTANCE.2.1.3", "patient": "PLACE.2.1"},
-     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.1.2"},
-     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.2.1"}
+     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.1.1"}
     ],
     "PLACEEVENTTYPE.2": [
-     {"agent": "INSTANCE.2.2.3", "patient": "PLACE.2.2"}
+     {"agent": "INSTANCE.1.2.3", "patient": "PLACE.2.1"}
     ]
    },
    "derived": {"INSTANCE.1.1.1": [], "INSTANCE.1.1.2": [], "INSTANCE.1.1.3": [], "INSTANCE.1.2.1": [], "INSTANCE.1.2.2": [], "INSTANCE.1.2.3": [], "INSTANCE.2.1.1": [], "INSTANCE.2.1.2": [], "INSTANCE.2.1.3": [], "INSTANCE.2.2.1": [], "INSTANCE.2.2.2": [], "INSTANCE.2.2.3": []},
-   "state": {"INSTANCE.1.1.1": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.1.1.2": ["BOOLFL.2"], "INSTANCE.1.1.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.1": ["BOOLFL.3"], "INSTANCE.1.2.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.3": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.2.2": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.3": ["BOOLFL.1"]},
+   "state": {"INSTANCE.1.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.1.2": ["BOOLFL.3"], "INSTANCE.1.1.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.1": ["BOOLFL.3"], "INSTANCE.1.2.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.3": ["BOOLFL.1"], "INSTANCE.2.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.3": ["BOOLFL.1", "BOOLFL.2"], "INSTANCE.2.2.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.2.2": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.3": ["BOOLFL.1", "BOOLFL.3"]},
    "numeric": {
     "INSTANCE.1.1.1": {"NUMFL.1": 0.53679999999999994, "NUMFL.2": 0.38599999999999995},
     "INSTANCE.1.1.2": {"NUMFL.1": 0.75329999999999997, "NUMFL.2": 0.21659999999999999},
@@ -1144,7 +1146,7 @@
     "INSTANCE.2.2.2": {"NUMFL.1": 0.30470000000000003, "NUMFL.2": 0.95350000000000013},
     "INSTANCE.2.2.3": {"NUMFL.1": 0.62, "NUMFL.2": 0.63910000000000011}
    },
-   "pairs": [["PAIRFL.2", "INSTANCE.1.1.2", "INSTANCE.2.1.1"], ["PAIRFL.2", "INSTANCE.1.1.3", "INSTANCE.2.2.3"], ["PAIRFL.2", "INSTANCE.1.2.1", "INSTANCE.2.1.1"], ["PAIRFL.2", "INSTANCE.2.1.1", "INSTANCE.1.1.2"], ["PAIRFL.2", "INSTANCE.2.1.1", "INSTANCE.1.2.1"], ["PAIRFL.2", "INSTANCE.2.2.3", "INSTANCE.1.1.3"], ["PAIRFL.3", "INSTANCE.1.1.1", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.1.1.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.1.3", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.1.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.2.1.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.1.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.2.1", "PLACE.1.1"], ["PAIRFL.3", "INSTANCE.2.2.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.2.3", "PLACE.2.1"]]
+   "pairs": [["PAIRFL.2", "INSTANCE.1.1.3", "INSTANCE.2.2.3"], ["PAIRFL.2", "INSTANCE.1.2.1", "INSTANCE.2.2.1"], ["PAIRFL.2", "INSTANCE.1.2.2", "INSTANCE.2.2.1"], ["PAIRFL.2", "INSTANCE.2.2.1", "INSTANCE.1.2.1"], ["PAIRFL.2", "INSTANCE.2.2.1", "INSTANCE.1.2.2"], ["PAIRFL.2", "INSTANCE.2.2.1", "INSTANCE.2.2.3"], ["PAIRFL.2", "INSTANCE.2.2.3", "INSTANCE.1.1.3"], ["PAIRFL.2", "INSTANCE.2.2.3", "INSTANCE.2.2.1"], ["PAIRFL.3", "INSTANCE.1.1.1", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.1.1.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.1.3", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.1.1", "PLACE.1.1"], ["PAIRFL.3", "INSTANCE.2.1.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.1.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.2.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.2.2.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.2.3", "PLACE.2.1"]]
   },
   {
    "events": [],
@@ -1158,6 +1160,8 @@
      {"agent": "INSTANCE.2.2.3"}
     ],
     "EVENTTYPE1.2": [
+     {"agent": "INSTANCE.1.1.1"},
+     {"agent": "INSTANCE.1.1.2"},
      {"agent": "INSTANCE.1.1.3"},
      {"agent": "INSTANCE.1.2.1"},
      {"agent": "INSTANCE.1.2.2"},
@@ -1184,13 +1188,11 @@
      {"agent": "INSTANCE.2.2.3"}
     ],
     "EVENTTYPE2.1.1": [
-     {"agent": "INSTANCE.1.1.2", "patient": "INSTANCE.2.1.1"},
-     {"agent": "INSTANCE.1.1.3", "patient": "INSTANCE.2.1.1"},
-     {"agent": "INSTANCE.1.2.2", "patient": "INSTANCE.2.1.1"}
+     {"agent": "INSTANCE.1.1.2", "patient": "INSTANCE.2.2.1"},
+     {"agent": "INSTANCE.1.1.3", "patient": "INSTANCE.2.2.1"},
+     {"agent": "INSTANCE.1.2.2", "patient": "INSTANCE.2.2.1"}
     ],
-    "EVENTTYPE2.1.2": [
-     {"agent": "INSTANCE.2.1.1", "patient": "INSTANCE.1.1.2"}
-    ],
+    "EVENTTYPE2.1.2": [],
     "EVENTTYPE2.2.1": [
      {"agent": "INSTANCE.1.1.1", "patient": "INSTANCE.1.1.3"},
      {"agent": "INSTANCE.1.1.1", "patient": "INSTANCE.1.2.2"},
@@ -1238,18 +1240,16 @@
      {"agent": "INSTANCE.2.1.2", "patient": "INSTANCE.2.1.1"}
     ],
     "PLACEEVENTTYPE.1": [
-     {"agent": "INSTANCE.2.1.1", "patient": "PLACE.1.1"},
-     {"agent": "INSTANCE.2.1.1", "patient": "PLACE.2.2"},
+     {"agent": "INSTANCE.2.1.1", "patient": "PLACE.1.2"},
      {"agent": "INSTANCE.2.1.3", "patient": "PLACE.2.1"},
-     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.1.2"},
-     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.2.1"}
+     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.1.1"}
     ],
     "PLACEEVENTTYPE.2": [
-     {"agent": "INSTANCE.2.2.3", "patient": "PLACE.2.2"}
+     {"agent": "INSTANCE.1.2.3", "patient": "PLACE.2.1"}
     ]
    },
    "derived": {"INSTANCE.1.1.1": [], "INSTANCE.1.1.2": [], "INSTANCE.1.1.3": [], "INSTANCE.1.2.1": [], "INSTANCE.1.2.2": [], "INSTANCE.1.2.3": [], "INSTANCE.2.1.1": [], "INSTANCE.2.1.2": [], "INSTANCE.2.1.3": [], "INSTANCE.2.2.1": [], "INSTANCE.2.2.2": [], "INSTANCE.2.2.3": []},
-   "state": {"INSTANCE.1.1.1": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.1.1.2": ["BOOLFL.2"], "INSTANCE.1.1.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.1": ["BOOLFL.3"], "INSTANCE.1.2.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.3": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.2.2": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.3": ["BOOLFL.1"]},
+   "state": {"INSTANCE.1.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.1.2": ["BOOLFL.3"], "INSTANCE.1.1.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.1": ["BOOLFL.3"], "INSTANCE.1.2.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.3": ["BOOLFL.1"], "INSTANCE.2.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.3": ["BOOLFL.1", "BOOLFL.2"], "INSTANCE.2.2.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.2.2": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.3": ["BOOLFL.1", "BOOLFL.3"]},
    "numeric": {
     "INSTANCE.1.1.1": {"NUMFL.1": 0.60959999999999992, "NUMFL.2": 0.39159999999999995},
     "INSTANCE.1.1.2": {"NUMFL.1": 0.82609999999999995, "NUMFL.2": 0.22219999999999998},
@@ -1264,7 +1264,7 @@
     "INSTANCE.2.2.2": {"NUMFL.1": 0.37750000000000006, "NUMFL.2": 0.95910000000000017},
     "INSTANCE.2.2.3": {"NUMFL.1": 0.69279999999999997, "NUMFL.2": 0.64470000000000016}
    },
-   "pairs": [["PAIRFL.2", "INSTANCE.1.1.2", "INSTANCE.2.1.1"], ["PAIRFL.2", "INSTANCE.1.1.3", "INSTANCE.2.2.3"], ["PAIRFL.2", "INSTANCE.1.2.1", "INSTANCE.2.1.1"], ["PAIRFL.2", "INSTANCE.2.1.1", "INSTANCE.1.1.2"], ["PAIRFL.2", "INSTANCE.2.1.1", "INSTANCE.1.2.1"], ["PAIRFL.2", "INSTANCE.2.2.3", "INSTANCE.1.1.3"], ["PAIRFL.3", "INSTANCE.1.1.1", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.1.1.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.1.3", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.1.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.2.1.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.1.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.2.1", "PLACE.1.1"], ["PAIRFL.3", "INSTANCE.2.2.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.2.3", "PLACE.2.1"]]
+   "pairs": [["PAIRFL.2", "INSTANCE.1.1.3", "INSTANCE.2.2.3"], ["PAIRFL.2", "INSTANCE.1.2.1", "INSTANCE.2.2.1"], ["PAIRFL.2", "INSTANCE.1.2.2", "INSTANCE.2.2.1"], ["PAIRFL.2", "INSTANCE.2.2.1", "INSTANCE.1.2.1"], ["PAIRFL.2", "INSTANCE.2.2.1", "INSTANCE.1.2.2"], ["PAIRFL.2", "INSTANCE.2.2.1", "INSTANCE.2.2.3"], ["PAIRFL.2", "INSTANCE.2.2.3", "INSTANCE.1.1.3"], ["PAIRFL.2", "INSTANCE.2.2.3", "INSTANCE.2.2.1"], ["PAIRFL.3", "INSTANCE.1.1.1", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.1.1.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.1.3", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.1.1", "PLACE.1.1"], ["PAIRFL.3", "INSTANCE.2.1.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.1.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.2.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.2.2.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.2.3", "PLACE.2.1"]]
   },
   {
    "events": [],
@@ -1278,6 +1278,8 @@
      {"agent": "INSTANCE.2.2.3"}
     ],
     "EVENTTYPE1.2": [
+     {"agent": "INSTANCE.1.1.1"},
+     {"agent": "INSTANCE.1.1.2"},
      {"agent": "INSTANCE.1.1.3"},
      {"agent": "INSTANCE.1.2.1"},
      {"agent": "INSTANCE.1.2.2"},
@@ -1304,13 +1306,11 @@
      {"agent": "INSTANCE.2.2.3"}
     ],
     "EVENTTYPE2.1.1": [
-     {"agent": "INSTANCE.1.1.2", "patient": "INSTANCE.2.1.1"},
-     {"agent": "INSTANCE.1.1.3", "patient": "INSTANCE.2.1.1"},
-     {"agent": "INSTANCE.1.2.2", "patient": "INSTANCE.2.1.1"}
+     {"agent": "INSTANCE.1.1.2", "patient": "INSTANCE.2.2.1"},
+     {"agent": "INSTANCE.1.1.3", "patient": "INSTANCE.2.2.1"},
+     {"agent": "INSTANCE.1.2.2", "patient": "INSTANCE.2.2.1"}
     ],
-    "EVENTTYPE2.1.2": [
-     {"agent": "INSTANCE.2.1.1", "patient": "INSTANCE.1.1.2"}
-    ],
+    "EVENTTYPE2.1.2": [],
     "EVENTTYPE2.2.1": [
      {"agent": "INSTANCE.1.1.1", "patient": "INSTANCE.1.1.3"},
      {"agent": "INSTANCE.1.1.1", "patient": "INSTANCE.1.2.2"},
@@ -1358,18 +1358,16 @@
      {"agent": "INSTANCE.2.1.2", "patient": "INSTANCE.2.1.1"}
     ],
     "PLACEEVENTTYPE.1": [
-     {"agent": "INSTANCE.2.1.1", "patient": "PLACE.1.1"},
-     {"agent": "INSTANCE.2.1.1", "patient": "PLACE.2.2"},
+     {"agent": "INSTANCE.2.1.1", "patient": "PLACE.1.2"},
      {"agent": "INSTANCE.2.1.3", "patient": "PLACE.2.1"},
-     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.1.2"},
-     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.2.1"}
+     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.1.1"}
     ],
     "PLACEEVENTTYPE.2": [
-     {"agent": "INSTANCE.2.2.3", "patient": "PLACE.2.2"}
+     {"agent": "INSTANCE.1.2.3", "patient": "PLACE.2.1"}
     ]
    },
    "derived": {"INSTANCE.1.1.1": [], "INSTANCE.1.1.2": [], "INSTANCE.1.1.3": [], "INSTANCE.1.2.1": [], "INSTANCE.1.2.2": [], "INSTANCE.1.2.3": [], "INSTANCE.2.1.1": [], "INSTANCE.2.1.2": [], "INSTANCE.2.1.3": [], "INSTANCE.2.2.1": [], "INSTANCE.2.2.2": [], "INSTANCE.2.2.3": []},
-   "state": {"INSTANCE.1.1.1": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.1.1.2": ["BOOLFL.2"], "INSTANCE.1.1.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.1": ["BOOLFL.3"], "INSTANCE.1.2.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.3": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.2.2": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.3": ["BOOLFL.1"]},
+   "state": {"INSTANCE.1.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.1.2": ["BOOLFL.3"], "INSTANCE.1.1.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.1": ["BOOLFL.3"], "INSTANCE.1.2.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.3": ["BOOLFL.1"], "INSTANCE.2.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.3": ["BOOLFL.1", "BOOLFL.2"], "INSTANCE.2.2.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.2.2": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.3": ["BOOLFL.1", "BOOLFL.3"]},
    "numeric": {
     "INSTANCE.1.1.1": {"NUMFL.1": 0.6823999999999999, "NUMFL.2": 0.39719999999999994},
     "INSTANCE.1.1.2": {"NUMFL.1": 0.89889999999999992, "NUMFL.2": 0.22779999999999997},
@@ -1384,7 +1382,7 @@
     "INSTANCE.2.2.2": {"NUMFL.1": 0.45030000000000003, "NUMFL.2": 0.96470000000000022},
     "INSTANCE.2.2.3": {"NUMFL.1": 0.76559999999999995, "NUMFL.2": 0.65030000000000021}
    },
-   "pairs": [["PAIRFL.2", "INSTANCE.1.1.2", "INSTANCE.2.1.1"], ["PAIRFL.2", "INSTANCE.1.1.3", "INSTANCE.2.2.3"], ["PAIRFL.2", "INSTANCE.1.2.1", "INSTANCE.2.1.1"], ["PAIRFL.2", "INSTANCE.2.1.1", "INSTANCE.1.1.2"], ["PAIRFL.2", "INSTANCE.2.1.1", "INSTANCE.1.2.1"], ["PAIRFL.2", "INSTANCE.2.2.3", "INSTANCE.1.1.3"], ["PAIRFL.3", "INSTANCE.1.1.1", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.1.1.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.1.3", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.1.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.2.1.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.1.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.2.1", "PLACE.1.1"], ["PAIRFL.3", "INSTANCE.2.2.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.2.3", "PLACE.2.1"]]
+   "pairs": [["PAIRFL.2", "INSTANCE.1.1.3", "INSTANCE.2.2.3"], ["PAIRFL.2", "INSTANCE.1.2.1", "INSTANCE.2.2.1"], ["PAIRFL.2", "INSTANCE.1.2.2", "INSTANCE.2.2.1"], ["PAIRFL.2", "INSTANCE.2.2.1", "INSTANCE.1.2.1"], ["PAIRFL.2", "INSTANCE.2.2.1", "INSTANCE.1.2.2"], ["PAIRFL.2", "INSTANCE.2.2.1", "INSTANCE.2.2.3"], ["PAIRFL.2", "INSTANCE.2.2.3", "INSTANCE.1.1.3"], ["PAIRFL.2", "INSTANCE.2.2.3", "INSTANCE.2.2.1"], ["PAIRFL.3", "INSTANCE.1.1.1", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.1.1.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.1.3", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.1.1", "PLACE.1.1"], ["PAIRFL.3", "INSTANCE.2.1.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.1.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.2.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.2.2.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.2.3", "PLACE.2.1"]]
   },
   {
    "events": [],
@@ -1398,6 +1396,8 @@
      {"agent": "INSTANCE.2.2.3"}
     ],
     "EVENTTYPE1.2": [
+     {"agent": "INSTANCE.1.1.1"},
+     {"agent": "INSTANCE.1.1.2"},
      {"agent": "INSTANCE.1.1.3"},
      {"agent": "INSTANCE.1.2.1"},
      {"agent": "INSTANCE.1.2.2"},
@@ -1424,13 +1424,11 @@
      {"agent": "INSTANCE.2.2.3"}
     ],
     "EVENTTYPE2.1.1": [
-     {"agent": "INSTANCE.1.1.2", "patient": "INSTANCE.2.1.1"},
-     {"agent": "INSTANCE.1.1.3", "patient": "INSTANCE.2.1.1"},
-     {"agent": "INSTANCE.1.2.2", "patient": "INSTANCE.2.1.1"}
+     {"agent": "INSTANCE.1.1.2", "patient": "INSTANCE.2.2.1"},
+     {"agent": "INSTANCE.1.1.3", "patient": "INSTANCE.2.2.1"},
+     {"agent": "INSTANCE.1.2.2", "patient": "INSTANCE.2.2.1"}
     ],
-    "EVENTTYPE2.1.2": [
-     {"agent": "INSTANCE.2.1.1", "patient": "INSTANCE.1.1.2"}
-    ],
+    "EVENTTYPE2.1.2": [],
     "EVENTTYPE2.2.1": [
      {"agent": "INSTANCE.1.1.1", "patient": "INSTANCE.1.1.3"},
      {"agent": "INSTANCE.1.1.1", "patient": "INSTANCE.1.2.2"},
@@ -1478,18 +1476,16 @@
      {"agent": "INSTANCE.2.1.2", "patient": "INSTANCE.2.1.1"}
     ],
     "PLACEEVENTTYPE.1": [
-     {"agent": "INSTANCE.2.1.1", "patient": "PLACE.1.1"},
-     {"agent": "INSTANCE.2.1.1", "patient": "PLACE.2.2"},
+     {"agent": "INSTANCE.2.1.1", "patient": "PLACE.1.2"},
      {"agent": "INSTANCE.2.1.3", "patient": "PLACE.2.1"},
-     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.1.2"},
-     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.2.1"}
+     {"agent": "INSTANCE.2.2.1", "patient": "PLACE.1.1"}
     ],
     "PLACEEVENTTYPE.2": [
-     {"agent": "INSTANCE.2.2.3", "patient": "PLACE.2.2"}
+     {"agent": "INSTANCE.1.2.3", "patient": "PLACE.2.1"}
     ]
    },
    "derived": {"INSTANCE.1.1.1": [], "INSTANCE.1.1.2": [], "INSTANCE.1.1.3": [], "INSTANCE.1.2.1": [], "INSTANCE.1.2.2": [], "INSTANCE.1.2.3": [], "INSTANCE.2.1.1": [], "INSTANCE.2.1.2": [], "INSTANCE.2.1.3": [], "INSTANCE.2.2.1": [], "INSTANCE.2.2.2": [], "INSTANCE.2.2.3": []},
-   "state": {"INSTANCE.1.1.1": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.1.1.2": ["BOOLFL.2"], "INSTANCE.1.1.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.1": ["BOOLFL.3"], "INSTANCE.1.2.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.3": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.2.2": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.3": ["BOOLFL.1"]},
+   "state": {"INSTANCE.1.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.1.2": ["BOOLFL.3"], "INSTANCE.1.1.3": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.1": ["BOOLFL.3"], "INSTANCE.1.2.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.1.2.3": ["BOOLFL.1"], "INSTANCE.2.1.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.2": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.1.3": ["BOOLFL.1", "BOOLFL.2"], "INSTANCE.2.2.1": ["BOOLFL.1", "BOOLFL.3"], "INSTANCE.2.2.2": ["BOOLFL.1", "BOOLFL.2", "BOOLFL.3"], "INSTANCE.2.2.3": ["BOOLFL.1", "BOOLFL.3"]},
    "numeric": {
     "INSTANCE.1.1.1": {"NUMFL.1": 0.75519999999999987, "NUMFL.2": 0.40279999999999994},
     "INSTANCE.1.1.2": {"NUMFL.1": 0.9716999999999999, "NUMFL.2": 0.23339999999999997},
@@ -1504,7 +1500,7 @@
     "INSTANCE.2.2.2": {"NUMFL.1": 0.52310000000000001, "NUMFL.2": 0.97030000000000027},
     "INSTANCE.2.2.3": {"NUMFL.1": 0.83839999999999992, "NUMFL.2": 0.65590000000000026}
    },
-   "pairs": [["PAIRFL.2", "INSTANCE.1.1.2", "INSTANCE.2.1.1"], ["PAIRFL.2", "INSTANCE.1.1.3", "INSTANCE.2.2.3"], ["PAIRFL.2", "INSTANCE.1.2.1", "INSTANCE.2.1.1"], ["PAIRFL.2", "INSTANCE.2.1.1", "INSTANCE.1.1.2"], ["PAIRFL.2", "INSTANCE.2.1.1", "INSTANCE.1.2.1"], ["PAIRFL.2", "INSTANCE.2.2.3", "INSTANCE.1.1.3"], ["PAIRFL.3", "INSTANCE.1.1.1", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.1.1.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.1.3", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.1.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.2.1.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.1.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.2.1", "PLACE.1.1"], ["PAIRFL.3", "INSTANCE.2.2.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.2.3", "PLACE.2.1"]]
+   "pairs": [["PAIRFL.2", "INSTANCE.1.1.3", "INSTANCE.2.2.3"], ["PAIRFL.2", "INSTANCE.1.2.1", "INSTANCE.2.2.1"], ["PAIRFL.2", "INSTANCE.1.2.2", "INSTANCE.2.2.1"], ["PAIRFL.2", "INSTANCE.2.2.1", "INSTANCE.1.2.1"], ["PAIRFL.2", "INSTANCE.2.2.1", "INSTANCE.1.2.2"], ["PAIRFL.2", "INSTANCE.2.2.1", "INSTANCE.2.2.3"], ["PAIRFL.2", "INSTANCE.2.2.3", "INSTANCE.1.1.3"], ["PAIRFL.2", "INSTANCE.2.2.3", "INSTANCE.2.2.1"], ["PAIRFL.3", "INSTANCE.1.1.1", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.1.1.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.1.3", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.2", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.1.2.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.1.1", "PLACE.1.1"], ["PAIRFL.3", "INSTANCE.2.1.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.1.3", "PLACE.2.2"], ["PAIRFL.3", "INSTANCE.2.2.1", "PLACE.2.1"], ["PAIRFL.3", "INSTANCE.2.2.2", "PLACE.1.2"], ["PAIRFL.3", "INSTANCE.2.2.3", "PLACE.2.1"]]
   }
  ],
  "error": null

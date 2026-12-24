@@ -690,12 +690,15 @@ PLACE_SPACE_STATS = (
     "vertical_up",
     "vertical_down",
     "vertical_dropped",
+    "vertical_rules_added",
+    "vertical_rules_short",
 )
 """The counts of the moves' space literals (stage d4, WM.83), added to the dynamics statistics
 only in a world with adjacency: the draws against ``adjacent_share`` and the neighbor literals
-added, the draws against ``vertical_share`` and the vertical literals added (up and down), and
-the vertical literals dropped because a drawn literal of the move already reads the same
-comparison (a duplicate or a contradiction)."""
+added, the draws against ``vertical_share`` and the vertical literals added (up and down), the
+vertical literals the quota ``vertical_rules`` added and its shortfall (the stage d4 follow-up,
+WM.131), and the vertical literals dropped because a drawn literal of the move already reads
+the same comparison (a duplicate or a contradiction)."""
 """The counts of the computed literals in the place event types' drawn conditions (stage d3b,
 WM.108), added to the dynamics statistics only when ``effects.computed_share`` is positive."""
 """The counts of the computed literal draws of the place event types (stage d2), added to
@@ -1312,6 +1315,7 @@ def with_space_literals(
     config: Config,
     pair_fluents: PairFluents | None,
     rng: np.random.Generator,
+    quota_rng: np.random.Generator | None = None,
 ) -> Places | None:
     """The places with the space literals of stage d4 (WM.83) appended to every drawn move, in
     label order, from ``rng`` (``world:coordinates``, after the coordinates): at
@@ -1320,10 +1324,17 @@ def with_space_literals(
     literal (origin ``vertical``): up (``VIA.PAIRFL.loc.LOWER.S(agent, patient)``, the mover's
     place lower than the target) or down (``HIGHER.S``) with equal chance, ``S`` uniform among
     ``vertical_scalars``. A vertical literal that reads a comparison a drawn literal of the move
-    already reads (a duplicate or a contradiction) is dropped and counted. The literals follow
-    the location literal; the carry literals (``with_carries``) come after them. A move an
-    event file gave keeps the file's precondition. Nothing is drawn without ``places.space``,
-    without location fluents, or with both shares at 0; the counts go to
+    already reads (a duplicate or a contradiction) is dropped and counted. Then the quota
+    ``place_event_types.vertical_rules`` (the stage d4 follow-up, Jon's ruling WM.131) is a
+    floor: where fewer drawn moves than the quota are vertical after the share draws, that
+    many more drawn moves without a vertical literal get one, drawn uniformly without
+    replacement from ``quota_rng`` (the part ``world:coordinates:vertical_rules``) in label
+    order, each with its direction uniform and its scalar uniform among the vertical scalars
+    the move does not read yet; the shortfall is counted when fewer moves qualify (no move, no
+    scalar to climb). The share's draws are not changed by the quota. The literals follow the
+    location literal; the carry literals (``with_carries``) come after them. A move an event
+    file gave keeps the file's precondition. Nothing is drawn without ``places.space``, without
+    location fluents, or with both shares and the quota at 0; the counts go to
     ``Places.dynamics_stats``."""
     if places is None or places.space is None or pair_fluents is None:
         return places
@@ -1377,15 +1388,8 @@ def with_space_literals(
                     for lit in et.precondition
                     if isinstance(lit, PairLiteral) and lit.pair_fluent == location
                 }
-                reads_same_scalar = any(
-                    isinstance(lit, PairLiteral)
-                    and lit.computed
-                    and lit.fact is not None
-                    and lit.fact.endswith(f".{scalar}")
-                    and lit.fact.startswith(f"VIA.{location}.")
-                    for lit in et.precondition
-                )
-                if pair_literal_key(literal, fluent) in taken or reads_same_scalar:
+                reads = _reads_scalar(et, location, scalar)
+                if pair_literal_key(literal, fluent) in taken or reads:
                     stats["vertical_dropped"] += 1
                 else:
                     added.append(literal)
@@ -1397,7 +1401,63 @@ def with_space_literals(
         event_types.append(
             dataclasses.replace(et, precondition=tuple(et.precondition) + tuple(added))
         )
+    # the quota vertical_rules (the stage d4 follow-up, WM.131), from its own part
+    quota = settings.vertical_rules
+    if quota > 0 and quota_rng is not None:
+        candidates: list[tuple[int, list[str]]] = []
+        vertical_already = 0
+        for index, et in enumerate(event_types):
+            if not et.move or et.explicit or et.location is None:
+                continue
+            if any(
+                isinstance(lit, PairLiteral) and lit.origin == VERTICAL_ORIGIN
+                for lit in et.precondition
+            ):
+                vertical_already += 1
+                continue
+            free = [s for s in scalars if not _reads_scalar(et, et.location, s)]
+            if free:
+                candidates.append((index, free))
+        count = min(max(quota - vertical_already, 0), len(candidates))
+        stats["vertical_rules_short"] = max(quota - vertical_already - count, 0)
+        if count:
+            chosen = sorted(
+                int(i) for i in quota_rng.choice(len(candidates), size=count, replace=False)
+            )
+            for c in chosen:
+                index, free = candidates[c]
+                et = event_types[index]
+                assert et.location is not None
+                up = bool(quota_rng.integers(2) == 0)
+                scalar = free[int(quota_rng.integers(len(free)))]
+                relation = f"{LOWER if up else HIGHER}.{scalar}"
+                literal = PairLiteral(
+                    COMPUTED_VIA,
+                    et.location,
+                    "agent",
+                    "patient",
+                    True,
+                    VERTICAL_ORIGIN,
+                    via_label(et.location, FORWARD, relation),
+                )
+                event_types[index] = dataclasses.replace(
+                    et, precondition=tuple(et.precondition) + (literal,)
+                )
+                stats["vertical_rules_added"] += 1
     return dataclasses.replace(places, event_types=tuple(event_types), dynamics_stats=stats)
+
+
+def _reads_scalar(et: PlaceEventType, location: str, scalar: str) -> bool:
+    """Whether a literal of the move already reads a comparison of the places on ``scalar``
+    through the location fluent (a vertical literal on it would duplicate or contradict it)."""
+    return any(
+        isinstance(lit, PairLiteral)
+        and lit.computed
+        and lit.fact is not None
+        and lit.fact.endswith(f".{scalar}")
+        and lit.fact.startswith(f"VIA.{location}.")
+        for lit in et.precondition
+    )
 
 
 def _drawer(

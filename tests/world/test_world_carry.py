@@ -1248,17 +1248,25 @@ def test_default_full_keeps_every_carried_entity_at_its_carriers_place(share: fl
         assert carrying, "default_full has a scoped pair fluent that is not symmetric"
         assert result.stats["carry"]["draws"]["conditional"] == len(carrying)
     check_carry(runtime.pair_fluents, runtime.links)
+    # carried changes are rare in this world (about 4 to 6 per 1,000 episodes: a carrier must
+    # hold a pair and move while the condition holds), so the sample grows by batches of 1,000
+    # episodes, up to three, until one is seen; every batch checks the invariants
     carried = 0
-    for history in _generator(result, size=(3, 8), steps=(4, 10)).run(7, EPISODES, STATS_STREAM):
-        states = replay(runtime, history)
-        for state in states:
-            assert link_violations_of(runtime, state.pairs) == []
-            assert _carried_violations(runtime, state) == []
-        for step in history.steps:
-            for recorded in step.events:
-                carried += sum(
-                    1 for c in recorded.changes if getattr(c, "cause", None) == CARRIED_CAUSE
-                )
+    for seed in (7, 8, 9):
+        for history in _generator(result, size=(3, 8), steps=(4, 10)).run(
+            seed, EPISODES, STATS_STREAM
+        ):
+            states = replay(runtime, history)
+            for state in states:
+                assert link_violations_of(runtime, state.pairs) == []
+                assert _carried_violations(runtime, state) == []
+            for step in history.steps:
+                for recorded in step.events:
+                    carried += sum(
+                        1 for c in recorded.changes if getattr(c, "cause", None) == CARRIED_CAUSE
+                    )
+        if carried or not carrying:
+            break
     if carrying:
         assert carried > 0
 

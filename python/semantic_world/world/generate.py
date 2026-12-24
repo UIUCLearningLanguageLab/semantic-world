@@ -115,6 +115,9 @@ from semantic_world.world.stats import episode_stats, move_directions, world_sta
 from semantic_world.world.streams import WorldStreams
 
 COORDINATES_STREAM = "coordinates"
+VERTICAL_RULES_PART = "vertical_rules"
+"""The part of ``world:coordinates`` the quota ``place_event_types.vertical_rules`` draws from
+(stage d4 follow-up, WM.131)."""
 
 TAXONOMY_DIR = "taxonomy"
 STATS_FILE = "world_stats.yaml"
@@ -420,7 +423,13 @@ def define(config: Config) -> WorldResult:
     places = with_endings(places, links, facts)
     # the space literals of the moves (stage d4, WM.83): the neighbor literal at adjacent_share
     # and the vertical literal at vertical_share, from world:coordinates after the coordinates
-    places = with_space_literals(places, config, pair_fluents, streams.coordinates)
+    places = with_space_literals(
+        places,
+        config,
+        pair_fluents,
+        streams.coordinates,
+        streams.part(COORDINATES_STREAM, VERTICAL_RULES_PART),
+    )
     # the carry conditions (stage d3b, WM.85), drawn from world:carry once every effect of the
     # world is known, and the carry effects and literals of the moves
     pair_fluents, carry_condition_draws = _carry_conditions(

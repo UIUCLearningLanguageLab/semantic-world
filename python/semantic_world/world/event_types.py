@@ -1069,6 +1069,7 @@ class _Dynamics:
             "literals_dropped_duplicate": 0,
             "literals_dropped_unachievable": 0,
             "literals_redrawn": 0,
+            "inherited_replacements_kept": 0,
             "conditions_redrawn": 0,
             "conditions_dropped": 0,
             "numeric_literals_redrawn": 0,
@@ -1371,7 +1372,7 @@ class _Dynamics:
                 roles, rng, forbidden, effects, kept, self.rng_location_same
             )
             if candidate is not None:
-                return self._maybe_partners_literal(candidate, roles, forbidden, effects, kept)
+                return candidate
             self.pair_stats["precondition_replacements_failed"] += 1
         return literal
 
@@ -1391,7 +1392,8 @@ class _Dynamics:
         same part, drawn again up to ``MAX_TRIES`` times while it fills a slot the precondition
         already fills, clashes with a pair condition of the effects, or is implied by,
         contradicts, or implies a literal of ``kept``; the drawn literal is kept when none
-        fits. Nothing is read without adjacency or with the kind's weight at 0."""
+        fits. Nothing is read without adjacency or with the kind's weight at 0. Run by
+        ``apply_replacements`` after the quotas (Jon's ruling WM.132), never during the draw."""
         rng = self.rng_partners
         weights = {k: w for k, w in self.pair_config.literal_kinds.items() if w > 0}
         weight = weights.get("partners", 0.0)
@@ -1443,7 +1445,9 @@ class _Dynamics:
         ``numeric_share`` and then by a pair literal at ``pair_share``, each from its own
         stream; ``forbidden`` holds the slots the precondition already fills, ``effects`` the
         effects whose conditions a pair literal must leave as conditions, and ``kept`` the
-        literals a pair literal must neither imply nor be implied by."""
+        literals a pair literal must neither imply nor be implied by. The ``partners`` and the
+        computed replacements come later, after the quotas (``apply_replacements``, Jon's
+        ruling WM.132)."""
         rng = self.rng_preconditions
         numeric_rng = self.rng_numeric_preconditions if numeric_rng is None else numeric_rng
         pair_rng = self.rng_pair_preconditions if pair_rng is None else pair_rng
@@ -1457,14 +1461,8 @@ class _Dynamics:
                 )
                 if numeric is None:
                     return None
-                return self._maybe_computed_literal(
-                    self._maybe_pair_literal(
-                        numeric, roles, set(forbidden), pair_rng, effects, kept
-                    ),
-                    roles,
-                    set(forbidden),
-                    effects,
-                    kept,
+                return self._maybe_pair_literal(
+                    numeric, roles, set(forbidden), pair_rng, effects, kept
                 )
             if produced and rng.random() < self.preconditions_config.enabled_share:
                 fluent, value = produced[int(rng.integers(len(produced)))]
@@ -1475,14 +1473,8 @@ class _Dynamics:
                 literal = self._maybe_numeric_literal(
                     Literal(role, fluent, value), set(forbidden), numeric_rng
                 )
-                return self._maybe_computed_literal(
-                    self._maybe_pair_literal(
-                        literal, roles, set(forbidden), pair_rng, effects, kept
-                    ),
-                    roles,
-                    set(forbidden),
-                    effects,
-                    kept,
+                return self._maybe_pair_literal(
+                    literal, roles, set(forbidden), pair_rng, effects, kept
                 )
         return None
 
@@ -1532,7 +1524,8 @@ class _Dynamics:
     ) -> AnyLiteral:
         """The literal, or a computed literal over the roles at ``computed_share`` from
         ``world:computed`` (the literal again when none was found), after every other
-        replacement (stage d2); nothing is drawn with the share at 0 or without a pool."""
+        replacement (stage d2) and after the quotas (``apply_replacements``, Jon's ruling
+        WM.132); nothing is drawn with the share at 0 or without a pool."""
         share = self.preconditions_config.computed_share
         if self.pool is None or share <= 0:
             return literal
@@ -2971,6 +2964,111 @@ class _Dynamics:
             self.adjacent_quota[draft.event_type.label] = literal
             self.pair_stats["adjacent_rules_added"] += 1
 
+    # The replacement draws, after the quotas (stage d4 follow-up, WM.132) ---------------------
+
+    def apply_replacements(self) -> None:
+        """Replace drawn precondition literals once the quotas have placed theirs (Jon's ruling
+        WM.132 on stage d4's question 5): the ``partners`` kind (stage d4, WM.98) on the drawn
+        pair literals of the two-place event types, from ``world:coordinates:partners``, and
+        then the computed literals of stage d2 at ``computed_share`` from ``world:computed``,
+        on every drawn literal. The feature literals come first, in feature order, each
+        replaced once and swapped into every event type that inherits it where the replacement
+        fits (kept as drawn where it does not); then the own literals of every event type, in
+        the event types' order. A quota's literal and a compiled literal are never replaced,
+        and a replacement must fit the precondition as it stands: it fills no slot another
+        literal fills or a condition reads, is achievable, fits the conditions, and neither
+        implies nor contradicts another literal or a compiled literal the adds will get.
+        Turning a replacement share on then leaves every quota's choice where it was, and
+        changes only the literals that got a replacement (the principle of WM.109)."""
+        replaced_features: list[tuple[AnyLiteral, AnyLiteral]] = []
+        for feature in self.static.features:
+            literal = self.feature_literals.get(feature)
+            if literal is None:
+                continue
+            replacement = self._replacement(literal, ROLES, set(), (), [])
+            if replacement is not literal:
+                replaced_features.append((literal, replacement))
+                self.feature_literals[feature] = replacement  # type: ignore[assignment]
+        for et in self.static.event_types:
+            draft = self.drafts[et.label]
+            if draft.explicit is not None and draft.explicit.precondition is not None:
+                continue
+            literals = list(draft.precondition)
+            for i, literal in enumerate(literals):
+                slot = _literal_slot(literal, self.pair_fluents)
+                if slot in draft.quota_literal_keys or (
+                    isinstance(literal, PairLiteral) and literal.compiled
+                ):
+                    continue
+                others = [lit for j, lit in enumerate(literals) if j != i]
+                forbidden = {
+                    _literal_slot(lit, self.pair_fluents) for lit in others
+                } | condition_keys(draft.effects)
+                kept = others + self.virtual_compiled(draft)
+                if slot in draft.own_literal_keys:
+                    replacement = self._replacement(
+                        literal, draft.roles, forbidden, draft.effects, kept
+                    )
+                else:
+                    replacement = next(
+                        (new for old, new in replaced_features if old == literal), literal
+                    )
+                    if replacement is not literal and not self._replacement_fits(
+                        replacement, draft, forbidden, kept
+                    ):
+                        self.stats["inherited_replacements_kept"] += 1
+                        continue
+                if replacement is literal:
+                    continue
+                literals[i] = replacement
+                if slot in draft.own_literal_keys:
+                    draft.own_literal_keys.discard(slot)
+                    draft.own_literal_keys.add(_literal_slot(replacement, self.pair_fluents))
+            draft.precondition = tuple(literals)
+
+    def _replacement(
+        self,
+        literal: AnyLiteral,
+        roles: tuple[str, ...],
+        forbidden: set[tuple],
+        effects: Sequence[Effect],
+        kept: Sequence[AnyLiteral],
+    ) -> AnyLiteral:
+        """The literal after the replacement draws of ``apply_replacements``: the ``partners``
+        kind on a drawn pair literal of two roles, then the computed replacement."""
+        candidate = literal
+        if (
+            isinstance(candidate, PairLiteral)
+            and not candidate.computed
+            and not candidate.compiled
+            and len(roles) == 2
+        ):
+            candidate = self._maybe_partners_literal(candidate, roles, forbidden, effects, kept)
+        return self._maybe_computed_literal(candidate, roles, forbidden, effects, kept)
+
+    def _replacement_fits(
+        self,
+        literal: AnyLiteral,
+        draft: _Draft,
+        forbidden: set[tuple],
+        kept: Sequence[AnyLiteral],
+    ) -> bool:
+        """Whether a feature literal's replacement fits an event type that inherits it."""
+        if _literal_slot(literal, self.pair_fluents) in forbidden:
+            return False
+        if isinstance(literal, PairLiteral):
+            adds, deletes = self.pair_adds_and_deletes()
+            fluent = self.pair_fluents[literal.pair_fluent]
+            if not pair_literal_achievable(literal, fluent, adds, deletes):
+                return False
+            if not precondition_literal_fits_conditions(
+                literal, draft.effects, self.pair_fluents, draft.roles
+            ):
+                return False
+            if implied_conflict(literal, kept, self.pair_fluents, draft.roles):
+                return False
+        return True
+
     # The whole procedure ----------------------------------------------------------------------
 
     def run(self) -> EventTypes:
@@ -3007,6 +3105,7 @@ class _Dynamics:
                     changed |= self.fix_implied_literals(draft, achievable, produced)
             if not changed:
                 break
+        self.apply_replacements()
         self.compile_profile_literals()
         self.draw_conditions()
         self.compile_link_effects()

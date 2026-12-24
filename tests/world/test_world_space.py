@@ -31,6 +31,7 @@ import pytest
 import yaml
 
 from semantic_world.taxonomy.config import ConfigError
+from semantic_world.world.carry import direction_facts
 from semantic_world.world.computed import ADJACENT, FORWARD, partners_label, via_label
 from semantic_world.world.config import SpaceConfig, config_from_mapping, load_config
 from semantic_world.world.definition import runtime_definition
@@ -516,12 +517,24 @@ def test_every_move_that_needs_adjacency_goes_to_a_neighbor_in_every_episode(
 
 
 def test_the_space_literals_are_drawn_from_their_own_stream(tiny_full: WorldResult) -> None:
-    """Turning the shares to 0 removes the literals and changes nothing else: every record but
-    the moves' preconditions is the same, and a move's precondition is the other world's plus
-    the space literals."""
-    none = _world("tiny_full", {"place_event_types": {"adjacent_share": 0, "vertical_share": 0}})
+    """Turning the shares and the quota to 0 removes the literals and changes nothing else:
+    every record but the moves' preconditions is the same, and a move's precondition is the
+    other world's plus the space literals."""
+    none = _world(
+        "tiny_full",
+        {"place_event_types": {"adjacent_share": 0, "vertical_share": 0, "vertical_rules": 0}},
+    )
     assert none.places is not None and none.places.space is not None
     assert not any(_space_literals(none).values())
+    # the quota alone adds one vertical literal (WM.131), from its own part
+    quota_only = _world(
+        "tiny_full",
+        {"place_event_types": {"adjacent_share": 0, "vertical_share": 0, "vertical_rules": 1}},
+    )
+    added = [lit for lits in _space_literals(quota_only).values() for lit in lits]
+    assert len(added) == 1 and added[0].origin == VERTICAL_ORIGIN
+    assert quota_only.stats["space"]["draws"]["vertical_rules_added"] == 1
+    assert quota_only.stats["space"]["draws"]["vertical_rules_short"] == 0
     assert tiny_full.places is not None and tiny_full.places.space is not None
     assert np.array_equal(none.places.space.coordinates, tiny_full.places.space.coordinates)
     on = {et["label"]: et for et in tiny_full.definition.record()["event_types"]}
@@ -609,8 +622,17 @@ def test_the_quota_gives_adjacent_rules_two_place_event_types_the_adjacent_liter
 def test_the_partners_kind_replaces_pair_literals_at_its_share_from_its_own_part(
     tiny_full: WorldResult,
 ) -> None:
+    # the quota same_rules runs first (WM.132) and gives both of the tiny full world's two-place
+    # event types with a pair literal SAME on the location fluent, which the partners literal
+    # contradicts; so this test turns the quota off to see the kind land
     zero = _world(
-        "tiny_full", {"pair_fluents": {"literal_kinds": {"pair": 0.6, "same": 0.1, "some": 0.3}}}
+        "tiny_full",
+        {
+            "pair_fluents": {
+                "same_rules": 0,
+                "literal_kinds": {"pair": 0.6, "same": 0.1, "some": 0.3},
+            }
+        },
     )
     assert zero.event_types.pair_stats["partners_replacement_draws"] == 0
     assert not any(_adjacent_partners(zero).values())
@@ -618,7 +640,8 @@ def test_the_partners_kind_replaces_pair_literals_at_its_share_from_its_own_part
         "tiny_full",
         {
             "pair_fluents": {
-                "literal_kinds": {"pair": 0.6, "same": 0.1, "some": 0.3, "partners": 20}
+                "same_rules": 0,
+                "literal_kinds": {"pair": 0.6, "same": 0.1, "some": 0.3, "partners": 20},
             }
         },
     )
@@ -742,8 +765,249 @@ def test_the_corpus_scene_block_accepts_neighbors() -> None:
 
 
 # ---------------------------------------------------------------------------------------------
+# The follow-up: the quota vertical_rules (WM.131) and the quotas before the replacements
+# (WM.132)
+# ---------------------------------------------------------------------------------------------
+
+
+def _vertical_by_move(result: WorldResult) -> dict[str, PairLiteral | None]:
+    """Each drawn move's vertical literal, or None."""
+    places = result.places
+    assert places is not None
+    return {
+        et.label: next(
+            (
+                lit
+                for lit in et.precondition
+                if isinstance(lit, PairLiteral) and lit.origin == VERTICAL_ORIGIN
+            ),
+            None,
+        )
+        for et in places.event_types
+        if et.move and not et.explicit
+    }
+
+
+def _check_plain_and_vertical_moves(result: WorldResult, name: str, seed: int) -> None:
+    """The property of WM.131: the world has both a plain move and a move up or down, where
+    the world makes that possible; a seed that makes one of the two impossible is reported by a
+    skip that says why."""
+    places = result.places
+    assert places is not None and places.space is not None
+    vertical = _vertical_by_move(result)
+    draws = result.stats["space"]["draws"]
+    if not vertical:
+        pytest.skip(f"{name} with seed {seed} draws no move, so no move up or down is possible")
+    if not vertical_scalars(places):
+        pytest.skip(f"{name} with seed {seed} has no scalar to climb")
+    climbing = [label for label, lit in vertical.items() if lit is not None]
+    plain = [label for label, lit in vertical.items() if lit is None]
+    assert climbing, "the quota vertical_rules 1 left no move up or down"
+    assert draws["vertical_rules_short"] == 0
+    # the quota is a floor (WM.131): it adds what the share's draws left short of it
+    assert draws["vertical_rules_added"] == max(0, 1 - draws["vertical_added"])
+    assert len(climbing) == draws["vertical_added"] + draws["vertical_rules_added"]
+    if not plain:
+        if draws["vertical_added"] == len(vertical):
+            pytest.skip(
+                f"{name} with seed {seed}: vertical_share made every one of the {len(vertical)} "
+                "moves vertical, so no plain move is possible"
+            )
+        pytest.skip(
+            f"{name} with seed {seed} draws {len(vertical)} move(s), which the quota makes "
+            "vertical, so no plain move is possible"
+        )
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
+def test_the_tiny_full_world_has_a_plain_move_and_a_move_up_or_down(seed: int) -> None:
+    _check_plain_and_vertical_moves(_world("tiny_full", seed=seed), "tiny_full", seed)
+
+
+@SLOW
+@pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
+def test_the_default_full_world_has_a_plain_move_and_a_move_up_or_down(seed: int) -> None:
+    _check_plain_and_vertical_moves(_world("default_full", seed=seed), "default_full", seed)
+
+
+def test_the_quota_vertical_rules_is_a_floor_drawn_from_its_own_part(
+    tiny_full: WorldResult,
+) -> None:
+    """With the share at 1 every move is vertical and the quota adds nothing; with the share at
+    0 the quota alone adds its number; the quota's shortfall is reported; the quota's literal
+    has the form of the share's; and the quota changes nothing but what it adds."""
+    all_by_share = _world("tiny_full", VERTICAL)
+    draws = all_by_share.stats["space"]["draws"]
+    assert draws["vertical_rules_added"] == 0 and draws["vertical_rules_short"] == 0
+    assert all(lit is not None for lit in _vertical_by_move(all_by_share).values())
+    two = _world("tiny_full", {"place_event_types": {"vertical_share": 0, "vertical_rules": 2}})
+    draws = two.stats["space"]["draws"]
+    moves = len(_vertical_by_move(two))
+    assert draws["vertical_rules_added"] == min(2, moves)
+    assert draws["vertical_rules_short"] == 2 - min(2, moves)
+    many = _world("tiny_full", {"place_event_types": {"vertical_share": 0, "vertical_rules": 50}})
+    draws = many.stats["space"]["draws"]
+    assert draws["vertical_rules_added"] == moves and draws["vertical_rules_short"] == 50 - moves
+    places = many.places
+    assert places is not None
+    for lit in _vertical_by_move(many).values():
+        assert lit is not None and lit.kind == COMPUTED_VIA and lit.value
+        assert lit.roles == ("agent", "patient")
+        relation = (lit.fact or "").removeprefix(f"VIA.{lit.pair_fluent}.")
+        head, _, scalar = relation.partition(".")
+        assert head in ("LOWER", "HIGHER") and scalar in vertical_scalars(places)
+    # the quota draws from its own part: the world with the quota at 0 differs from tiny_full
+    # (quota 1) only by the literal the quota added
+    none = _world("tiny_full", {"place_event_types": {"vertical_rules": 0}})
+    on = {
+        et["label"]: et
+        for et in tiny_full.definition.record()["event_types"]
+        if et["kind"] != "place_event_type"
+    }
+    off = {
+        et["label"]: et
+        for et in none.definition.record()["event_types"]
+        if et["kind"] != "place_event_type"
+    }
+    assert on == off
+    on_places = {et.label: et for et in tiny_full.places.event_types}  # type: ignore[union-attr]
+    off_places = {et.label: et for et in none.places.event_types}  # type: ignore[union-attr]
+    added = 0
+    for label, et in on_places.items():
+        other = off_places[label]
+        if et == other:
+            continue
+        added += 1
+        assert et.effects == other.effects
+        assert et.precondition[:-1] == other.precondition
+        assert isinstance(et.precondition[-1], PairLiteral)
+        assert et.precondition[-1].origin == VERTICAL_ORIGIN
+    assert added == tiny_full.stats["space"]["draws"]["vertical_rules_added"]
+
+
+def _quota_choices(result: WorldResult) -> dict[str, Any]:
+    return {
+        "same": dict(result.event_types.same_quota),
+        "adjacent": dict(result.event_types.adjacent_quota),
+        "vertical": _vertical_by_move(result),
+    }
+
+
+PARTNERS_HIGH = {
+    "pair_fluents": {"literal_kinds": {"pair": 0.6, "same": 0.1, "some": 0.3, "partners": 20}}
+}
+
+
+def test_the_quotas_run_before_the_replacement_draws() -> None:
+    """WM.132: turning a replacement share on (stage d2's computed preconditions, stage d4's
+    partners kind, stage d3b's computed conditions) leaves every quota's choice where it was,
+    and a replacement never lands on a quota's literal or against it."""
+    base = {"pair_fluents": {"adjacent_rules": 1}}
+    plain = _world("tiny_full", base, {"event_types": {"preconditions": {"computed_share": 0}}})
+    configured = _world("tiny_full", base)
+    partners = _world("tiny_full", base, PARTNERS_HIGH)
+    conditions_off = _world("tiny_full", base, {"event_types": {"effects": {"computed_share": 0}}})
+    everything = _world(
+        "tiny_full",
+        base,
+        {
+            "event_types": {
+                "preconditions": {"computed_share": 0.5},
+                "effects": {"computed_share": 0.5},
+            }
+        },
+        PARTNERS_HIGH,
+    )
+    choices = _quota_choices(plain)
+    assert choices["same"] and choices["adjacent"]
+    assert any(lit is not None for lit in choices["vertical"].values())
+    for other in (configured, partners, conditions_off, everything):
+        assert _quota_choices(other) == choices
+    # the quotas' literals stand in the preconditions of the worlds with the replacements on,
+    # and no replacement contradicts one: a partners literal on the location fluent never
+    # joins a SAME literal on it
+    for result in (partners, everything):
+        by_label = {et.label: et for et in result.event_types.event_types}
+        for label, literal in choices["same"].items():
+            precondition = by_label[label].precondition
+            assert literal in precondition
+            assert not any(
+                isinstance(lit, PairLiteral)
+                and lit.kind == COMPUTED_PARTNERS
+                and lit.pair_fluent == literal.pair_fluent
+                for lit in precondition
+            )
+        for label, literal in choices["adjacent"].items():
+            assert literal in by_label[label].precondition
+    assert everything.event_types.pair_stats["partners_replacement_draws"] > 0
+    # the worlds differ only in the literals the replacements changed: every event type whose
+    # precondition is not the plain world's holds a computed or partners literal
+    on = {et["label"]: et for et in everything.definition.record()["event_types"]}
+    off = {et["label"]: et for et in plain.definition.record()["event_types"]}
+    changed = 0
+    for label, record in on.items():
+        if record["precondition"] != off[label]["precondition"]:
+            changed += 1
+            # a computed literal's record carries its fact (a partners literal is one)
+            assert any(lit.get("fact") for lit in record["precondition"]["literals"]), label
+    assert changed > 0
+
+
+# ---------------------------------------------------------------------------------------------
 # The carry conditions read the move's direction
 # ---------------------------------------------------------------------------------------------
+
+
+def _fixed_by_move(et: Any) -> set[str]:
+    fixed: set[str] = set()
+    for lit in et.precondition:
+        if isinstance(lit, PairLiteral) and lit.computed and lit.fact and lit.first == "agent":
+            fixed.add(lit.fact)
+            if lit.value and ".LOWER." in lit.fact:
+                fixed.add(lit.fact.replace(".LOWER.", ".HIGHER.", 1))
+            if lit.value and ".HIGHER." in lit.fact:
+                fixed.add(lit.fact.replace(".HIGHER.", ".LOWER.", 1))
+    return fixed
+
+
+def test_the_direction_pool_holds_only_facts_the_moves_do_not_fix(
+    carry_space: WorldResult,
+) -> None:
+    """WM.130: a carry condition's direction pool leaves out every fact that every move on the
+    location fluent fixes itself, so that no drawn condition always holds or never holds."""
+    places = carry_space.places
+    assert places is not None and places.space is not None
+    pool = direction_facts(places, carry_space.pair_fluents)
+    assert pool
+    for fluent in carry_space.pair_fluents.locations:
+        moves = [et for et in places.moves if et.location == fluent.label]
+        facts = pool[fluent.label]
+        if not moves:
+            assert facts == []
+            continue
+        for fact in facts:
+            assert any(fact not in _fixed_by_move(et) for et in moves), fact
+        # every drawn move requires adjacency (adjacent_share 1.0), so the adjacency fact is
+        # out unless a move lacks the literal
+        adjacency = via_label(fluent.label, FORWARD, ADJACENT)
+        lacking = [et for et in moves if adjacency not in _fixed_by_move(et)]
+        assert (adjacency in facts) == bool(lacking)
+    # with the share at 0 no drawn move requires adjacency, and the fact is in the pool
+    free = _world(
+        "tiny_carry",
+        {"places": {"space": {"dimensions": 2}}, "place_event_types": {"adjacent_share": 0}},
+    )
+    assert free.places is not None
+    free_pool = direction_facts(free.places, free.pair_fluents)
+    for fluent in free.pair_fluents.locations:
+        if any(et.location == fluent.label for et in free.places.moves):
+            assert via_label(fluent.label, FORWARD, ADJACENT) in free_pool[fluent.label]
+    # and the drawn direction conditions read only facts of the pool
+    runtime = carry_space.definition.runtime()
+    for f in runtime.pair_fluents:
+        for lit in f.carry_condition or ():
+            if isinstance(lit, PairLiteral) and TARGET_ROLE in lit.roles:
+                assert lit.fact in pool[lit.pair_fluent]
 
 
 def test_a_carry_condition_may_read_the_moves_direction(carry_space: WorldResult) -> None:
@@ -920,6 +1184,8 @@ def test_the_statistics_describe_the_space(tiny_full: WorldResult, vertical: Wor
         "vertical_up",
         "vertical_down",
         "vertical_dropped",
+        "vertical_rules_added",
+        "vertical_rules_short",
     }
     assert stats["draws"]["adjacent_added"] == stats["moves_to_neighbors"]
     assert stats["mean_distance"]["within_leaf"] > 0

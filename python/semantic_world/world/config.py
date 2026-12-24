@@ -675,6 +675,12 @@ class PlaceEventTypesConfig:
     place scalar (stage d4, WM.83): ``VIA.PAIRFL.loc.LOWER.S(agent, patient)`` (up) or
     ``HIGHER.S`` (down), with equal chance, ``S`` uniformly among height and the ordinary place
     scalars; nothing without ``places.space``."""
+    vertical_rules: int = 0
+    """The quota of drawn moves that must go up or down (stage d4 follow-up, Jon's ruling
+    WM.131): after the share draws, that many moves without a vertical literal get one, drawn
+    uniformly without replacement from the part ``world:coordinates:vertical_rules``, where the
+    world has moves and a scalar to climb; the shortfall is recorded. The code's default is 0,
+    and the full worlds set 1 (WM.63's pattern until stage d7)."""
 
     @property
     def labels(self) -> tuple[str, ...]:
@@ -697,6 +703,7 @@ class PlaceEventTypesConfig:
             "density": None if self.density is None else list(self.density),
             "adjacent_share": self.adjacent_share,
             "vertical_share": self.vertical_share,
+            "vertical_rules": self.vertical_rules,
         }
 
 
@@ -1357,9 +1364,18 @@ def _read_place_event_types(
         band = (low, high)
     adjacent_share = node.probability("adjacent_share", 1.0)
     vertical_share = node.probability("vertical_share", 0.25)
+    vertical_rules = node.int("vertical_rules", 0, min=0)
     node.finish()
     return PlaceEventTypesConfig(
-        count, move_share, constraints, families, sampling, band, adjacent_share, vertical_share
+        count,
+        move_share,
+        constraints,
+        families,
+        sampling,
+        band,
+        adjacent_share,
+        vertical_share,
+        vertical_rules,
     )
 
 
