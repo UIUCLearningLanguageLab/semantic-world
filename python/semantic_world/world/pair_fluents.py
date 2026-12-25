@@ -766,8 +766,8 @@ def generate_pair_fluents(
     rng_d = streams.pair_fluents_d
     # The acyclic profiles (stage d6, WM.81) come from world:acyclic, the last of the phase (d)
     # streams, one draw per pair fluent that is not symmetric, in label order, at
-    # pair_fluents.acyclic_share; an event file's entry replaces the drawn value, and a
-    # carrying pair fluent (drawn later) is acyclic whatever this draw said.
+    # pair_fluents.acyclic_share; an override or an event file's entry replaces the drawn value,
+    # and a carrying pair fluent (drawn later) is acyclic whatever this draw said.
     acyclic_share = getattr(config, "acyclic_share", 0.0)
     rng_a = streams.acyclic
     for index, (label, symmetry, functional, rate) in enumerate(drawn, start=1):
@@ -787,6 +787,8 @@ def generate_pair_fluents(
                 rate = float(override.initial_rate)
             if getattr(override, "backward_functional", None) is not None:
                 backward = bool(override.backward_functional)
+            if getattr(override, "acyclic", None) is not None:
+                acyclic = bool(override.acyclic)
         entry = explicit.get(label)
         if entry is not None:
             symmetry = str(entry["symmetry"])

@@ -8,7 +8,10 @@ carrying pair fluent, the identity kept in ``tests/figures/snapshot.yaml`` as
 fluent is between entities and not symmetric, every carrying one is acyclic, and every acyclic
 one has its chain fact, declared asymmetric; every add on an acyclic pair fluent carries the
 compiled literal ``NOT CHAIN.PAIRFL.k(second, first)`` of origin ``acyclic``, after its profile
-literals and before the links' literals, and keeps no condition; the runtime and the brute-force
+literals and before the links' literals, on a conditional add too (Jon's ruling WM.160, the stage
+d6 follow-up: an add on an acyclic pair fluent may keep a condition, from an event file or from
+the draws, and the override ``pair_fluents.fluents.PAIRFL.<n>.acyclic`` sets the profile); the
+runtime and the brute-force
 evaluator agree on legality and derivation in 1,000 random states; the chain fact agrees with
 the brute-force closure at every time point of the statistics episodes, where the longest chain
 of the statistics is the longest the closure finds; no loop forms in 1,000 episodes of the full
@@ -53,6 +56,7 @@ from semantic_world.world.episodes import (
     Relatedness,
 )
 from semantic_world.world.errors import DefinitionError, WorldError
+from semantic_world.world.event_types import keeps_no_condition
 from semantic_world.world.fixtures import (
     FIXTURES_DIR,
     BruteEvent,
@@ -83,6 +87,7 @@ from semantic_world.world.runtime import (
     Event,
     State,
     able_table,
+    apply,
     chain_closure,
     derive,
     interferes,
@@ -421,7 +426,7 @@ def test_every_add_on_an_acyclic_pair_fluent_carries_the_chain_literal(
         adds = _adds_on_acyclic(definition)
         assert adds, "the attachment pair fluent has its attaching event type"
         for et, effect in adds:
-            assert not effect.condition, "an add on an acyclic pair fluent keeps no condition"
+            # a conditional add keeps the chain literal too (Jon's ruling WM.160)
             chain = [
                 lit
                 for lit in et.precondition
@@ -963,3 +968,183 @@ def test_generated_fixtures_of_the_full_world_carry_the_chain_literal() -> None:
             if lit.get("origin") == ACYCLIC_ORIGIN
         )
     assert found > 0
+
+
+# ---------------------------------------------------------------------------------------------
+# Jon's ruling WM.160 (the stage d6 follow-up): conditional adds on acyclic pair fluents
+# ---------------------------------------------------------------------------------------------
+
+CONDITIONAL_FILE: dict[str, Any] = {
+    "pair_fluents": EVENT_FILE["pair_fluents"],
+    "event_types": {
+        **EVENT_FILE["event_types"],
+        "EVENTTYPE2.2.1": {
+            "requirement": "TRUE",
+            "precondition": "TRUE",
+            "effects": ["when agent.BOOLFL.1 then PAIRFL.1(agent, patient) := 1"],
+        },
+    },
+}
+"""``EVENT_FILE`` with a conditional add on the general acyclic ``PAIRFL.1``."""
+
+
+def _conditional_adds_on_acyclic(definition: RuntimeDefinition) -> list[tuple[Any, Any]]:
+    return [(et, effect) for et, effect in _adds_on_acyclic(definition) if effect.condition]
+
+
+def _check_conditional_adds_against_brute_force(
+    result: WorldResult, labels: list[str], rng: np.random.Generator, states: int
+) -> None:
+    """In random states, the runtime and the brute-force evaluator agree on the legal bindings
+    of the event types ``labels`` and on the pairs after each legal event; the add happens where
+    the condition holds and is skipped where it fails, and no state formed has a loop."""
+    runtime = result.definition.runtime()
+    record, entities, _ = fixture_inputs(result.definition)
+    brute = BruteForce(record, entities, fixture_places(result.definition) or ())
+    added = skipped = 0
+    for _ in range(states):
+        state = _random_state(runtime, rng)
+        for label in labels:
+            et = runtime.event_type(label)
+            effect = next(e for e in et.effects if e.pair and e.value and e.condition)
+            k = runtime.pair_index(effect.fluent)
+            got = [_labels(runtime, label, b) for b in legal_bindings(runtime, state, label)]
+            assert got == brute.legal_bindings(
+                label,
+                _brute_state(runtime, state),
+                None,
+                _brute_numeric(runtime, state),
+                _brute_pairs(runtime, state),
+            ), label
+            for binding in legal_bindings(runtime, state, label):
+                event = Event(label, binding)
+                after = apply(runtime, state, [event], drift=False)
+                brute.step(
+                    _brute_state(runtime, state),
+                    _brute_numeric(runtime, state),
+                    [_brute_event(runtime, event)],
+                    _brute_pairs(runtime, state),
+                )
+                assert brute.pairs_record(brute.pairs_after) == after.pairs_record(runtime)
+                fluent = runtime.pair_fluent(effect.fluent)
+                assert profile_violations(fluent, np.asarray(after.pairs[k], dtype=bool)) == []
+                first = binding[et.roles.index(effect.role)]
+                second = binding[et.roles.index(effect.second)]
+                if after.pairs[k][first, second] and not state.pairs[k][first, second]:
+                    added += 1
+                else:
+                    skipped += 1
+    assert added > 0 and skipped > 0, (added, skipped)
+
+
+def test_an_event_file_gives_a_conditional_add_on_an_acyclic_pair_fluent(tmp_path: Path) -> None:
+    result = _file_world(tmp_path, CONDITIONAL_FILE, pair_fluents={"acyclic_share": 0})
+    runtime = result.definition.runtime()
+    fluent = runtime.pair_fluent("PAIRFL.1")
+    assert fluent.acyclic and not fluent.functional and not fluent.asymmetric
+    # the chain literal is in the precondition, where the roles are bound, and the add keeps
+    # its condition
+    add = runtime.event_type("EVENTTYPE2.2.1")
+    assert [lit.text for lit in add.precondition] == ["NOT CHAIN.PAIRFL.1(patient, agent)"]
+    assert add.precondition[0].origin == ACYCLIC_ORIGIN
+    assert [e.text for e in add.effects] == [
+        "when agent.BOOLFL.1 then PAIRFL.1(agent, patient) := 1"
+    ]
+    # the loader accepts the record
+    from semantic_world.world.generate import write_result
+
+    folder = write_result(result, tmp_path / "world")
+    record = json.loads((folder / "definition.json").read_text(encoding="utf-8"))
+    entities = pl.read_csv(folder / "entities.csv", schema_overrides={"label": pl.Utf8})
+    places = pl.read_csv(folder / "places.csv", schema_overrides={"label": pl.Utf8})
+    pairs = pl.read_csv(
+        folder / "initial_pairs.csv",
+        schema_overrides={c: pl.Utf8 for c in ("pair_fluent", "first", "second")},
+    )
+    assert runtime_definition(record, entities, places, pairs).record == record
+    _check_conditional_adds_against_brute_force(
+        result, ["EVENTTYPE2.2.1"], np.random.default_rng(20261226), 200
+    )
+    # the world runs, and no loop forms
+    for history in _generator(result).run(7, 200, STATS_STREAM):
+        for state in replay(runtime, history):
+            matrix = np.asarray(state.pairs[runtime.pair_index("PAIRFL.1")], dtype=bool)
+            assert profile_violations(fluent, matrix) == []
+
+
+GENERAL_ACYCLIC: dict[str, Any] = {
+    "pair_fluents": {
+        "fluents": {
+            "PAIRFL.1": {
+                "symmetry": "general",
+                "functional": False,
+                "backward_functional": False,
+                "acyclic": True,
+            }
+        },
+        "carry": {"conditional_share": 0},
+    },
+    "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0},
+}
+"""``tiny_full`` with ``PAIRFL.1`` a general acyclic pair fluent that neither carries nor is the
+attachment: the override of Jon's ruling WM.160 sets the profile, and a conditional add on it
+is possible."""
+
+
+def test_the_override_sets_the_acyclic_profile() -> None:
+    result = _world("tiny_full", GENERAL_ACYCLIC, {"pair_fluents": {"acyclic_share": 0}})
+    runtime = result.definition.runtime()
+    fluent = runtime.pair_fluent("PAIRFL.1")
+    assert fluent.acyclic and fluent.symmetry == "general" and not fluent.functional
+    assert chain_label("PAIRFL.1") in runtime.computed_by_label
+    assert result.config.pair_fluents.fluents["PAIRFL.1"].resolved()["acyclic"] is True
+    # the override clears a drawn profile too, except on a carrying pair fluent
+    cleared = _world(
+        "tiny_full",
+        GENERAL_ACYCLIC,
+        {"pair_fluents": {"acyclic_share": 1.0, "fluents": {"PAIRFL.1": {"acyclic": False}}}},
+    )
+    assert not cleared.definition.runtime().pair_fluent("PAIRFL.1").acyclic
+    # on a symmetric pair fluent the override is ignored, as the draw is never made
+    symmetric = _world(
+        "tiny_full",
+        {"pair_fluents": {"fluents": {"PAIRFL.1": {"symmetry": "symmetric", "acyclic": True}}}},
+    )
+    assert not symmetric.definition.runtime().pair_fluent("PAIRFL.1").acyclic
+
+
+def test_generation_draws_conditions_on_adds_on_acyclic_pair_fluents() -> None:
+    """With every effect conditional, some add on the general acyclic pair fluent is
+    conditional in some seed; it carries the chain literal in its precondition, and the runtime
+    agrees with the brute-force evaluator on it in random states, with no loop formed."""
+    every_effect = {"event_types": {"effects": {"conditional_share": 1.0}}}
+    found = False
+    for seed in (3, 5, 1, 2, 4):
+        result = _world("tiny_full", GENERAL_ACYCLIC, every_effect, seed=seed)
+        runtime = result.definition.runtime()
+        conditional = _conditional_adds_on_acyclic(runtime)
+        if not conditional:
+            continue
+        found = True
+        for et, effect in conditional:
+            assert effect.fluent == "PAIRFL.1"
+            chain = [
+                lit
+                for lit in et.precondition
+                if isinstance(lit, PairLiteral) and lit.kind == COMPUTED_CHAIN
+            ]
+            assert [lit.text for lit in chain] == [
+                f"NOT CHAIN.PAIRFL.1({effect.second}, {effect.role})"
+            ]
+            assert chain[0].origin == ACYCLIC_ORIGIN
+            assert not keeps_no_condition(effect, runtime.pair_fluents)
+        _check_conditional_adds_against_brute_force(
+            result, [et.label for et, _ in conditional], np.random.default_rng(seed), 300
+        )
+        for history in _generator(result).run(7, 200, STATS_STREAM):
+            for state in replay(runtime, history):
+                fluent = runtime.pair_fluent("PAIRFL.1")
+                matrix = np.asarray(state.pairs[runtime.pair_index("PAIRFL.1")], dtype=bool)
+                assert profile_violations(fluent, matrix) == []
+        break
+    assert found, "no conditional add on the acyclic pair fluent in five seeds"

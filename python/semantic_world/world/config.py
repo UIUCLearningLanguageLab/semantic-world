@@ -293,6 +293,8 @@ class PairFluentSetting:
     initial_rate: float | None
     backward_functional: bool | None = None
     """The backward functional profile (stage d2, WM.80)."""
+    acyclic: bool | None = None
+    """The acyclic profile (stage d6, WM.81); ignored on a symmetric pair fluent."""
 
     def resolved(self) -> dict[str, Any]:
         data: dict[str, Any] = {}
@@ -304,6 +306,8 @@ class PairFluentSetting:
             data["initial_rate"] = self.initial_rate
         if self.backward_functional is not None:
             data["backward_functional"] = self.backward_functional
+        if self.acyclic is not None:
+            data["acyclic"] = self.acyclic
         return data
 
 
@@ -1089,8 +1093,11 @@ def _read_pair_fluents(
         backward = (
             entry.bool("backward_functional", None) if "backward_functional" in entry.data else None
         )
+        acyclic = entry.bool("acyclic", None) if "acyclic" in entry.data else None
         entry.finish()
-        overrides[str(label)] = PairFluentSetting(setting_symmetry, functional, rate, backward)
+        overrides[str(label)] = PairFluentSetting(
+            setting_symmetry, functional, rate, backward, acyclic
+        )
     entries.finish()
     node.finish()
     # The quota applies to the first derived_rules derived fluents; a world with fewer derived

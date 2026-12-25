@@ -510,9 +510,11 @@ def compiled_literals(
     functional replacement keeps the profile without a ``SOME`` literal. With ``links`` (stage
     d3a, WM.82) the literals the links compile follow, in link order (``link_literals``): they
     name other pair fluents, so a caller keys each literal by the literal's own pair fluent. A
-    conditional add keeps the links' literals alone (Jon's ruling WM.116): the link must hold
-    whether or not the add happens, and the profiles' literals go with an unconditional add,
-    because an add on an asymmetric or functional pair fluent keeps no condition (F4)."""
+    conditional add keeps the links' literals (Jon's ruling WM.116) and the chain literal (Jon's
+    ruling WM.160, the stage d6 follow-up): the link and the absence of a reverse chain must
+    hold whether or not the add happens, judged in the step's starting state, and the profiles'
+    other literals go with an unconditional add, because an add on an asymmetric, functional, or
+    backward functional pair fluent keeps no condition (F4)."""
     if not effect.pair or not effect.value:
         return []
     assert effect.second is not None
@@ -521,13 +523,16 @@ def compiled_literals(
             PairLiteral(PAIR_KIND, fluent.label, effect.role, effect.second, False, MOVE_ORIGIN)
         ]
     if effect.condition:
-        return link_literals(effect, fluent, links, facts) if links else []
+        found = _chain_literals(effect, fluent)
+    else:
+        found = _profile_literals(effect, fluent)
     if links:
-        return _profile_literals(effect, fluent) + link_literals(effect, fluent, links, facts)
-    return _profile_literals(effect, fluent)
+        found += link_literals(effect, fluent, links, facts)
+    return found
 
 
 def _profile_literals(effect: Effect, fluent: PairFluent) -> list[PairLiteral]:
+    """The profile literals of an unconditional add, the chain literal last."""
     assert effect.second is not None
     found: list[PairLiteral] = []
     if fluent.asymmetric:
@@ -544,20 +549,26 @@ def _profile_literals(effect: Effect, fluent: PairFluent) -> list[PairLiteral]:
         found.append(
             PairLiteral(PAIR_SOMEOF, fluent.label, effect.second, None, False, PROFILE_ORIGIN)
         )
-    if fluent.acyclic:
-        # stage d6: no chain already leads from the second argument back to the first
-        found.append(
-            PairLiteral(
-                COMPUTED_CHAIN,
-                fluent.label,
-                effect.second,
-                effect.role,
-                False,
-                ACYCLIC_ORIGIN,
-                chain_label(fluent.label),
-            )
+    return found + _chain_literals(effect, fluent)
+
+
+def _chain_literals(effect: Effect, fluent: PairFluent) -> list[PairLiteral]:
+    """The chain literal of an add on an acyclic pair fluent (stage d6): no chain already leads
+    from the second argument back to the first; none on another pair fluent."""
+    assert effect.second is not None
+    if not fluent.acyclic:
+        return []
+    return [
+        PairLiteral(
+            COMPUTED_CHAIN,
+            fluent.label,
+            effect.second,
+            effect.role,
+            False,
+            ACYCLIC_ORIGIN,
+            chain_label(fluent.label),
         )
-    return found
+    ]
 
 
 def pair_literal_achievable(
@@ -1016,21 +1027,20 @@ def _profile_word(fluent: PairFluent) -> str:
         return "asymmetric"
     if fluent.functional:
         return "functional"
-    if fluent.backward_functional:
-        return "backward functional"
-    return "acyclic"
+    return "backward functional"
 
 
 def keeps_no_condition(effect: Effect, pair_fluents: PairFluents) -> bool:
-    """An add on an asymmetric, functional, backward functional, or (stage d6) acyclic pair
-    fluent keeps no condition (F4): its compiled literals would not be a plain precondition, so
-    the generator never draws one for it. An add on a linked pair fluent may keep one (Jon's
-    ruling WM.116, the stage d3a follow-up): the link's literal stays in the precondition, where
-    the roles are bound, whether or not the add happens."""
+    """An add on an asymmetric, functional, or backward functional pair fluent keeps no
+    condition (F4): its compiled literals would not be a plain precondition, so the generator
+    never draws one for it. An add on a linked pair fluent may keep one (Jon's ruling WM.116,
+    the stage d3a follow-up), and so may an add on an acyclic pair fluent (Jon's ruling WM.160,
+    the stage d6 follow-up): the link's literal and the chain literal stay in the precondition,
+    where the roles are bound, whether or not the add happens."""
     if not effect.pair or not effect.value or effect.fluent not in pair_fluents:
         return False
     fluent = pair_fluents[effect.fluent]
-    return fluent.asymmetric or fluent.functional or fluent.backward_functional or fluent.acyclic
+    return fluent.asymmetric or fluent.functional or fluent.backward_functional
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2380,9 +2390,9 @@ class _Dynamics:
     ) -> None:
         """A pair effect of an explicit entry: a known pair fluent, roles of the event type, no
         delete on a total pair fluent, no conditional add on an asymmetric, functional, or
-        acyclic pair fluent (its compiled literals would not be a plain precondition, F4), and
-        no second
-        effect on the same pair (both directions of a symmetric one)."""
+        backward functional pair fluent (its compiled literals would not be a plain
+        precondition, F4), and no second effect on the same pair (both directions of a
+        symmetric one)."""
         if effect.fluent not in self.pair_fluents:
             raise ConfigError(
                 source,
@@ -2415,8 +2425,8 @@ class _Dynamics:
                 where,
                 f"{effect.text} is a conditional add on the {_profile_word(fluent)} pair fluent "
                 f"{fluent.label}; its compiled literals would not be a plain precondition, so a "
-                f"conditional add needs a general pair fluent that is neither functional nor "
-                f"acyclic",
+                f"conditional add needs a pair fluent that is neither asymmetric, functional, nor "
+                f"backward functional (an acyclic or linked one may be, WM.160 and WM.116)",
             )
         key = pair_effect_key(effect, fluent)
         if key in seen:
@@ -2470,9 +2480,9 @@ class _Dynamics:
 
     def compile_profile_literals(self) -> None:
         """Append the compiled literals (F4) to every event type with an add effect on a pair
-        fluent, the links' literals on conditional adds too (WM.116); an explicit entry whose
-        compiled literals contradict its own precondition is an error naming the file and the
-        entry."""
+        fluent, the links' literals and the chain literal on conditional adds too (WM.116,
+        WM.160); an explicit entry whose compiled literals contradict its own precondition is an
+        error naming the file and the entry."""
         for draft in self.drafts.values():
             if not any(e.pair for e in draft.effects):
                 continue
@@ -4328,10 +4338,10 @@ def _check_pair_effect(
     type, no delete on a total pair fluent, no second effect on the same pair (both directions
     of a symmetric one), no add whose precondition requires the pair and no delete whose
     precondition requires its absence, no conditional add on an asymmetric, functional, or
-    acyclic pair fluent, the compiled literals of an add present in the precondition, and every pair
-    condition literal well formed. With ``links`` (stage d3a) the links' compiled literals
-    too, on conditional adds as well (WM.116), none naming a pair the event type writes
-    (``written``)."""
+    backward functional pair fluent, the compiled literals of an add present in the
+    precondition, and every pair condition literal well formed. With ``links`` (stage d3a) the
+    links' compiled literals too, on conditional adds as well (WM.116), as the chain literal is
+    (WM.160), none naming a pair the event type writes (``written``)."""
     links = links if links is not None else NO_LINKS
     if effect.fluent not in pair_fluents:
         raise ValueError(f"{et.label}: the effect {effect.text} writes an unknown pair fluent")
@@ -4360,7 +4370,7 @@ def _check_pair_effect(
     if effect.condition and effect.value and keeps_no_condition(effect, pair_fluents):
         raise ValueError(
             f"{et.label}: the effect {effect.text} is a conditional add on an asymmetric, "
-            f"functional, backward functional, or acyclic pair fluent"
+            f"functional, or backward functional pair fluent"
         )
     for literal in compiled_literals(effect, fluent, links, facts):
         literal_fluent = pair_fluents[literal.pair_fluent]
