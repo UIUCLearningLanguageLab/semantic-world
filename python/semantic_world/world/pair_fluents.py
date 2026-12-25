@@ -28,7 +28,7 @@ one ordered pair per row (both directions of a symmetric pair).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -57,6 +57,9 @@ every scoped pair fluent without a ``carry`` key, so that a world without carryi
 pair fluents as stage d3a did."""
 CARRIERS = ("first", "second")
 CARRY_KEY = "carry"
+ATTACHMENT_KEY = "attachment"
+"""The key of the symbol record that marks the attachment pair fluent (stage d5b, WM.84),
+written only when true."""
 """The key of the carry mode in a pair fluent's symbol record: ``{"mode": ..., "carrier": ...}``,
 with the ``condition`` of a conditional one; written only for a carrying pair fluent."""
 INITIAL_PAIRS_FILE = "initial_pairs.csv"
@@ -72,6 +75,23 @@ def pair_label(index: int) -> str:
 def is_pair_label(label: str) -> bool:
     prefix, _, number = label.partition(".")
     return prefix == PAIR_PREFIX and number.isdigit()
+
+
+def attachment_problem(fluent: PairFluent) -> str | None:
+    """Why a pair fluent cannot be the attachment pair fluent (stage d5b, WM.84), or None: it
+    is between entities, asymmetric, functional, and carries always with the second argument,
+    the host, as the carrier. The scope, which the links hold, is checked by ``check_carry``."""
+    if fluent.total or (fluent.signature is not None and fluent.signature[1] == PLACE_SORT):
+        return "is a location fluent; the attachment pair fluent is between entities"
+    if fluent.symmetry != "asymmetric":
+        return f"is {fluent.symmetry}, not asymmetric"
+    if not fluent.functional:
+        return "is not functional; a component is attached to at most one host"
+    if fluent.carry != CARRY_ALWAYS:
+        return f"carries {fluent.carry_mode}, not always"
+    if fluent.carrier != "second":
+        return f"has the carrier {fluent.carrier!r}; the host, the second argument, carries"
+    return None
 
 
 @dataclass(frozen=True)
@@ -115,8 +135,20 @@ class PairFluent:
     literal of stage d2 over them), under which the carried comes along; None for the other
     modes, and for a conditional pair fluent whose condition is not drawn yet (the generator
     draws it from ``world:carry`` once every effect of the world is known)."""
+    attachment: bool = False
+    """Whether this is the attachment pair fluent (stage d5b, WM.84): ``PAIRFL.k(component,
+    host)``, one of the pair fluents between entities, asymmetric, functional (a component is
+    attached to at most one host), scoped to a location fluent, and carried always with the
+    host, the second argument, as the carrier. At most one pair fluent of a world is the
+    attachment pair fluent: the quota ``parts.attachment`` makes one from ``world:part_quota``,
+    or an event file marks one (``attachment: true``). Written to the symbol record only when
+    true, so that the record of every other pair fluent is the record stage d3b wrote."""
 
     def __post_init__(self) -> None:
+        if self.attachment:
+            problem = attachment_problem(self)
+            if problem is not None:
+                raise WorldError(f"{self.label}: the attachment pair fluent {problem}")
         if self.symmetry not in SYMMETRIES:
             raise WorldError(f"{self.label}: unknown symmetry {self.symmetry!r}")
         if self.carry is not None:
@@ -302,6 +334,9 @@ class PairFluent:
             # a carrying pair fluent (stage d3b) writes its mode, its carrier, and its
             # condition; a pair fluent that carries never is written as stage d3a wrote it
             record[CARRY_KEY] = carry
+        if self.attachment:
+            # the attachment pair fluent (stage d5b) is marked; every other record is as before
+            record[ATTACHMENT_KEY] = True
         record["total"] = self.total
         record["initial_rate"] = None if self.initial_rate is None else float(self.initial_rate)
         return record
@@ -343,6 +378,7 @@ class PairFluent:
             mode,
             carrier,
             condition,
+            bool(data.get(ATTACHMENT_KEY, False)),
         )
 
 
@@ -395,6 +431,20 @@ class PairFluents:
         """The location fluents (stage c3a), in label order, after the pair fluents between
         entities."""
         return tuple(f for f in self.fluents if f.total)
+
+    @property
+    def attachment(self) -> PairFluent | None:
+        """The attachment pair fluent (stage d5b, WM.84), or None when no pair fluent is
+        marked; at most one is."""
+        return attachment_of(self.fluents)
+
+
+def attachment_of(fluents: Iterable[PairFluent]) -> PairFluent | None:
+    """The attachment pair fluent among the pair fluents (stage d5b), or None."""
+    for fluent in fluents:
+        if fluent.attachment:
+            return fluent
+    return None
 
 
 EMPTY = PairFluents((), ())
@@ -784,6 +834,7 @@ def matrices_from_rows(
 
 
 __all__ = [
+    "ATTACHMENT_KEY",
     "EMPTY",
     "INITIAL_PAIRS_COLUMNS",
     "INITIAL_PAIRS_FILE",
@@ -792,6 +843,8 @@ __all__ = [
     "SYMMETRIES",
     "PairFluent",
     "PairFluents",
+    "attachment_of",
+    "attachment_problem",
     "draw_initial_pairs",
     "empty_pair_fluents",
     "generate_pair_fluents",

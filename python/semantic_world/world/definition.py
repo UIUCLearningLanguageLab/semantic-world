@@ -2417,6 +2417,11 @@ def _runtime_definition(
         check_carry(pair_fluents, links)
     except WorldError as error:
         raise DefinitionError(f"the links are malformed: {error}") from None
+    attachments = [f.label for f in pair_fluents if f.attachment]
+    _expect(
+        len(attachments) <= 1,
+        f"a world has at most one attachment pair fluent, found {', '.join(attachments)}",
+    )
     if missing := never_conditional_without_condition(pair_fluents):
         raise DefinitionError(
             f"the conditional carrying pair fluents {', '.join(missing)} have no condition"

@@ -373,6 +373,74 @@ def generate_fluents(
     return Fluents(tuple(fluents), tuple(rules), initial)
 
 
+def with_explicit_rules(
+    fluents: Fluents,
+    rules: Mapping[str, tuple[Expr, str]],
+    taxonomy: TaxonomyResult,
+    pair_fluents: PairFluents | None,
+    places: Places | None,
+    source: str,
+) -> Fluents:
+    """The fluents with the rules an event file gives (stage d5b, ``fluents.BOOLFL.<n>.rule``)
+    in place of the drawn ones, as an explicit requirement replaces a drawn one, so that no
+    other rule's draw changes. Each names a derived fluent of the world and reads Boolean
+    fluents of a lower layer, pair literals ``SOME.PAIRFL.k`` and ``SOMEOF.PAIRFL.k`` of pair
+    fluents between entities, and form-2 computed literals the world can compute; the inputs
+    are the expression's variables in order, the truth table is the expression's, and the
+    family is ``explicit``. A broken entry is a :class:`ConfigError` naming the file."""
+    if not rules:
+        return fluents
+    with_inputs = {e.key: e for e in with_rule_inputs(pair_fluents, taxonomy, places)}
+    between = (
+        {f.label for f in pair_fluents.between_entities} if pair_fluents is not None else set()
+    )
+    found = list(fluents.rules)
+    for label, (expression, _text) in rules.items():
+        where = f"fluents.{label}.rule"
+        if label not in fluents or not fluents[label].derived:
+            raise ConfigError(
+                source,
+                where,
+                f"{label} is not a derived fluent of the world; the derived fluents are "
+                f"{', '.join(f.label for f in fluents.derived) or 'none'}",
+            )
+        output = fluents[label]
+        inputs = tuple(expression.variables())
+        for key in inputs:
+            if key in fluents:
+                if fluents[key].layer >= output.layer:
+                    raise ConfigError(
+                        source,
+                        where,
+                        f"reads {key}, at layer {fluents[key].layer}, but a rule reads fluents "
+                        f"of a lower layer than its own ({output.layer})",
+                    )
+            elif ".WITH." in key:
+                if key not in with_inputs:
+                    raise ConfigError(source, where, f"reads {key}, which the world cannot compute")
+            else:
+                _prefix, _, pair_label = key.partition(".")
+                if pair_label not in between:
+                    raise ConfigError(
+                        source,
+                        where,
+                        f"reads {key}, but {pair_label} is not a pair fluent between entities of "
+                        f"the world",
+                    )
+        rule = FluentRule(
+            label,
+            inputs,
+            expression.truth_table(inputs),
+            expression,
+            "explicit",
+            expression.depth(),
+            (),
+            (),
+        )
+        found = [rule if r.output == label else r for r in found]
+    return Fluents(fluents.fluents, tuple(found), fluents.initial_values)
+
+
 def _draw_rules(
     fluents: Sequence[Fluent],
     taxonomy: TaxonomyResult,
@@ -484,6 +552,7 @@ def replace_rule_inputs(
     places: Places | None,
     dead_pair_fluents: Iterable[str] = (),
     quota: int = 0,
+    fixed: Iterable[str] = (),
 ) -> tuple[Fluents, dict[str, int]]:
     """The second draw of stage d2's form-2 rule inputs (Jon's rulings WM.109 and WM.110 on
     the stage's questions 3 and 4), from ``world:with_rules``, after the effects are drawn:
@@ -497,7 +566,8 @@ def replace_rule_inputs(
     never hold) and which the rule does not read already. The truth table keeps its bits (the
     new literal takes the old input's place), the expression is rewritten, and a threshold the
     old input carried is dropped. A replacement that would duplicate another rule is skipped
-    when the taxonomy forbids duplicates. Returns the fluents with the rules replaced, and the
+    when the taxonomy forbids duplicates. A rule an event file gives (``fixed``, stage d5b) is
+    never drawn for. Returns the fluents with the rules replaced, and the
     counts ``rules`` (the derived rules), ``drawn`` (the rules the share picked),
     ``replaced``, ``no_candidate`` (no form-2 literal left to read), ``no_slot`` (no input
     that may go), and ``duplicate``. With ``share`` 0 nothing is drawn: the caller then
@@ -521,9 +591,12 @@ def replace_rule_inputs(
         range(len(rules)),
         key=lambda i: (fluents[rules[i].output].layer, fluents[rules[i].output].index),
     )
+    fixed = set(fixed)
     for number, i in enumerate(order):
         rule = rules[i]
         stats["rules"] += 1
+        if rule.output in fixed:
+            continue
         if share <= 0 or rng.random() >= share:
             continue
         stats["drawn"] += 1

@@ -125,6 +125,12 @@ class EventFile:
     scope, first: PAIRFL.<a>, second: ...}``, in label order; ``second`` is a pair fluent
     between entities, a computed fact's label, or, for a scope, the location fluent or ``SAME``
     on it. The generator checks them against the world when the pair fluents are known."""
+    rules: dict[str, tuple[Expr, str]] = field(default_factory=dict)
+    """The derived fluents whose rule the file gives (stage d5b): ``fluents.BOOLFL.<n>.rule``,
+    the parsed expression over literal keys (base fluents, pair literals ``SOME.PAIRFL.k`` and
+    ``SOMEOF.PAIRFL.k``, and form-2 computed literals ``SOME.PAIRFL.k.WITH.F`` and
+    ``SOMEOF.PAIRFL.k.WITH.F``) and its text, by label. The generator replaces the drawn rule
+    of each, as it replaces an explicit requirement, so that no other rule's draw changes."""
 
 
 def load_event_file(path: str | Path) -> EventFile:
@@ -151,6 +157,7 @@ def event_file_from_mapping(data: Any, *, source: str = "<mapping>") -> EventFil
             "pair_fluents.locations makes them, with the fixed profile",
         )
     fluents: dict[str, float] = {}
+    rules: dict[str, tuple[Expr, str]] = {}
     numeric: dict[str, dict[str, Any]] = {}
     pair_fluents = _read_pair_fluents(root)
     spatial = _read_spatial(root, pair_fluents)
@@ -171,6 +178,18 @@ def event_file_from_mapping(data: Any, *, source: str = "<mapping>") -> EventFil
         if not isinstance(label, str) or not _FLUENT.match(label):
             raise fluents_node.error(label, "expected a fluent label BOOLFL.<n> or NUMFL.<n>")
         entry = fluents_node.mapping(label)
+        if "rule" in entry.data:
+            # a derived fluent's rule (stage d5b): an expression over literal keys, with no
+            # initial rate (a derived fluent has none)
+            if "initial_rate" in entry.data:
+                raise entry.error(
+                    "initial_rate", "a fluent with a rule is derived and has no initial rate"
+                )
+            text = entry.string("rule", _MISSING)
+            assert text is not None
+            rules[label] = (_parse_rule(text, entry), text)
+            entry.finish()
+            continue
         fluents[label] = float(entry.probability("initial_rate", _MISSING))
         entry.finish()
     fluents_node.finish()
@@ -199,7 +218,34 @@ def event_file_from_mapping(data: Any, *, source: str = "<mapping>") -> EventFil
         place_event_types,
         computed,
         links,
+        rules,
     )
+
+
+_RULE_KEY = re.compile(r"^BOOLFL\.\d+$|^(?:SOME|SOMEOF)\.PAIRFL\.\d+(?:\.WITH\.[A-Z][A-Z0-9.]*)?$")
+"""The literal keys an explicit derived rule may read (stage d5b): a Boolean fluent, a pair
+literal of the fluent's own entity, or a form-2 computed literal of it."""
+
+
+def _parse_rule(text: str, node: _Node) -> Expr:
+    """An explicit derived rule (stage d5b): a Boolean expression over literal keys of the
+    fluent's own entity, without roles (``SOMEOF.PAIRFL.1.WITH.PROPERTY.2 AND NOT BOOLFL.1``);
+    the generator checks the keys against the world and the layering."""
+    try:
+        expression = parse_expression(text)
+    except ExpressionError as error:
+        raise node.error("rule", str(error)) from None
+    if isinstance(expression, Const) or not expression.variables():
+        raise node.error("rule", f"a rule reads at least one literal, got {text!r}")
+    for atom in expression.atoms():
+        if not isinstance(atom, Var) or not _RULE_KEY.match(atom.name):
+            raise node.error(
+                "rule",
+                f"{str(atom)!r} is not a literal key a rule may read: BOOLFL.<n>, "
+                f"SOME.PAIRFL.<k>, SOMEOF.PAIRFL.<k>, SOME.PAIRFL.<k>.WITH.<F>, or "
+                f"SOMEOF.PAIRFL.<k>.WITH.<F>, without a role",
+            )
+    return expression
 
 
 def _read_links(root: _Node) -> dict[str, dict[str, Any]]:
@@ -319,6 +365,12 @@ def _read_pair_fluents(root: _Node) -> dict[str, dict[str, Any]]:
             "functional": entry.bool("functional", _MISSING),
             "initial_rate": float(entry.probability("initial_rate", _MISSING)),
         }
+        if "attachment" in entry.data:
+            # the attachment pair fluent (stage d5b, WM.84): asymmetric, functional, carrying
+            # always with the second argument as the carrier, and scoped by the file's links;
+            # the generator checks the profile and the scope, naming the file
+            if entry.bool("attachment", _MISSING):
+                found[label]["attachment"] = True
         if "backward_functional" in entry.data:
             # stage d2 (WM.80): at most one pair in each column
             found[label]["backward_functional"] = entry.bool("backward_functional", _MISSING)

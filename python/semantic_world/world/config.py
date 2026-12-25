@@ -749,7 +749,12 @@ class PartsConfig:
     ``input_type_weights`` of ``event_types.unary.rules``, ``event_types.binary.rules``, and
     ``place_event_types.rules``, whose own ``part_property`` and ``count`` entries override
     them; the taxonomy's rules keep the taxonomy's weights. Without rich kinds nothing reads
-    them."""
+    them. Stage d5b adds the attachment and arrangement quotas (WM.84, WM.99), drawn from parts
+    of ``world:part_quota``: ``attachment`` (0 or 1) makes one pair fluent between entities the
+    attachment pair fluent, with an event type that attaches and one that detaches;
+    ``arrangement_rules`` derived fluents read a form-2 literal on it (the arrangement facts),
+    and ``arrangement_preconditions`` event types read an arrangement fact in their
+    precondition. The specification's defaults are 1 each; the code's are 0 until stage d7."""
 
     requirement_rules: int = 0
     requirement_weights: dict[str, float] = dataclasses.field(
@@ -758,12 +763,23 @@ class PartsConfig:
             COUNT_TYPE: DEFAULT_PART_REQUIREMENT_WEIGHT,
         }
     )
+    attachment: int = 0
+    arrangement_rules: int = 0
+    arrangement_preconditions: int = 0
 
     def resolved(self) -> dict[str, Any]:
         return {
             "requirement_rules": self.requirement_rules,
             "requirement_weights": dict(self.requirement_weights),
+            "attachment": self.attachment,
+            "arrangement_rules": self.arrangement_rules,
+            "arrangement_preconditions": self.arrangement_preconditions,
         }
+
+    @property
+    def arrangement_on(self) -> bool:
+        """Whether an arrangement quota is positive."""
+        return self.arrangement_rules > 0 or self.arrangement_preconditions > 0
 
     def sampling_base(self, sampling: RuleSampling) -> RuleSampling:
         """The taxonomy's rule sampling with the part weights of this block in place of the
@@ -1100,6 +1116,9 @@ def _read_parts(node: _Node, taxonomy_run: TaxonomyRunConfig) -> PartsConfig:
     draws (WM.138)."""
     quota = node.int("requirement_rules", 0, min=0)
     weights = _read_part_weights(node)
+    attachment = node.int("attachment", 0, min=0, max=1)
+    arrangement_rules = node.int("arrangement_rules", 0, min=0)
+    arrangement_preconditions = node.int("arrangement_preconditions", 0, min=0)
     node.finish()
     if quota > 0 and not taxonomy_run.parts.on:
         raise node.error(
@@ -1112,7 +1131,35 @@ def _read_parts(node: _Node, taxonomy_run: TaxonomyRunConfig) -> PartsConfig:
             "requirement_weights",
             f"are both 0, so no requirement can read a part, but requirement_rules is {quota}",
         )
-    return PartsConfig(quota, weights)
+    return PartsConfig(quota, weights, attachment, arrangement_rules, arrangement_preconditions)
+
+
+def _check_parts_against_pairs(
+    root: _Node, parts: PartsConfig, pair_fluents: PairFluentsConfig, has_event_file: bool
+) -> None:
+    """The attachment quota (stage d5b) needs a pair fluent between entities and a location
+    fluent to scope it to; the arrangement quotas need an attachment pair fluent, from the
+    quota or from an event file (which the generator checks, since the file is read later)."""
+    node = _Node(root.source, root.field("parts"), root.get("parts", {}) or {})
+    if parts.attachment > 0 and pair_fluents.count < 1:
+        raise node.error(
+            "attachment",
+            f"is {parts.attachment}, but pair_fluents.count is 0; the attachment pair fluent "
+            f"is one of the pair fluents between entities",
+        )
+    if parts.attachment > 0 and pair_fluents.locations < 1:
+        raise node.error(
+            "attachment",
+            f"is {parts.attachment}, but pair_fluents.locations is 0; the attachment pair "
+            f"fluent is scoped to a location fluent and carried by the moves",
+        )
+    if parts.arrangement_on and parts.attachment == 0 and not has_event_file:
+        key = "arrangement_rules" if parts.arrangement_rules > 0 else "arrangement_preconditions"
+        raise node.error(
+            key,
+            "is positive, but parts.attachment is 0 and no event file could mark an "
+            "attachment pair fluent; the arrangement facts read the attachment pair fluent",
+        )
 
 
 def _read_part_weights(node: _Node) -> dict[str, float]:
@@ -1509,6 +1556,7 @@ def config_from_mapping(data: Any, *, source: str = "<mapping>", seed: int | Non
     places = _read_places(root, source, master_seed)
     place_event_types = _read_place_event_types(root, places, taxonomy_run, parts)
     pair_fluents = _read_pair_fluents(root.mapping("pair_fluents"), fluents, places is not None)
+    _check_parts_against_pairs(root, parts, pair_fluents, event_types.event_file is not None)
     analysis = _read_analysis(root.mapping("analysis"))
     root.finish()
     return Config(

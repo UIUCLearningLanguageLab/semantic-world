@@ -157,6 +157,7 @@ def episode_stats(
     links_present: bool = False,
     carrying_present: bool = False,
     move_space: Mapping[str, tuple[str, ...]] | None = None,
+    requirement_redraws: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     """The statistics of a set of histories with legal counts recorded: per event type, the share
     of steps with a legal binding and the share at which it occurred; the mean number of changes
@@ -274,6 +275,7 @@ def episode_stats(
         **shares,
         **pairs,
         "precondition_redraws": dict(redraws or {}),
+        **({"requirement_redraws": dict(requirement_redraws)} if requirement_redraws else {}),
         "never_legal": reasons,
         "warnings": [
             f"{label} was never legal in any episode ({reason})"
@@ -785,13 +787,17 @@ def world_stats(
     link_draws: Mapping[str, int] | None = None,
     carry_draws: Mapping[str, int] | None = None,
     carry_condition_draws: Mapping[str, int] | None = None,
+    attachment_draws: Mapping[str, Any] | None = None,
+    arrangement_draws: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The statistics of a world (``world_stats.yaml``). Since stage d2 also the ``computed``
     block (in a world with pair fluents; ``rule_replacements`` are the counts of the form-2
     rule inputs' second draw, when the share is positive), and with the analysis given the
     ``reachability``, ``dependencies``, and ``roles`` blocks. Since stage d3a the ``links``
     block (``link_stats``) in a world with links, and since stage d3b the ``carry`` block
-    (``carry_stats``) in a world where a pair fluent carries."""
+    (``carry_stats``) in a world where a pair fluent carries. Since stage d5b the ``parts``
+    block carries ``attachment`` and ``arrangement`` entries (``attachment_stats``) in a world
+    with an attachment pair fluent, or whose quota found no candidate."""
     leaves = event_types.leaves
     by_kind = {
         "one_place": sum(1 for et in leaves if et.arity == 1),
@@ -949,25 +955,57 @@ def world_stats(
         ),
         **(
             {"parts": parts_block}
-            if statics is not None and (parts_block := parts_stats(statics)) is not None
+            if (
+                parts_block := parts_stats(
+                    statics,
+                    pair_fluents,
+                    links,
+                    attachment_draws,
+                    event_types,
+                    arrangement_draws,
+                    fluents,
+                )
+            )
+            is not None
             else {}
         ),
         "episodes": episodes,
     }
 
 
-def parts_stats(statics: StaticWorld) -> dict[str, Any] | None:
+def parts_stats(
+    statics: StaticWorld | None,
+    pair_fluents: PairFluents | None = None,
+    links: Links | None = None,
+    attachment_draws: Mapping[str, Any] | None = None,
+    event_types: EventTypes | None = None,
+    arrangement_draws: Mapping[str, Any] | None = None,
+    fluents: Fluents | None = None,
+) -> dict[str, Any] | None:
     """The ``parts`` block of ``world_stats.yaml`` (stage d5), or None when the taxonomy has no
-    rich kind of part: the taxonomy's parts summary (the rich kinds, the part properties, the
-    typical counts, and the exceptions), the requirements that read a part property or a count
-    threshold (by kind of event type, with the labels), the taxonomy's rules that read one, and
-    the counts of the quota ``parts.requirement_rules``."""
+    rich kind of part and the world has no attachment pair fluent: the taxonomy's parts summary
+    (the rich kinds, the part properties, the typical counts, and the exceptions), the
+    requirements that read a part property or a count threshold (by kind of event type, with
+    the labels), the taxonomy's rules that read one, and the counts of the quota
+    ``parts.requirement_rules``; since stage d5b also the ``attachment`` and ``arrangement``
+    entries of ``attachment_stats`` in a world with an attachment pair fluent, or whose quota
+    found no candidate."""
+    from semantic_world.world.attachment import attachment_stats
     from semantic_world.world.statics import requirements_reading_parts
     from semantic_world.world.unary import rule_reads_part
 
+    attachment_block = attachment_stats(
+        pair_fluents,
+        links,
+        attachment_draws,
+        event_types.parts_stats if event_types is not None else None,
+        arrangement_draws,
+        fluents,
+        event_types.leaves if event_types is not None else (),
+    )
+    if statics is None or not statics.taxonomy.features.has_parts:
+        return attachment_block
     taxonomy = statics.taxonomy
-    if not taxonomy.features.has_parts:
-        return None
     reading = requirements_reading_parts(statics.unary, statics.relations)
     one_place = sorted(
         label for label, reads in reading.items() if reads and label.startswith("EVENTTYPE1.")
@@ -987,6 +1025,8 @@ def parts_stats(statics: StaticWorld) -> dict[str, Any] | None:
     }
     if statics.part_quota is not None:
         block["quota"] = dict(statics.part_quota)
+    if attachment_block is not None:
+        block.update(attachment_block)
     return block
 
 

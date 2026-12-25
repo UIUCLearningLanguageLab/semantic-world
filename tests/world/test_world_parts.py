@@ -135,7 +135,13 @@ def test_the_parts_block_loads_and_defaults_to_no_quota() -> None:
     assert config.parts.requirement_rules == 2
     weight = DEFAULT_PART_REQUIREMENT_WEIGHT
     weights = {"part_property": weight, "count": weight}
-    assert config.resolved()["parts"] == {"requirement_rules": 2, "requirement_weights": weights}
+    assert config.resolved()["parts"] == {
+        "requirement_rules": 2,
+        "requirement_weights": weights,
+        "attachment": 1,
+        "arrangement_rules": 1,
+        "arrangement_preconditions": 1,
+    }
     assert config_from_mapping(config.resolved()).resolved() == config.resolved()
 
 

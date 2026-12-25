@@ -629,14 +629,18 @@ def test_generated_conditional_carrying_sets_the_profile_and_draws_a_condition()
     for seed in (1, 2, 3, 4, 5, 8):  # the tiny seeds whose taxonomies define
         result = _world("tiny_full", HEAVY_CARRY, {"seed": seed})
         runtime = result.definition.runtime()
+        # the attachment pair fluent of stage d5b carries always and is no candidate of the draw
         candidates = [
             f
             for f in runtime.pair_fluents
-            if not f.location and not f.symmetric and runtime.links.of_fluent(f.label)
+            if not f.location
+            and not f.symmetric
+            and not f.attachment
+            and runtime.links.of_fluent(f.label)
         ]
         stats = result.stats.get("carry")
         if not candidates:
-            assert stats is None
+            assert stats is None or stats["draws"]["candidates"] == 0
             continue
         assert stats is not None and stats["draws"]["candidates"] == len(candidates)
         assert stats["draws"]["conditional"] == len(candidates)
@@ -1239,14 +1243,19 @@ def test_generated_fixtures_of_the_carry_world_pass_both_checkers(carry: WorldRe
 def test_default_full_keeps_every_carried_entity_at_its_carriers_place(share: float | None) -> None:
     """``default_full`` as configured (``conditional_share`` 0.25: whether its scoped pair
     fluents carry is the draw's), and with every candidate conditional, so that the invariant
-    is exercised at default scale."""
+    is exercised at default scale. Since stage d5b the attachment pair fluent carries always,
+    outside the draw, so the world carries whatever the draw's candidates are (at seed 1 the
+    attachment took the one scoped pair fluent that is not symmetric, and the draw has none)."""
     settings = [] if share is None else [{"pair_fluents": {"carry": {"conditional_share": share}}}]
     result = _world("default_full", *settings)
     runtime = result.definition.runtime()
     carrying = carrying_fluents(runtime.pair_fluents, runtime.links)
     if share is not None:
-        assert carrying, "default_full has a scoped pair fluent that is not symmetric"
-        assert result.stats["carry"]["draws"]["conditional"] == len(carrying)
+        # the attachment pair fluent of stage d5b carries always, outside the draw
+        drawn = [f for f in carrying if not f.attachment]
+        draws = result.stats["carry"]["draws"]
+        assert draws["conditional"] == len(drawn) == draws["candidates"]
+        assert carrying, "default_full carries: the attachment, or a drawn carrier"
     check_carry(runtime.pair_fluents, runtime.links)
     # carried changes are rare in this world (a carrier must hold a pair and move while the
     # condition holds: about 4 to 6 per 1,000 episodes in the world of stage d3b, about 1 per

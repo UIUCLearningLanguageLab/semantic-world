@@ -23,8 +23,9 @@ every stream of stage d3a: one draw per scoped pair fluent between entities that
 symmetric, in label order, conditional with probability ``pair_fluents.carry.conditional_share``
 (the specification's default is 0.25; the code's default is 0 until stage d7, under which
 nothing is read from the stream and every world is byte-identical to the world of stage d3a).
-The attachment pair fluent of stage d5 will carry always; until then no drawn pair fluent
-carries always, and an event file gives the mode ``always`` by hand. A drawn conditional pair
+The attachment pair fluent of stage d5b (``attachment.py``) carries always, set before the
+carry draw, which skips it; no other drawn pair fluent carries always, and an event file gives
+the mode ``always`` by hand. A drawn conditional pair
 fluent's carrier follows its profile (functional: the second; backward functional: the first);
 when the profile fixes neither, or both, the carrier is drawn uniformly from ``world:carry``
 and the profile is set to what the carrier needs. The condition of a conditional pair fluent
@@ -343,8 +344,11 @@ def draw_carry_modes(
             share <= 0
             or fluent.location
             or fluent.symmetric
+            or fluent.carries
             or scope_of(fluent.label, links) is None
         ):
+            # a pair fluent that carries already is the attachment pair fluent (stage d5b),
+            # which carries always: no draw
             continue
         stats["candidates"] += 1
         if rng.random() >= share:

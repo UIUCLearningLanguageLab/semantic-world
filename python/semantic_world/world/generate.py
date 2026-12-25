@@ -16,6 +16,14 @@ from semantic_world.taxonomy.generate import TaxonomyResult
 from semantic_world.taxonomy.generate import generate as generate_taxonomy
 from semantic_world.taxonomy.io import STATIC_FEATURES_FILE, provenance, static_features_frame
 from semantic_world.taxonomy.streams import Streams as TaxonomyStreams
+from semantic_world.world.attachment import (
+    ARRANGEMENT_RULES_PART,
+    ATTACHMENT_PART,
+    PART_QUOTA_STREAM,
+    apply_arrangement_rules,
+    draw_attachment,
+    scope_attachment,
+)
 from semantic_world.world.capacities import (
     CAPACITIES_FILE,
     CAPACITY_ROLES_FILE,
@@ -49,9 +57,11 @@ from semantic_world.world.dynamics import Effect, deleted_pair_fluents
 from semantic_world.world.errors import WorldError
 from semantic_world.world.event_file import EventFile, load_event_file
 from semantic_world.world.event_types import (
+    ONE_PLACE,
     EventTypes,
     RuleReplacement,
     check_dynamics,
+    constraint_from_rule,
     generate_event_types,
     link_facts,
     produced_numeric,
@@ -63,6 +73,7 @@ from semantic_world.world.fluents import (
     generate_fluents,
     pair_rule_inputs,
     replace_rule_inputs,
+    with_explicit_rules,
 )
 from semantic_world.world.links import (
     EMPTY as NO_LINKS,
@@ -279,13 +290,33 @@ def define(config: Config) -> WorldResult:
     # world:links:initial_pairs, before the fluents, whose derived initial values read them
     pool = computed_pool(statics, places, pair_fluents)
     explicit_links = _event_file_links(event_file, pair_fluents, pool)
+    # the attachment pair fluent (stage d5b, WM.84): the event file's marked entry, or one drawn
+    # from the part world:part_quota:attachment among the pair fluents between entities that
+    # are not symmetric, before the links, so that the drawn links respect its profile
+    # (asymmetric, functional, carrying always with the host as the carrier); it may set a
+    # profile, so the pool is built again below when a pair fluent changed
+    before_profiles = pair_fluents
+    attachment_rng = (
+        streams.part(PART_QUOTA_STREAM, ATTACHMENT_PART) if config.parts.attachment > 0 else None
+    )
+    pair_fluents, explicit_links, attachment_draws = draw_attachment(
+        pair_fluents,
+        explicit_links,
+        link_facts(explicit_links, pool),
+        config.parts.attachment,
+        attachment_rng,
+        explicit=event_file.pair_fluents if event_file is not None else None,
+        explicit_source=event_file.source if event_file is not None else None,
+    )
     links, link_draws = draw_links(
         pair_fluents, config.pair_fluents.links, streams.links, explicit_links
     )
+    # a drawn attachment pair fluent the scope draw left unscoped gets its scope link here
+    links, attachment_draws["scope_added"] = scope_attachment(pair_fluents, links, attachment_rng)
     # the carry modes of the scoped pair fluents (stage d3b, WM.85): the event file's entries,
     # then the drawn ones from world:carry, created after every existing stream; a drawn
-    # carrier may set a profile, so the pool is built again when a pair fluent changed
-    before_carry = pair_fluents
+    # carrier may set a profile, so the pool is built again when a pair fluent changed; the
+    # attachment pair fluent, which carries already, is skipped
     pair_fluents, carry_draws = draw_carry_modes(
         pair_fluents,
         links,
@@ -294,7 +325,7 @@ def define(config: Config) -> WorldResult:
         explicit=_event_file_carries(event_file),
         explicit_source=event_file.source if event_file is not None else None,
     )
-    if pair_fluents is not before_carry:
+    if pair_fluents is not before_profiles:
         pool = computed_pool(statics, places, pair_fluents)
     facts = link_facts(links, pool)
     if links:
@@ -323,6 +354,14 @@ def define(config: Config) -> WorldResult:
         numeric=numeric,
         pair_fluents=pair_fluents,
     )
+    # the derived rules an event file gives (stage d5b): in place of the drawn ones, so that
+    # no other rule's draw changes; never drawn for again
+    explicit_rules = event_file.rules if event_file is not None else {}
+    if explicit_rules:
+        assert event_file is not None
+        fluents = with_explicit_rules(
+            fluents, explicit_rules, taxonomy, pair_fluents, places, event_file.source
+        )
     derived_initial = derived_initial_values(fluents, taxonomy, numeric, pair_fluents, places)
     # what a computed literal can be drawn from, and what resolves an event file's (stage d2)
     explicit_facts = _explicit_computed_facts(event_file, pool)
@@ -339,24 +378,47 @@ def define(config: Config) -> WorldResult:
     # fluents and the derived fluents' initial values it returns stand from then on
     replaced: dict[str, Any] = {}
     rule_replacement: RuleReplacement | None = None
-    if config.pair_fluents.with_share > 0 and len(pair_fluents):
+    arrangement_draws: dict[str, Any] | None = None
+    with_share_on = config.pair_fluents.with_share > 0 and len(pair_fluents)
+    # the arrangement facts (stage d5b, WM.99): after the second draw of the form-2 rule inputs,
+    # from the part world:part_quota:arrangement_rules, over the same reading of which pair
+    # fluents can hold (WM.110); only in a world with an attachment pair fluent
+    arrangement_on = config.parts.arrangement_rules > 0 and pair_fluents.attachment is not None
+    if with_share_on or arrangement_on:
         quota = config.pair_fluents.derived_rules if pair_rule_inputs(pair_fluents) else 0
 
         def rule_replacement(effects: Sequence[Effect], dead: set[str]) -> tuple:
-            new_fluents, counts = replace_rule_inputs(
-                fluents,
-                taxonomy,
-                streams.with_rules,
-                config.pair_fluents.with_share,
-                pair_fluents,
-                places,
-                dead,
-                quota,
-            )
+            nonlocal arrangement_draws
+            new_fluents = fluents
+            if with_share_on:
+                new_fluents, counts = replace_rule_inputs(
+                    fluents,
+                    taxonomy,
+                    streams.with_rules,
+                    config.pair_fluents.with_share,
+                    pair_fluents,
+                    places,
+                    dead,
+                    quota,
+                    explicit_rules,
+                )
+                replaced.update(stats=counts)
+            if arrangement_on:
+                new_fluents, arrangement_draws = apply_arrangement_rules(
+                    new_fluents,
+                    taxonomy,
+                    places,
+                    pair_fluents,
+                    config.parts.arrangement_rules,
+                    streams.part(PART_QUOTA_STREAM, ARRANGEMENT_RULES_PART),
+                    dead,
+                    quota,
+                    explicit_rules,
+                )
             new_initial = derived_initial_values(
                 new_fluents, taxonomy, numeric, pair_fluents, places
             )
-            replaced.update(fluents=new_fluents, derived_initial=new_initial, stats=counts)
+            replaced.update(fluents=new_fluents, derived_initial=new_initial)
             return new_fluents, new_initial
 
     event_types = generate_event_types(
@@ -417,6 +479,7 @@ def define(config: Config) -> WorldResult:
         [e for et in event_types.event_types for e in et.effects],
         pool,
         streams.part(COMPUTED_CONDITIONS_STREAM, PLACES_PART),
+        links=links,
     )
     # the automatic endings of the moves (stage d3a, WM.82): a move ends the mover's pairs of
     # every pair fluent scoped on its location fluent
@@ -472,12 +535,13 @@ def define(config: Config) -> WorldResult:
         fixed |= set(event_file.place_event_types)
     place_labels = set(places.event_type_labels) if places is not None else set()
     redraws: dict[str, int] = {}
+    requirement_redraws: dict[str, int] = {}
     parts: dict[str, np.random.Generator] = {}
     numeric_parts: dict[str, np.random.Generator] = {}
     pair_parts: dict[str, np.random.Generator] = {}
     computed_parts: dict[str, np.random.Generator] = {}
     place_parts: dict[str, np.random.Generator] = {}
-    episodes = statistics_episodes(definition, statics, config, redraws)
+    episodes = statistics_episodes(definition, statics, config, redraws, requirement_redraws)
     for _ in range(MAX_REDRAW_ROUNDS):
         never = [
             label
@@ -531,6 +595,7 @@ def define(config: Config) -> WorldResult:
                 initial_present,
                 [e for et in event_types.event_types for e in et.effects],
                 pool,
+                links=links,
             )
             # a redraw keeps the effects, the carry effects among them, and draws the further
             # literals again: the carry literals are compiled onto the redrawn moves once more
@@ -560,7 +625,52 @@ def define(config: Config) -> WorldResult:
             explicit_facts,
             links,
         )
-        episodes = statistics_episodes(definition, statics, config, redraws)
+        episodes = statistics_episodes(definition, statics, config, redraws, requirement_redraws)
+    # a one-place event type still never legal after the planner's rounds has its requirement
+    # drawn again (Jon's ruling WM.141, stage d5b), as WM.135 does for a dead category of
+    # two-place event types, from the part world:requirements:<label>, keeping whether it reads
+    # a part (the quota's promise); the event file's requirements are never drawn again
+    explicit_requirements = (
+        {label for label, entry in event_file.event_types.items() if entry.requirement is not None}
+        if event_file is not None
+        else set()
+    )
+    for _ in range(MAX_REDRAW_ROUNDS):
+        never_unary = [
+            label
+            for label in episodes["never_legal"]
+            if label.startswith(f"{ONE_PLACE}.") and label not in explicit_requirements
+        ]
+        if not never_unary:
+            break
+        statics, event_types = redraw_requirements(
+            statics, event_types, never_unary, config, streams
+        )
+        for label in never_unary:
+            requirement_redraws[label] = requirement_redraws.get(label, 0) + 1
+        _check(
+            event_types,
+            fluents,
+            initial_present,
+            features,
+            numeric,
+            pair_fluents,
+            _place_effects(places),
+            pool,
+            links,
+        )
+        definition = build_definition(
+            statics,
+            fluents,
+            event_types,
+            numeric,
+            places,
+            pair_fluents,
+            spatial,
+            explicit_facts,
+            links,
+        )
+        episodes = statistics_episodes(definition, statics, config, redraws, requirement_redraws)
     report = check_definition(definition)
     # the reachability analysis and the role analysis (stage d2), over the definition as the
     # runtime reads it
@@ -583,6 +693,8 @@ def define(config: Config) -> WorldResult:
         link_draws,
         carry_draws,
         carry_condition_draws,
+        attachment_draws,
+        arrangement_draws,
     )
     seeds = {**TaxonomyStreams(taxonomy.config.seed).seeds(), **streams.seeds()}
     warnings = tuple(taxonomy.warnings) + tuple(statics.warnings)
@@ -815,6 +927,7 @@ def statistics_episodes(
     statics: StaticWorld,
     config: Config,
     redraws: dict[str, int] | None = None,
+    requirement_redraws: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """The episode statistics of ``world_stats.yaml``: 1,000 episodes of the default policy with
     the default scene settings, on the ``world:stats`` stream, each from its own part."""
@@ -863,7 +976,50 @@ def statistics_episodes(
         bool(definition.links),
         any(f.carries for f in runtime.pair_fluents),
         move_space,
+        requirement_redraws,
     )
+
+
+def redraw_requirements(
+    statics: StaticWorld,
+    event_types: EventTypes,
+    labels: Sequence[str],
+    config: Config,
+    streams: WorldStreams,
+) -> tuple[StaticWorld, EventTypes]:
+    """The statics and the event types with the requirements of the named one-place event types
+    drawn again (Jon's ruling WM.141, stage d5b), each from the part
+    ``world:requirements:<label>`` by the requirement sampler, reading a part when the old one
+    did (so that the quota ``parts.requirement_rules`` keeps its count); the capacities are
+    computed again and the event types' constraints replaced. The projections do not read the
+    requirements, so they stand."""
+    from dataclasses import replace
+
+    from semantic_world.world.unary import assemble_unary, requirement_sampler, rule_reads_part
+
+    unary = statics.unary
+    rules = {r.output.label: r for r in unary.requirement_rules}
+    for label in labels:
+        old = rules[label]
+        sampler = requirement_sampler(
+            statics.taxonomy,
+            unary.features,
+            config.event_types.unary,
+            streams.part("requirements", label),
+        )
+        rules[label] = sampler.sample(unary.features[label], reading_part=rule_reads_part(old))
+    new_unary = assemble_unary(
+        statics.taxonomy,
+        unary.features,
+        tuple(rules[r.output.label] for r in unary.requirement_rules),
+    )
+    new_statics = replace(statics, unary=new_unary)
+    by_label = {c.label: c for c in event_types.constraints}
+    for label in labels:
+        spec = constraint_from_rule(rules[label])
+        by_label[spec.label] = spec
+    new_event_types = replace(event_types, constraints=tuple(by_label.values()))
+    return new_statics, new_event_types
 
 
 def _yaml(data: Any) -> str:

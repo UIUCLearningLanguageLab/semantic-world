@@ -125,8 +125,13 @@ HEAVY_SETTINGS: dict[str, Any] = {
         "backward_functional_rate": 1.0,
         "with_share": 1.0,
     },
+    # the quotas of stage d5b off: with every pair fluent general the attachment quota would
+    # set one profile and the arrangement quota would replace rule inputs of its own, which
+    # these tests of the stage d2 draws keep apart
+    "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0},
 }
-"""tiny_full with every stage d2 draw forced (the ``heavy`` fixture)."""
+"""tiny_full with every stage d2 draw forced (the ``heavy`` fixture), and the quotas of stage
+d5b off."""
 
 
 # ---------------------------------------------------------------------------------------------
