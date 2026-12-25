@@ -37,7 +37,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from semantic_world.world.carry import carry_stats
-from semantic_world.world.computed import BUILT_FORMS, ComputedFact
+from semantic_world.world.computed import FORMS, ComputedFact
 from semantic_world.world.dynamics import (
     ADJACENT_ORIGIN,
     COMPUTED_KINDS,
@@ -45,6 +45,7 @@ from semantic_world.world.dynamics import (
     VERTICAL_ORIGIN,
     PairLiteral,
 )
+from semantic_world.world.errors import WorldError
 from semantic_world.world.event_types import EventTypes
 from semantic_world.world.fluents import Fluents
 from semantic_world.world.history import History
@@ -148,6 +149,48 @@ def absorbing_fluents(event_types: EventTypes, fluents: Fluents) -> list[str]:
     return [label for label, values in set_to.items() if len(values) == 1]
 
 
+def _longest_chain(histories: Sequence[History], fluent: str) -> int:
+    """The length in pairs of the longest chain of an acyclic pair fluent at any time point of
+    the histories (stage d6): each history's pair set is replayed from its initial pairs
+    through its pair changes, and the longest path is found after every step."""
+    longest = 0
+    for history in histories:
+        held = {(a, b) for f, a, b in history.initial_pairs or () if f == fluent}
+        longest = max(longest, _longest_path(held, fluent))
+        for step in history.steps:
+            for event in step.events:
+                for change in event.changes:
+                    if not change.pair or change.pair_fluent != fluent:
+                        continue
+                    if change.to:
+                        held.add((change.first, change.second))
+                    else:
+                        held.discard((change.first, change.second))
+            longest = max(longest, _longest_path(held, fluent))
+    return longest
+
+
+def _longest_path(held: set[tuple[str, str]], fluent: str) -> int:
+    """The longest path, in pairs, through a set of ordered pairs without a loop."""
+    out: dict[str, list[str]] = {}
+    for a, b in held:
+        out.setdefault(a, []).append(b)
+    memo: dict[str, int] = {}
+
+    def depth(node: str, path: frozenset[str]) -> int:
+        if node in memo:
+            return memo[node]
+        if node in path:
+            raise WorldError(f"{fluent} is acyclic, but a history holds a loop through {node}")
+        best = 0
+        for nxt in out.get(node, ()):
+            best = max(best, 1 + depth(nxt, path | {node}))
+        memo[node] = best
+        return best
+
+    return max((depth(a, frozenset()) for a in out), default=0)
+
+
 def episode_stats(
     histories: Sequence[History],
     event_types: Sequence[str],
@@ -159,6 +202,7 @@ def episode_stats(
     move_space: Mapping[str, tuple[str, ...]] | None = None,
     requirement_redraws: Mapping[str, int] | None = None,
     feature_redraws: Mapping[str, int] | None = None,
+    acyclic_fluents: Sequence[str] = (),
 ) -> dict[str, Any]:
     """The statistics of a set of histories with legal counts recorded: per event type, the share
     of steps with a legal binding and the share at which it occurred; the mean number of changes
@@ -175,7 +219,10 @@ def episode_stats(
     the share of moves that carried someone (``moves_carrying_share``). With ``move_space``
     (stage d4: for each move, which of ``adjacent``, ``up``, and ``down`` its space literals
     require) also the ``space`` block: the moves that went to a neighbor, up, and down, as
-    counts and as shares of the moves."""
+    counts and as shares of the moves. With ``acyclic_fluents`` (stage d6: the labels of the
+    acyclic pair fluents) also ``longest_chain``, the length in pairs of the longest chain of
+    each at any time point of the histories, replayed from their initial pairs and pair
+    changes."""
     steps = [step for history in histories for step in history.steps]
     total = len(steps)
     legal_steps = dict.fromkeys(event_types, 0)
@@ -208,6 +255,10 @@ def episode_stats(
         for c in e.changes:
             if c.pair and c.cause is not None:
                 caused[c.cause] = caused.get(c.cause, 0) + 1
+    if acyclic_fluents:
+        pairs["longest_chain"] = {
+            fluent: _longest_chain(histories, fluent) for fluent in acyclic_fluents
+        }
     if links_present:
         moves = sum(
             1 for e in events if place_kinds is not None and place_kinds.get(e.type) == "move"
@@ -659,6 +710,8 @@ def pair_fluent_stats(
             **({"backward_functional": True} if fluent.backward_functional else {}),
             # stage d3b: the carry mode and the carrier, written for a carrying pair fluent only
             **({"carry": fluent.carry, "carrier": fluent.carrier} if fluent.carries else {}),
+            # stage d6: the acyclic profile, written only when true
+            **({"acyclic": True} if fluent.acyclic else {}),
             "initial_rate": fluent.initial_rate,
             "initial_pairs": int(matrix.sum()),
         }
@@ -672,6 +725,22 @@ def pair_fluent_stats(
         ),
         "by_symmetry": by_symmetry,
         "functional": sum(1 for f in pair_fluents if f.functional),
+        # the declared profiles of phase (d) (stage d6, "World statistics"): the backward
+        # functional and the acyclic pair fluents, the acyclic ones drawn or given apart from
+        # the carrying ones (always acyclic), and the carry modes of the pair fluents between
+        # entities
+        "profiles": {
+            "backward_functional": sum(1 for f in pair_fluents if f.backward_functional),
+            "acyclic": sum(1 for f in pair_fluents if f.acyclic),
+            "acyclic_not_carrying": sum(1 for f in pair_fluents if f.acyclic and not f.carries),
+            "acyclic_candidates": sum(
+                1 for f in pair_fluents if not f.location and not f.symmetric
+            ),
+            "carry": {
+                mode: sum(1 for f in pair_fluents if not f.location and f.carry_mode == mode)
+                for mode in ("always", "conditional", "never")
+            },
+        },
         "fluents": rows,
         "initial_pairs": sum(row["initial_pairs"] for row in rows.values()),
         "precondition_literals": literals,
@@ -708,7 +777,8 @@ def computed_stats(
     when its share is positive). None in a world without pair fluents."""
     if pair_fluents is None or not len(pair_fluents):
         return None
-    by_form = dict.fromkeys(BUILT_FORMS, 0)
+    # the four forms (stage d6 added the chain, declared for every acyclic pair fluent)
+    by_form = dict.fromkeys(FORMS, 0)
     by_direction = {"forward": 0, "backward": 0}
     same = 0
     for fact in computed:

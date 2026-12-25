@@ -43,7 +43,7 @@ import numpy as np
 
 from semantic_world.common.boolean import TruthTable
 from semantic_world.world.carry import carrying_fluents
-from semantic_world.world.computed import PARTNER_RELATED_TO, PARTNER_WITH, PARTNERS_RELATED
+from semantic_world.world.computed import CHAIN, PARTNER_RELATED_TO, PARTNER_WITH, PARTNERS_RELATED
 from semantic_world.world.definition import (
     COUNT_THRESHOLD_KIND,
     EventTypeRecord,
@@ -62,6 +62,7 @@ from semantic_world.world.dynamics import (
     PairLiteral,
 )
 from semantic_world.world.errors import WorldError
+from semantic_world.world.pair_fluents import transitive_closure
 from semantic_world.world.planning_graph import (
     COMPUTED_FACT,
     COUNT_FACT,
@@ -362,6 +363,10 @@ def _linked_specs(definition: RuntimeDefinition) -> tuple[LinkedSpec, ...]:
         elif fact.form == PARTNER_RELATED_TO:
             assert fact.relation is not None
             true_static, false_static = _relation_sides(definition, fact.relation)
+        elif fact.form == CHAIN:
+            # stage d6: a chain holds when some pair does, and fails between two entities when
+            # no path of pairs that always hold joins them
+            true_static = entities >= 2
         specs.append(
             LinkedSpec(
                 fact.label,
@@ -678,6 +683,15 @@ class _Individuals:
             return (free | ~column[None, :]).all(axis=1) | (
                 np.zeros(rows.shape[0], dtype=bool) if fluent.total else (free.any(axis=1))
             )
+        if fact.form == CHAIN:
+            # stage d6: a chain from x to y is possible when the possible pairs join them; it
+            # can fail to hold when no path of pairs that can never be absent joins them
+            if value:
+                result = transitive_closure(holds)
+            else:
+                result = ~transitive_closure(holds & ~absent)
+            np.fill_diagonal(result, False)
+            return result
         assert fact.form == PARTNER_RELATED_TO and fact.relation is not None
         relation = relation_matrix(definition, fact.relation)
         if fact.forward:

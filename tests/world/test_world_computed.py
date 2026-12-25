@@ -30,6 +30,7 @@ import yaml
 
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.world.computed import (
+    CHAIN,
     PARTNER_RELATED_TO,
     PARTNER_WITH,
     PARTNERS_RELATED,
@@ -38,7 +39,7 @@ from semantic_world.world.computed import (
 )
 from semantic_world.world.config import config_from_mapping, load_config
 from semantic_world.world.definition import RuntimeDefinition, load_definition
-from semantic_world.world.dynamics import COMPUTED_KINDS, PAIR_SOMEOF, PairLiteral
+from semantic_world.world.dynamics import COMPUTED_CHAIN, COMPUTED_KINDS, PAIR_SOMEOF, PairLiteral
 from semantic_world.world.episodes import (
     STATS_STREAM,
     EpisodeGenerator,
@@ -287,9 +288,10 @@ def _brute_pairs(definition: RuntimeDefinition, state: State) -> dict[str, froze
 
 def test_the_two_streams_come_after_every_existing_stream(tiny_full: WorldResult) -> None:
     # stage d3a added world:links after them, stage d3b world:carry and
-    # world:computed_conditions, and stage d4 world:coordinates
-    assert STREAM_NAMES[-8:-5] == ("pair_fluents_d", "computed", "with_rules")
-    assert list(WorldStreams(1).seeds())[-8:-5] == [
+    # world:computed_conditions, stage d4 world:coordinates, stage d5 world:part_quota, and
+    # stage d6 world:acyclic
+    assert STREAM_NAMES[-9:-6] == ("pair_fluents_d", "computed", "with_rules")
+    assert list(WorldStreams(1).seeds())[-9:-6] == [
         "world:pair_fluents_d",
         "world:computed",
         "world:with_rules",
@@ -392,10 +394,12 @@ def test_tiny_full_declares_the_computed_facts_its_literals_read(
     assert block["facts"]["count"] == len(facts) and block["facts"]["same"] == len(same)
     # SAME is a form-1 fact and is counted under partners_related
     assert sum(block["facts"]["by_form"].values()) == len(facts)
+    # stage d6 counts the chain facts too (the attachment's CHAIN.PAIRFL.k, test_world_chains.py)
     assert block["facts"]["by_form"] == {
         PARTNERS_RELATED: sum(1 for f in facts.values() if f.form == PARTNERS_RELATED),
         PARTNER_WITH: sum(1 for f in facts.values() if f.form == PARTNER_WITH),
         PARTNER_RELATED_TO: sum(1 for f in facts.values() if f.form == PARTNER_RELATED_TO),
+        CHAIN: sum(1 for f in facts.values() if f.form == CHAIN),
     }
     literals = _computed_literals(runtime)
     for where in ("preconditions", "conditions"):
@@ -405,8 +409,11 @@ def test_tiny_full_declares_the_computed_facts_its_literals_read(
     assert block["literals"]["rule_inputs"] == sum(
         1 for literal in record["literals"] if literal.get("kind") in COMPUTED_KINDS
     )
+    # the chain (stage d6) is never drawn, so it has no replacement count
     assert block["replacements"]["precondition_replacements"] == sum(
-        block["replacements"][f"replacements_{kind}"] for kind in COMPUTED_KINDS
+        block["replacements"][f"replacements_{kind}"]
+        for kind in COMPUTED_KINDS
+        if kind != COMPUTED_CHAIN
     )
 
 
@@ -500,7 +507,9 @@ def test_backward_functional_is_drawn_at_the_rate_and_compiled(
     keys = list(symbol)
     assert symbol["backward_functional"] is True
     assert keys.index("backward_functional") == keys.index("functional") + 1
-    assert keys.index("total") == keys.index("backward_functional") + 1
+    # between it and total stand only the keys of stages d3b to d6, written when they apply
+    between = keys[keys.index("backward_functional") + 1 : keys.index("total")]
+    assert set(between) <= {"carry", "attachment", "acyclic"}
     # every add on a backward functional fluent carries the compiled literal
     # NOT SOMEOF.PAIRFL.k(second), origin profile (hand_46 and the event-file test below
     # exercise the literal where the draws of this world leave no add)
@@ -654,7 +663,8 @@ def test_an_event_file_declares_and_reads_computed_facts(tmp_path: Path) -> None
         ({"computed": ["PARTNERS.PAIRFL.2.LOWER.SCALARDIM.1"]}, "functional"),
         ({"computed": ["VIA.PAIRFL.1.LOWER.PLACESCALARDIM.1"]}, "PLACESCALARDIM.1"),
         ({"computed": ["VIA.PAIRFL.1.NEAR.SCALARDIM.1"]}, "not a static relation"),
-        ({"computed": ["CHAIN.PAIRFL.1"]}, "CHAIN"),
+        # stage d6: a chain fact needs an acyclic pair fluent, and PAIRFL.1 is not one
+        ({"computed": ["CHAIN.PAIRFL.1"]}, "acyclic"),
         (
             {
                 "pair_fluents": {
@@ -825,7 +835,7 @@ def _observed(
                     if fact.signature[1] == "place" or x != y
                 ]
             )
-            kind = "partners" if fact.form == PARTNERS_RELATED else "via"
+            kind = {PARTNERS_RELATED: "partners", CHAIN: "chain"}.get(fact.form, "via")
             lit = PairLiteral(kind, fact.pair_fluent, "agent", "patient", True, None, fact.label)
             holds = computed_literal_holds(runtime, state, lit, ("agent", "patient"), array)
             possible = np.ones(len(array), dtype=bool)
@@ -1217,8 +1227,9 @@ def test_fact_from_label_rebuilds_the_declared_facts_of_the_hand_world() -> None
     feature_sorts = {"PROPERTY.1": "entity", "PROPERTY.2": "entity", "PLACEPROPERTY.1": "place"}
     computed = [s for s in symbols if s["kind"] == "computed"]
     # stage d3b added SAME.PAIRFL.9, the functional follow fluent's; stage d4 added the adjacency
-    # facts of PLACEEVENTTYPE.5 (VIA) and EVENTTYPE2.16 (PARTNERS)
-    assert len(computed) == 8
+    # facts of PLACEEVENTTYPE.5 (VIA) and EVENTTYPE2.16 (PARTNERS); stage d6 the chain facts of
+    # the three acyclic pair fluents (PAIRFL.2, and the carrying PAIRFL.8 and PAIRFL.9)
+    assert len(computed) == 11
     for symbol in computed:
         fact = fact_from_label(symbol["label"], pair_fluents, scalar_sorts, feature_sorts)
         assert fact.symbol_record() == symbol, symbol["label"]

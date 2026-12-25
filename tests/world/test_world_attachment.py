@@ -211,8 +211,8 @@ def tiny_full() -> WorldResult:
 def test_the_quotas_draw_from_parts_of_the_part_quota_stream(assembly: WorldResult) -> None:
     """No new stream: the four draws are parts of ``world:part_quota``, the last stream of stage
     d5a, and WM.141's redraws are parts of ``world:requirements`` keyed by the event type."""
-    assert STREAM_NAMES[-1] == PART_QUOTA_STREAM == "part_quota"
-    assert list(WorldStreams(1).seeds())[-1] == "world:part_quota"
+    assert STREAM_NAMES[-2] == PART_QUOTA_STREAM == "part_quota"
+    assert list(WorldStreams(1).seeds())[-2] == "world:part_quota"
     assert "world:part_quota" in assembly.stream_seeds
     assert {ATTACHMENT_PART, ATTACHMENT_EFFECTS_PART, ARRANGEMENT_RULES_PART} == {
         "attachment",

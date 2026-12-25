@@ -44,6 +44,7 @@ from semantic_world.world.comparisons import COMPARISON_CLASSES_FILE, comparison
 from semantic_world.world.computed import ComputedFact, parse_relation
 from semantic_world.world.computed_literals import ComputedPool, computed_pool
 from semantic_world.world.config import Config
+from semantic_world.world.constraints import Relations, constraint_label, leaf_pair_density
 from semantic_world.world.definition import (
     Definition,
     DefinitionReport,
@@ -61,6 +62,7 @@ from semantic_world.world.event_types import (
     EventTypes,
     RuleReplacement,
     check_dynamics,
+    constraint_from_relation,
     constraint_from_rule,
     dead_features,
     generate_event_types,
@@ -117,6 +119,7 @@ from semantic_world.world.planning_graph import (
 )
 from semantic_world.world.reachability import analyze
 from semantic_world.world.relation_stats import (
+    compute_relation_stats,
     event_type_stat_schema,
     proportion_schema,
 )
@@ -543,6 +546,42 @@ def define(config: Config) -> WorldResult:
     pair_parts: dict[str, np.random.Generator] = {}
     computed_parts: dict[str, np.random.Generator] = {}
     place_parts: dict[str, np.random.Generator] = {}
+    explicit_requirements = (
+        {label for label, entry in event_file.event_types.items() if entry.requirement is not None}
+        if event_file is not None
+        else set()
+    )
+    # The never-able redraw (Jon's rulings WM.152 and WM.153, stage d6): an entity event type
+    # that no binding is able to perform, by the able table of the definition and before any
+    # statistics episodes run, has its requirement drawn again at once from the part
+    # world:requirements:<label>, a one-place one its rule (WM.141) and a two-place one its own
+    # constraint (WM.152), keeping whether the requirement reads a part; until some binding is
+    # able or MAX_REDRAW_ROUNDS tries are spent (WM.155), with no episodes between the tries
+    # (WM.154). The event file's requirements are never drawn again.
+    for _ in range(MAX_REDRAW_ROUNDS):
+        never_able = [
+            label
+            for label in never_able_entity_types(definition)
+            if label not in explicit_requirements
+        ]
+        if not never_able:
+            break
+        statics, event_types = redraw_requirements(
+            statics, event_types, never_able, config, streams
+        )
+        for label in never_able:
+            requirement_redraws[label] = requirement_redraws.get(label, 0) + 1
+        definition = build_definition(
+            statics,
+            fluents,
+            event_types,
+            numeric,
+            places,
+            pair_fluents,
+            spatial,
+            explicit_facts,
+            links,
+        )
     episodes = statistics_episodes(definition, statics, config, redraws, requirement_redraws)
     for _ in range(MAX_REDRAW_ROUNDS):
         never = [
@@ -629,31 +668,17 @@ def define(config: Config) -> WorldResult:
         )
         episodes = statistics_episodes(definition, statics, config, redraws, requirement_redraws)
     # The second stage of the redraws (the stage d5b follow-up): after the planner's rounds,
-    # the redraw reads the reason (Jon's ruling WM.146). A one-place event type that no
-    # binding is able to perform has its requirement drawn again (WM.141), from the part
-    # world:requirements:<label>, keeping whether it reads a part (the quota's promise); an
-    # event type that some binding can perform but whose precondition never held has its own
-    # precondition literals drawn again, as the planner's rounds do, while it has rounds left;
-    # and an event-type feature whose literal every inheritor carries into a precondition that
-    # stays never legal has that literal drawn again (WM.145 (2)), from parts named after the
-    # feature. Up to MAX_REDRAW_ROUNDS rounds, each with 1,000 statistics episodes more; the
-    # event file's requirements and preconditions are never drawn again.
-    explicit_requirements = (
-        {label for label, entry in event_file.event_types.items() if entry.requirement is not None}
-        if event_file is not None
-        else set()
-    )
+    # the redraw reads the reason (Jon's ruling WM.146). An event type that some binding can
+    # perform but whose precondition never held has its own precondition literals drawn again,
+    # as the planner's rounds do, while it has rounds left; and an event-type feature whose
+    # literal every inheritor carries into a precondition that stays never legal has that
+    # literal drawn again (WM.145 (2)), from parts named after the feature. Up to
+    # MAX_REDRAW_ROUNDS rounds, each with 1,000 statistics episodes more; the event file's
+    # preconditions are never drawn again. The never-able event types were drawn again before
+    # the first episodes (WM.153, above), so a never-able one here has spent its tries.
     feature_redraws: dict[str, int] = {}
     for _ in range(MAX_REDRAW_ROUNDS):
         never_legal = episodes["never_legal"]
-        never_unary = [
-            label
-            for label, reason in never_legal.items()
-            if reason == "never_able"
-            and label.startswith(f"{ONE_PLACE}.")
-            and label not in explicit_requirements
-            and requirement_redraws.get(label, 0) < MAX_REDRAW_ROUNDS
-        ]
         dead = [
             feature
             for feature in dead_features(event_types, never_legal, fixed)
@@ -666,14 +691,8 @@ def define(config: Config) -> WorldResult:
             and label not in fixed
             and redraws.get(label, 0) < MAX_REDRAW_ROUNDS
         ]
-        if not never_unary and not dead and not never:
+        if not dead and not never:
             break
-        if never_unary:
-            statics, event_types = redraw_requirements(
-                statics, event_types, never_unary, config, streams
-            )
-            for label in never_unary:
-                requirement_redraws[label] = requirement_redraws.get(label, 0) + 1
         if dead:
             for feature in dead:
                 parts.setdefault(feature, streams.part("preconditions", feature))
@@ -1084,7 +1103,23 @@ def statistics_episodes(
         move_space,
         requirement_redraws,
         feature_redraws,
+        [f.label for f in runtime.pair_fluents if f.acyclic],
     )
+
+
+def never_able_entity_types(definition: Definition) -> list[str]:
+    """The entity event types that no binding is able to perform (stage d6, WM.153): the
+    performable one-place and two-place event types whose requirement, by the able table of
+    the definition, holds of no binding. A place event type is never drawn again here."""
+    from semantic_world.world.runtime import able_table
+
+    runtime = definition.runtime()
+    able = able_table(runtime)
+    return [
+        et.label
+        for et in runtime.event_types
+        if et.performable and not et.place and not able[et.label].any()
+    ]
 
 
 def redraw_requirements(
@@ -1094,37 +1129,111 @@ def redraw_requirements(
     config: Config,
     streams: WorldStreams,
 ) -> tuple[StaticWorld, EventTypes]:
-    """The statics and the event types with the requirements of the named one-place event types
-    drawn again (Jon's ruling WM.141, stage d5b), each from the part
-    ``world:requirements:<label>`` by the requirement sampler, reading a part when the old one
-    did (so that the quota ``parts.requirement_rules`` keeps its count); the capacities are
-    computed again and the event types' constraints replaced. The projections do not read the
-    requirements, so they stand."""
+    """The statics and the event types with the requirements of the named event types drawn
+    again (Jon's rulings WM.141, stage d5b, and WM.152, stage d6), each from the part
+    ``world:requirements:<label>``, reading a part when the old one did (so that the quota
+    ``parts.requirement_rules`` keeps its count): a one-place event type its rule, by the
+    requirement sampler, and a two-place one its own constraint, by the constraint sampler (the
+    constraints of its event-type features stay, as under the part quota). The one-place
+    capacities are computed again, the leaf-pair density of a redrawn constraint too, and when
+    a two-place requirement moved the relation statistics are computed again from the part
+    ``world:pairs:requirement_redraws``, so that ``world_stats.yaml`` describes the final
+    relations, and the projections, which read every constraint of an event type, the own
+    constraint included, are computed again from ``world:constraints:requirement_redraws``;
+    the event types' constraints are replaced."""
     from dataclasses import replace
 
+    from semantic_world.world.constraints import _ConstraintSampler
+    from semantic_world.world.projections import compute_projections
     from semantic_world.world.unary import assemble_unary, requirement_sampler, rule_reads_part
 
     unary = statics.unary
+    taxonomy = statics.taxonomy
     rules = {r.output.label: r for r in unary.requirement_rules}
-    for label in labels:
+    one_place = [label for label in labels if label.startswith(f"{ONE_PLACE}.")]
+    two_place = [label for label in labels if not label.startswith(f"{ONE_PLACE}.")]
+    for label in one_place:
         old = rules[label]
         sampler = requirement_sampler(
-            statics.taxonomy,
+            taxonomy,
             unary.features,
             config.event_types.unary,
             streams.part("requirements", label),
         )
         rules[label] = sampler.sample(unary.features[label], reading_part=rule_reads_part(old))
     new_unary = assemble_unary(
-        statics.taxonomy,
+        taxonomy,
         unary.features,
         tuple(rules[r.output.label] for r in unary.requirement_rules),
     )
     new_statics = replace(statics, unary=new_unary)
     by_label = {c.label: c for c in event_types.constraints}
-    for label in labels:
+    for label in one_place:
         spec = constraint_from_rule(rules[label])
         by_label[spec.label] = spec
+    if two_place:
+        relations = statics.relations
+        settings = config.event_types.binary
+        assert relations is not None and settings is not None
+        own = dict(relations.own_constraints)
+        for label in two_place:
+            constraint_sampler = _ConstraintSampler(
+                settings,
+                taxonomy.config.scalars,
+                taxonomy.features,
+                streams.part("requirements", label),
+            )
+            old_constraint = own.get(label)
+            if old_constraint is not None and old_constraint.reads_part:
+                own[label] = constraint_sampler.sample_reading_part(constraint_label(label))
+            else:
+                own[label] = constraint_sampler.sample(constraint_label(label))
+            by_label[own[label].label] = constraint_from_relation(own[label])
+        density = relations.constraint_density
+        if density is not None:
+            leaves = taxonomy.tree.leaves
+            leaf_values = np.stack([leaf.values for leaf in leaves])
+            leaf_scalars = np.stack([leaf.scalars for leaf in leaves])
+            leaf_counts = np.stack([leaf.counts for leaf in leaves])
+            density = dict(density)
+            for label in two_place:
+                density[own[label].label] = leaf_pair_density(
+                    [own[label]], leaf_values, leaf_scalars, leaf_counts
+                )
+        new_relations = Relations(
+            relations.event_tree,
+            relations.feature_constraints,
+            own,
+            relations.instances,
+            constraint_density=density,
+            event_type_density=relations.event_type_density,
+            event_type_tries=relations.event_type_tries,
+            outside_range=relations.outside_range,
+            warnings=relations.warnings,
+            category_redraws=relations.category_redraws,
+            explicit=relations.explicit,
+        )
+        relation_stats = compute_relation_stats(
+            settings,
+            taxonomy.config.analysis,
+            taxonomy.tree,
+            taxonomy.instances,
+            new_relations,
+            taxonomy.vectors,
+            streams.part("pairs", "requirement_redraws"),
+        )
+        projections = compute_projections(
+            new_unary.rules,
+            new_relations,
+            taxonomy.instances,
+            streams.part("constraints", "requirement_redraws"),
+        )
+        new_statics = replace(
+            new_statics,
+            relations=new_relations,
+            relation_stats=relation_stats,
+            projections=projections,
+        )
     new_event_types = replace(event_types, constraints=tuple(by_label.values()))
     return new_statics, new_event_types
 

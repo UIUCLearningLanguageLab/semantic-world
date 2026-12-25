@@ -57,6 +57,7 @@ from semantic_world.world.computed import (
     COMPUTED_KIND,
     PARTNER_WITH,
     ComputedFact,
+    chain_label,
     declared_facts,
     fact_from_label,
     parse_label,
@@ -2382,6 +2383,12 @@ def _runtime_definition(
             not fluent_spec.functional or same_label(fluent_spec.label) in computed_labels,
             f"the functional pair fluent {fluent_spec.label} has no computed fact "
             f"{same_label(fluent_spec.label)}",
+        )
+        # stage d6: every acyclic pair fluent (the carrying ones included) has its chain fact
+        _expect(
+            not fluent_spec.acyclic or chain_label(fluent_spec.label) in computed_labels,
+            f"the acyclic pair fluent {fluent_spec.label} has no computed fact "
+            f"{chain_label(fluent_spec.label)}",
         )
     links = Links(link_symbols)
     # a carry condition's computed literal (stage d3b; the direction literals of stage d4 read

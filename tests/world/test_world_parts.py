@@ -124,8 +124,8 @@ def _count_literals(result: WorldResult) -> list[dict[str, Any]]:
 
 
 def test_the_part_quota_stream_comes_after_every_existing_stream(tiny_full: WorldResult) -> None:
-    assert STREAM_NAMES[-1] == "part_quota"
-    assert list(WorldStreams(1).seeds())[-1] == "world:part_quota"
+    assert STREAM_NAMES[-2] == "part_quota"
+    assert list(WorldStreams(1).seeds())[-2] == "world:part_quota"
     assert "world:part_quota" in tiny_full.stream_seeds
 
 

@@ -123,9 +123,11 @@ scoped by ``LINK.5``). The location fluent was renumbered once more, from ``PAIR
 ``PAIRFL.10``, with its computed facts (Jon's ruling WM.113 allows the hand world's relabeling);
 every earlier case keeps its meaning. Two more two-place event types, every one able for every
 ordered pair: ``EVENTTYPE2.14`` (lift: adds ``PAIRFL.8(agent, patient)``, with the compiled
-literals ``NOT SOMEOF.PAIRFL.8(patient)`` of origin ``profile`` and ``SAME.PAIRFL.10(agent,
-patient)`` of origin ``scope``) and ``EVENTTYPE2.15`` (follow: adds ``PAIRFL.9(agent, patient)``,
-with ``NOT SOME.PAIRFL.9(agent)`` and ``SAME.PAIRFL.10(agent, patient)``). Every move carries,
+literals ``NOT SOMEOF.PAIRFL.8(patient)`` of origin ``profile``, since stage d6 ``NOT
+CHAIN.PAIRFL.8(patient, agent)`` of origin ``acyclic``, and ``SAME.PAIRFL.10(agent, patient)``
+of origin ``scope``) and ``EVENTTYPE2.15`` (follow: adds ``PAIRFL.9(agent, patient)``, with
+``NOT SOME.PAIRFL.9(agent)``, ``NOT CHAIN.PAIRFL.9(patient, agent)``, and ``SAME.PAIRFL.10(agent,
+patient)``). Every move carries,
 after its own literals, the carry literal ``NOT SOMEOF.PAIRFL.8(agent)`` of origin ``carry`` (an
 entity held up cannot move by itself; a conditional carrying pair fluent compiles no literal),
 the automatic endings ``END PAIRFL.8(agent)`` and ``END PAIRFL.9(agent)`` after ``END
@@ -157,6 +159,21 @@ symmetric fact holding in both orders and failing after a move. In every earlier
 legal toward each neighbor of the agent's place (``PLACE.2.1`` for everyone at ``PLACE.1.1``) and
 wave for the ordered pairs at neighboring places (nobody when all share a place), and no other
 expected value of an earlier case changed.
+
+Since stage d6 ``PAIRFL.2`` (say, above) is acyclic (``acyclic: true`` in its symbol, WM.81): it
+has the chain fact ``CHAIN.PAIRFL.2`` (form 4, asymmetric; say, over), and ``EVENTTYPE2.4`` carries
+the compiled literal ``NOT CHAIN.PAIRFL.2(patient, agent)`` of origin ``acyclic`` after its
+profile literal, so that no add closes a loop. Two more two-place event types, able for every
+ordered pair: ``EVENTTYPE2.17`` (say, tower over: needs ``CHAIN.PAIRFL.2(agent, patient)``, sets
+``patient.BOOLFL.2``) and ``EVENTTYPE2.18`` (say, lower: needs ``PAIRFL.2(agent, patient)``,
+deletes it). ``hand_59`` to ``hand_61`` are the stage d6 fixtures of ``docs/specs/WORLD_PHASE_D.md``
+("Conformance fixtures", items 11, 12, and 15). The carrying pair fluents ``PAIRFL.8`` and
+``PAIRFL.9`` are acyclic too, with the chain facts ``CHAIN.PAIRFL.8`` and ``CHAIN.PAIRFL.9`` and
+the compiled literal on lift and follow, which closes the gap of WM.120: in ``hand_53``,
+``hand_54``, ``hand_55``, and ``hand_56`` nobody can lift, or follow, an entity that holds them
+up or follows them, directly or through a chain, and their legal bindings changed so; no other
+expected value changed. ``hand_31`` keeps its legal bindings: the pair it starts with blocks the
+same add by both literals. Nothing was renumbered.
 
 Every expected value in ``CASES`` (the legal bindings before each step, and the state, the
 derived fluents, and the numeric values after it) is typed in by hand, never computed by the
@@ -218,13 +235,16 @@ def numsym(label, drift):
     }
 
 
-def pairsym(label, symmetry, functional, total=False, backward_functional=False, carry=None):
+def pairsym(
+    label, symmetry, functional, total=False, backward_functional=False, carry=None, acyclic=False
+):
     """A pair fluent's symbol (stage c2a): its profile and the initial rate 0; a location
     fluent (stage c3a) is total, general, and functional, with no initial rate; a backward
     functional pair fluent (stage d2, WM.80) carries ``backward_functional`` true after
     ``functional``, and a pair fluent without the profile has no such key; a carrying pair
     fluent (stage d3b, WM.85) carries its ``carry`` entry (the mode, the carrier, and, for a
-    conditional one, the condition) before ``total``."""
+    conditional one, the condition) before ``total``; an acyclic one (stage d6, WM.81) carries
+    ``acyclic`` true after it."""
     record = {
         "label": label,
         "kind": "pair_fluent",
@@ -239,6 +259,8 @@ def pairsym(label, symmetry, functional, total=False, backward_functional=False,
         record["backward_functional"] = True
     if carry is not None:
         record["carry"] = carry
+    if acyclic:
+        record["acyclic"] = True
     record["total"] = total
     record["initial_rate"] = None if total else 0.0
     return record
@@ -350,6 +372,9 @@ move, origin ``adjacent``)."""
 ADJACENT_PARTNERS_FACT = f"PARTNERS.PAIRFL.10.{ADJACENT}"
 """Form 1 over adjacency: the two entities' places are next to each other; symmetric, as the
 relation is, so its literal's key is unordered (WM.112)."""
+CHAIN_FACT = "CHAIN.PAIRFL.2"
+"""Form 4 (stage d6, WM.81): one or more pairs of PAIRFL.2 lead from the first entity to the
+second (say, over); asymmetric, declared for the acyclic pair fluent."""
 SPACE = {
     "dimensions": 2,
     "coordinates": ["PLACECOORDINATE.1", "PLACECOORDINATE.2"],
@@ -572,7 +597,7 @@ DEFINITION = {
         sym("EVENTTYPE1.7", "event_type"),
         sym("EVENTTYPE1.8", "event_type"),
         pairsym("PAIRFL.1", "symmetric", False),
-        pairsym("PAIRFL.2", "asymmetric", False),
+        pairsym("PAIRFL.2", "asymmetric", False, acyclic=True),
         pairsym("PAIRFL.3", "symmetric", True),
         samesym("PAIRFL.3"),
         pairsym("PAIRFL.4", "general", False, backward_functional=True),
@@ -605,12 +630,14 @@ DEFINITION = {
             False,
             backward_functional=True,
             carry=carry_entry("always", "first"),
+            acyclic=True,
         ),
         pairsym(
             "PAIRFL.9",
             "general",
             True,
             carry=carry_entry("conditional", "second", [("carried", "fluent", "BOOLFL.1", True)]),
+            acyclic=True,
         ),
         samesym("PAIRFL.9"),
         pairsym("PAIRFL.10", "general", True, total=True),
@@ -681,6 +708,27 @@ DEFINITION = {
         # stage d4
         sym("PLACEEVENTTYPE.5", "place_event_type", arity=2),
         sym("EVENTTYPE2.16", "event_type", arity=2),
+        # stage d6: the chain facts of the acyclic pair fluents (the carrying ones included)
+        computedsym(
+            CHAIN_FACT,
+            ["entity", "entity"],
+            "asymmetric",
+            {"form": "chain", "pair_fluent": "PAIRFL.2"},
+        ),
+        computedsym(
+            "CHAIN.PAIRFL.8",
+            ["entity", "entity"],
+            "asymmetric",
+            {"form": "chain", "pair_fluent": "PAIRFL.8"},
+        ),
+        computedsym(
+            "CHAIN.PAIRFL.9",
+            ["entity", "entity"],
+            "asymmetric",
+            {"form": "chain", "pair_fluent": "PAIRFL.9"},
+        ),
+        sym("EVENTTYPE2.17", "event_type", arity=2),
+        sym("EVENTTYPE2.18", "event_type", arity=2),
     ],
     "literals": [
         feat(0, "PROPERTY.1", None, "PROPERTY.1"),
@@ -803,6 +851,8 @@ DEFINITION = {
         rule("REQUIREMENT.EVENTTYPE2.15", "binding", "requirement", [], "1", "TRUE"),
         rule("REQUIREMENT.PLACEEVENTTYPE.5", "place_binding", "requirement", [], "1", "TRUE"),
         rule("REQUIREMENT.EVENTTYPE2.16", "binding", "requirement", [], "1", "TRUE"),
+        rule("REQUIREMENT.EVENTTYPE2.17", "binding", "requirement", [], "1", "TRUE"),
+        rule("REQUIREMENT.EVENTTYPE2.18", "binding", "requirement", [], "1", "TRUE"),
     ],
     "layers": [
         {
@@ -828,6 +878,8 @@ DEFINITION = {
                 term([3], [False]),
                 term([4], [False]),
                 term([3, 5, 6], [False, True, False]),
+                term([], []),
+                term([], []),
                 term([], []),
                 term([], []),
                 term([], []),
@@ -877,6 +929,8 @@ DEFINITION = {
                 out("REQUIREMENT.EVENTTYPE2.14", [22]),
                 out("REQUIREMENT.EVENTTYPE2.15", [23]),
                 out("REQUIREMENT.EVENTTYPE2.16", [24]),
+                out("REQUIREMENT.EVENTTYPE2.17", [25]),
+                out("REQUIREMENT.EVENTTYPE2.18", [26]),
             ],
         },
         {
@@ -986,8 +1040,12 @@ DEFINITION = {
             "EVENTTYPE2.4",
             2,
             [],
-            [pairlit("pair", "PAIRFL.2", "patient", "agent", False, "profile")],
-            "NOT PAIRFL.2(patient, agent)",
+            [
+                pairlit("pair", "PAIRFL.2", "patient", "agent", False, "profile"),
+                # stage d6: the acyclic profile's compiled literal, after the profile literal
+                pairlit("chain", "PAIRFL.2", "patient", "agent", False, "acyclic", CHAIN_FACT),
+            ],
+            "NOT PAIRFL.2(patient, agent) AND NOT CHAIN.PAIRFL.2(patient, agent)",
             [paireff("PAIRFL.2", "agent", "patient", True)],
         ),
         et(
@@ -1142,9 +1200,13 @@ DEFINITION = {
             [],
             [
                 pairlit("pair_someof", "PAIRFL.8", "patient", None, False, "profile"),
+                pairlit(
+                    "chain", "PAIRFL.8", "patient", "agent", False, "acyclic", "CHAIN.PAIRFL.8"
+                ),
                 pairlit("pair_same", "PAIRFL.10", "agent", "patient", True, "scope"),
             ],
-            "NOT SOMEOF.PAIRFL.8(patient) AND SAME.PAIRFL.10(agent, patient)",
+            "NOT SOMEOF.PAIRFL.8(patient) AND NOT CHAIN.PAIRFL.8(patient, agent) AND "
+            "SAME.PAIRFL.10(agent, patient)",
             [paireff("PAIRFL.8", "agent", "patient", True)],
         ),
         et(
@@ -1153,9 +1215,13 @@ DEFINITION = {
             [],
             [
                 pairlit("pair_some", "PAIRFL.9", "agent", None, False, "profile"),
+                pairlit(
+                    "chain", "PAIRFL.9", "patient", "agent", False, "acyclic", "CHAIN.PAIRFL.9"
+                ),
                 pairlit("pair_same", "PAIRFL.10", "agent", "patient", True, "scope"),
             ],
-            "NOT SOME.PAIRFL.9(agent) AND SAME.PAIRFL.10(agent, patient)",
+            "NOT SOME.PAIRFL.9(agent) AND NOT CHAIN.PAIRFL.9(patient, agent) AND "
+            "SAME.PAIRFL.10(agent, patient)",
             [paireff("PAIRFL.9", "agent", "patient", True)],
         ),
         # stage d4: a move to a neighboring place, and an event type between entities at
@@ -1186,6 +1252,23 @@ DEFINITION = {
             [complit("partners", ADJACENT_PARTNERS_FACT, "PAIRFL.10", "agent", "patient", True)[0]],
             complit("partners", ADJACENT_PARTNERS_FACT, "PAIRFL.10", "agent", "patient", True)[1],
             [eff("patient", "BOOLFL.2", True)],
+        ),
+        # stage d6: tower over (reads the chain fact) and lower (deletes a pair of PAIRFL.2)
+        et(
+            "EVENTTYPE2.17",
+            2,
+            [],
+            [complit("chain", CHAIN_FACT, "PAIRFL.2", "agent", "patient", True)[0]],
+            complit("chain", CHAIN_FACT, "PAIRFL.2", "agent", "patient", True)[1],
+            [eff("patient", "BOOLFL.2", True)],
+        ),
+        et(
+            "EVENTTYPE2.18",
+            2,
+            [],
+            [pairlit("pair", "PAIRFL.2", "agent", "patient", True)],
+            "PAIRFL.2(agent, patient)",
+            [paireff("PAIRFL.2", "agent", "patient", False)],
         ),
     ],
 }
@@ -1305,6 +1388,8 @@ def legal(
     follow=ALL6,
     step=STEP_FROM_P,
     wave=(),
+    tower=(),
+    lower=(),
 ):
     """The legal bindings before a step. EVENTTYPE1.3, EVENTTYPE1.4, EVENTTYPE1.5, EVENTTYPE1.6,
     and EVENTTYPE1.8 are always able and have no precondition, so every entity is a legal agent
@@ -1334,7 +1419,11 @@ def legal(
     all share a place and no pair holds). The event types of stage d4: step (``step``,
     PLACEEVENTTYPE.5) is legal toward a neighbor of the agent's place (PLACE.2.1 for everyone at
     PLACE.1.1), and wave (``wave``, EVENTTYPE2.16) for the ordered pairs at neighboring places
-    (nobody when all share a place)."""
+    (nobody when all share a place). The event types of stage d6: tower over (``tower``,
+    EVENTTYPE2.17) is legal where a chain of PAIRFL.2 leads from the agent to the patient, and
+    lower (``lower``, EVENTTYPE2.18) where the agent is above the patient (nobody without a pair
+    of PAIRFL.2); EVENTTYPE2.4 (``e24``) is also blocked where a chain leads from the patient to
+    the agent."""
     return {
         "EVENTTYPE1.1": [{"agent": x} for x in e11],
         "EVENTTYPE1.2": [{"agent": x} for x in e12],
@@ -1366,6 +1455,8 @@ def legal(
         "EVENTTYPE2.15": list(follow),
         "PLACEEVENTTYPE.5": list(step),
         "EVENTTYPE2.16": bindings(wave),
+        "EVENTTYPE2.17": bindings(tower),
+        "EVENTTYPE2.18": bindings(lower),
     }
 
 
@@ -2036,7 +2127,14 @@ PAIR_CASES = [
         [
             {
                 "events": [ev("EVENTTYPE2.4", A, B)],
-                "legal": legal([A, C], [], False, e24=[(A, C), (B, A), (B, C), (C, A), (C, B)]),
+                "legal": legal(
+                    [A, C],
+                    [],
+                    False,
+                    e24=[(A, C), (B, A), (B, C), (C, A), (C, B)],
+                    tower=[(B, A)],
+                    lower=[(B, A)],
+                ),
             }
         ],
         {"step": 1, "kind": "illegal"},
@@ -2703,12 +2801,14 @@ LINK_CASES = [
 ]
 
 
-def carry_legal(a, b, c, held=(), **more):
+def carry_legal(a, b, c, held=(), chain=(), **more):
     """The legal bindings with the entities at the given places and ``held`` the entities
     someone holds up (PAIRFL.8, carrying always): a held entity cannot move by itself, so go,
     join, and climb leave it out, and nobody can lift it (its column is full); a follower
     (PAIRFL.9, carrying conditionally) can move and be lifted, and ``follow`` is given apart
-    when someone follows."""
+    when someone follows. Since stage d6 ``chain`` lists the ordered pairs ``(x, y)`` with
+    ``CHAIN.PAIRFL.8(x, y)``, and nobody lifts an entity that holds them up, directly or through
+    a chain (the compiled literal ``NOT CHAIN.PAIRFL.8(patient, agent)``)."""
     free = lambda rows: [r for r in rows if r["agent"] not in held]  # noqa: E731
     return loc_legal(
         a,
@@ -2718,7 +2818,11 @@ def carry_legal(a, b, c, held=(), **more):
         join=free(join_legal(a, b, c)),
         climb=free(climb_legal(a, b, c)),
         step=free(step_legal(a, b, c)),
-        lift=[r for r in meet_legal(a, b, c) if r["patient"] not in held],
+        lift=[
+            r
+            for r in meet_legal(a, b, c)
+            if r["patient"] not in held and (r["patient"], r["agent"]) not in chain
+        ],
         **more,
     )
 
@@ -2735,6 +2839,15 @@ def carry_step(events, legal_before, between, a, b, c, state_after=None):
     }
 
 
+def FOLLOW_UNDER_B_FOLLOWS_A(a, b, c):  # noqa: N802
+    """Follow's legal bindings while INSTANCE.1.1.2 follows INSTANCE.1.1.1: not for the
+    follower as agent (its row is full), and not for INSTANCE.1.1.1 toward its follower, which
+    would close a loop (stage d6)."""
+    return [
+        r for r in meet_legal(a, b, c) if r["agent"] != B and (r["agent"], r["patient"]) != (A, B)
+    ]
+
+
 CARRY_CASES = [
     # (name, description, initial Boolean state, initial pairs between entities, steps, error);
     # every entity starts at PLACE.1.1 with both numeric fluents at 0
@@ -2747,7 +2860,9 @@ CARRY_CASES = [
         "INSTANCE.1.2.1. The held-up two cannot move by themselves (the carry literal NOT "
         "SOMEOF.PAIRFL.8(agent) of origin carry on every move), and nobody can lift them (their "
         "columns are full), so go and climb are legal for INSTANCE.1.1.1 alone, join for nobody, "
-        "and lift for the ordered pairs toward INSTANCE.1.1.1. Step 1: INSTANCE.1.1.1 goes to "
+        "and lift for nobody either, since stage d6: INSTANCE.1.1.1 holds up both others, "
+        "directly or through the chain, so lifting it would close a loop (the compiled literal "
+        "NOT CHAIN.PAIRFL.8(patient, agent) of origin acyclic). Step 1: INSTANCE.1.1.1 goes to "
         "PLACE.2.1 (PLACEEVENTTYPE.1); its carry group is all three, through the chain, so after "
         "the named effect the carry effect CARRY PAIRFL.8(agent) puts INSTANCE.1.1.2 and "
         "INSTANCE.1.2.1 at PLACE.2.1 too, and the endings spare the pairs between members: both "
@@ -2760,7 +2875,7 @@ CARRY_CASES = [
         [
             carry_step(
                 [move("PLACEEVENTTYPE.1", A, Q)],
-                carry_legal(P, P, P, held=(B, C)),
+                carry_legal(P, P, P, held=(B, C), chain=[(A, B), (B, C), (A, C)]),
                 pairs((P8, A, B), (P8, B, C)),
                 Q,
                 Q,
@@ -2768,7 +2883,7 @@ CARRY_CASES = [
             ),
             carry_step(
                 [],
-                carry_legal(Q, Q, Q, held=(B, C)),
+                carry_legal(Q, Q, Q, held=(B, C), chain=[(A, B), (B, C), (A, C)]),
                 pairs((P8, A, B), (P8, B, C)),
                 Q,
                 Q,
@@ -2782,7 +2897,9 @@ CARRY_CASES = [
         "Carrying, always: a carried entity cannot move by itself (stage d3b, fixture 9): "
         "INSTANCE.1.1.1 holds up INSTANCE.1.1.2 (PAIRFL.8), everyone at PLACE.1.1. Every move "
         "carries the compiled literal NOT SOMEOF.PAIRFL.8(agent) of origin carry, so go, join, "
-        "and climb are legal for INSTANCE.1.1.1 and INSTANCE.1.2.1 alone. Step 1: "
+        "and climb are legal for INSTANCE.1.1.1 and INSTANCE.1.2.1 alone; lift is legal for the "
+        "ordered pairs toward INSTANCE.1.1.1 or INSTANCE.1.2.1 but (INSTANCE.1.1.2, "
+        "INSTANCE.1.1.1), which would close a loop (stage d6). Step 1: "
         "PLACEEVENTTYPE.1 (INSTANCE.1.1.2, PLACE.2.1) fails the carry literal, an illegal-event "
         "error.",
         state([], [], []),
@@ -2790,7 +2907,7 @@ CARRY_CASES = [
         [
             {
                 "events": [move("PLACEEVENTTYPE.1", B, Q)],
-                "legal": carry_legal(P, P, P, held=(B,)),
+                "legal": carry_legal(P, P, P, held=(B,), chain=[(A, B)]),
             },
         ],
         {"step": 1, "kind": "illegal"},
@@ -2804,7 +2921,9 @@ CARRY_CASES = [
         "PLACE.1.1, INSTANCE.1.1.2 following INSTANCE.1.1.1 and awake (BOOLFL.1). A follower can "
         "move by itself (a conditional carrying pair fluent compiles no carry literal), so go is "
         "legal for everyone; follow (EVENTTYPE2.15) is legal for the ordered pairs at one place "
-        "whose agent follows nobody, so not for INSTANCE.1.1.2. Step 1: INSTANCE.1.1.1 goes to "
+        "whose agent follows nobody, so not for INSTANCE.1.1.2, and (since stage d6) whose "
+        "patient does not follow the agent, directly or through a chain, so not for "
+        "(INSTANCE.1.1.1, INSTANCE.1.1.2) either. Step 1: INSTANCE.1.1.1 goes to "
         "PLACE.2.1; the condition holds, so INSTANCE.1.1.2 comes along (the carry effect CARRY "
         "PAIRFL.9(agent)), and the pair holds on; a history records the carried change with its "
         "carrier. Step 2: EVENTTYPE1.3 (INSTANCE.1.1.2) clears its BOOLFL.1. Step 3: "
@@ -2817,7 +2936,7 @@ CARRY_CASES = [
         [
             carry_step(
                 [move("PLACEEVENTTYPE.1", A, Q)],
-                carry_legal(P, P, P, follow=[r for r in meet_legal(P, P, P) if r["agent"] != B]),
+                carry_legal(P, P, P, follow=FOLLOW_UNDER_B_FOLLOWS_A(P, P, P)),
                 pairs((P9, B, A)),
                 Q,
                 Q,
@@ -2826,7 +2945,7 @@ CARRY_CASES = [
             ),
             carry_step(
                 [ev("EVENTTYPE1.3", B)],
-                carry_legal(Q, Q, P, follow=[r for r in meet_legal(Q, Q, P) if r["agent"] != B]),
+                carry_legal(Q, Q, P, follow=FOLLOW_UNDER_B_FOLLOWS_A(Q, Q, P)),
                 pairs((P9, B, A)),
                 Q,
                 Q,
@@ -2834,7 +2953,7 @@ CARRY_CASES = [
             ),
             carry_step(
                 [move("PLACEEVENTTYPE.1", A, P)],
-                carry_legal(Q, Q, P, follow=[r for r in meet_legal(Q, Q, P) if r["agent"] != B]),
+                carry_legal(Q, Q, P, follow=FOLLOW_UNDER_B_FOLLOWS_A(Q, Q, P)),
                 [],
                 P,
                 Q,
@@ -2858,8 +2977,124 @@ CARRY_CASES = [
         [
             {
                 "events": [move("PLACEEVENTTYPE.1", A, Q), ev("EVENTTYPE2.7", C, B)],
-                "legal": carry_legal(P, P, P, held=(B,)),
+                "legal": carry_legal(P, P, P, held=(B,), chain=[(A, B)]),
             },
+        ],
+        {"step": 1, "kind": "interference"},
+    ),
+]
+
+
+CHAIN_CASES = [
+    # (name, description, initial pairs, steps, error); every entity starts with no Boolean
+    # fluent, both numeric fluents at 0, and at PLACE.1.1
+    (
+        "hand_59_acyclic_add_blocked_by_closing_a_loop",
+        "Acyclic: an add that would close a loop is blocked (stage d6, fixture 11): PAIRFL.2 "
+        "(say, above) is acyclic, INSTANCE.1.1.1 is above INSTANCE.1.1.2, and INSTANCE.1.1.2 is "
+        "above INSTANCE.1.2.1. EVENTTYPE2.4 adds PAIRFL.2(agent, patient) with the compiled "
+        "literals NOT PAIRFL.2(patient, agent) of origin profile and NOT CHAIN.PAIRFL.2(patient, "
+        "agent) of origin acyclic. No pair leads directly from INSTANCE.1.1.1 to INSTANCE.1.2.1, "
+        "so the profile literal alone would let EVENTTYPE2.4 (INSTANCE.1.2.1, INSTANCE.1.1.1) "
+        "through, but the chain INSTANCE.1.1.1, INSTANCE.1.1.2, INSTANCE.1.2.1 makes "
+        "CHAIN.PAIRFL.2(INSTANCE.1.1.1, INSTANCE.1.2.1) true, so the add that would close the "
+        "loop is not legal; the two reverse pairs are blocked by both literals, and the three "
+        "ordered pairs along the chain are legal. Tower over (EVENTTYPE2.17) is legal for the "
+        "three ordered pairs the chain reaches, lower (EVENTTYPE2.18) for the two pairs that "
+        "hold. Applying the blocked add is an illegal-event error.",
+        pairs((P2, A, B), (P2, B, C)),
+        [
+            {
+                "events": [ev("EVENTTYPE2.4", C, A)],
+                "legal": legal(
+                    [A, C],
+                    [],
+                    False,
+                    e24=[(A, B), (A, C), (B, C)],
+                    tower=[(A, B), (A, C), (B, C)],
+                    lower=[(A, B), (B, C)],
+                ),
+            }
+        ],
+        {"step": 1, "kind": "illegal"},
+    ),
+    (
+        "hand_60_chain_holds_through_two_links_and_fails_when_a_link_ends",
+        "A chain fact holds through two links, and fails when a link ends (stage d6, fixture "
+        "12): INSTANCE.1.1.1 is above INSTANCE.1.1.2, which is above INSTANCE.1.2.1, so "
+        "CHAIN.PAIRFL.2(INSTANCE.1.1.1, INSTANCE.1.2.1) holds through the two pairs though no "
+        "pair joins the two directly. Step 1: tower over (EVENTTYPE2.17, INSTANCE.1.1.1, "
+        "INSTANCE.1.2.1) is legal and sets BOOLFL.2 of INSTANCE.1.2.1; no pair changes. Step 2: "
+        "lower (EVENTTYPE2.18, INSTANCE.1.1.2, INSTANCE.1.2.1) deletes the second pair, so the "
+        "chain from INSTANCE.1.1.1 reaches INSTANCE.1.1.2 alone, and BOOLFL.2 of INSTANCE.1.2.1 "
+        "holds on by inertia. Step 3: tower over (INSTANCE.1.1.1, INSTANCE.1.2.1) is no longer "
+        "legal, an illegal-event error.",
+        pairs((P2, A, B), (P2, B, C)),
+        [
+            pair_step(
+                [ev("EVENTTYPE2.17", A, C)],
+                legal(
+                    [A, C],
+                    [],
+                    False,
+                    e24=[(A, B), (A, C), (B, C)],
+                    tower=[(A, B), (A, C), (B, C)],
+                    lower=[(A, B), (B, C)],
+                ),
+                state([], [], []),
+                pairs((P2, A, B), (P2, B, C)),
+                state([], [], [B2]),
+            ),
+            pair_step(
+                [ev("EVENTTYPE2.18", B, C)],
+                legal(
+                    [A, C],
+                    [],
+                    False,
+                    e24=[(A, B), (A, C), (B, C)],
+                    tower=[(A, B), (A, C), (B, C)],
+                    lower=[(A, B), (B, C)],
+                ),
+                state([], [], []),
+                pairs((P2, A, B)),
+                state([], [], [B2]),
+            ),
+            {
+                "events": [ev("EVENTTYPE2.17", A, C)],
+                "legal": legal(
+                    [A, C],
+                    [],
+                    False,
+                    e24=[(A, B), (A, C), (B, C), (C, A), (C, B)],
+                    tower=[(A, B)],
+                    lower=[(A, B)],
+                ),
+            },
+        ],
+        {"step": 3, "kind": "illegal"},
+    ),
+    (
+        "hand_61_interference_chain_reader_and_adder_of_the_same_pair_fluent",
+        "Interference: an event that reads a chain and an event that adds a link of the same "
+        "pair fluent (stage d6, fixture 15): INSTANCE.1.1.1 is above INSTANCE.1.1.2. Tower over "
+        "(EVENTTYPE2.17, INSTANCE.1.1.1, INSTANCE.1.1.2) reads CHAIN.PAIRFL.2(agent, patient), "
+        "which reads every pair of PAIRFL.2; EVENTTYPE2.4 (INSTANCE.1.1.2, INSTANCE.1.2.1) "
+        "writes the pair from INSTANCE.1.1.2 to INSTANCE.1.2.1, which no literal of the first "
+        "event names. Both are legal; applying them together is an interference error, so an "
+        "event never reads a chain that another event of its step is lengthening.",
+        pairs((P2, A, B)),
+        [
+            {
+                "events": [ev("EVENTTYPE2.17", A, B), ev("EVENTTYPE2.4", B, C)],
+                "legal": legal(
+                    [A, C],
+                    [],
+                    False,
+                    e24=[(A, B), (A, C), (B, C), (C, A), (C, B)],
+                    tower=[(A, B)],
+                    lower=[(A, B)],
+                ),
+            }
         ],
         {"step": 1, "kind": "interference"},
     ),
@@ -2985,6 +3220,28 @@ def hand_fixtures() -> list[dict[str, Any]]:
                 DEFINITION,
                 ENTITIES,
                 initial,
+                with_numeric,
+                error,
+                ZERO,
+                places=PLACES,
+                initial_pairs=initial_pairs,
+                initial_places=ALL_AT_P,
+            )
+        )
+    for name, description, initial_pairs, steps, error in CHAIN_CASES:
+        with_numeric = [
+            dict(step, numeric=drifted(k), pairs=step["pairs"] + AT_P)
+            if "state" in step
+            else dict(step)
+            for k, step in enumerate(steps, start=1)
+        ]
+        fixtures.append(
+            fixture_record(
+                name,
+                description,
+                DEFINITION,
+                ENTITIES,
+                state([], [], []),
                 with_numeric,
                 error,
                 ZERO,
