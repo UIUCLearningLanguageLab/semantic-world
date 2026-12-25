@@ -47,7 +47,19 @@ RENAMED_TYPES = {"is": "property", "has": "part"}
 values of ``applies_to`` and of the ``type`` column), each with its new name."""
 RENAMED_VALUES = {"is_has": "property_part"}
 """Old configuration values that named the types, each with its new form."""
-INPUT_TYPES = ("property", "part", "scalar")
+INPUT_TYPES = ("property", "part", "part_property", "count", "scalar")
+"""The kinds of input a rule may read, as the keys of ``rules.input_type_weights``: the two
+binary feature types, the part property features and the count thresholds of stage d5 of
+``docs/specs/WORLD_PHASE_D.md`` (WM.88: ``part_property`` and ``count``, default 1), and the
+scalar threshold literals."""
+PART_PROPERTY_TYPE = "part_property"
+"""The feature type of a part property of a rich kind of part, ``PART.<n>.PARTPROPERTY.<m>``
+(stage d5, WM.87): a feature of the whole, false when the whole lacks the part."""
+COUNT_TYPE = "count"
+"""The type of a count of a rich kind of part, ``COUNT.PART.<n>`` (WM.89): an integer static
+feature of the whole, 0 without the part, read by rules at thresholds ``>= k``."""
+PART_PROPERTY_PREFIX = "PARTPROPERTY"
+COUNT_PREFIX = "COUNT"
 OPERATORS = ("AND", "OR", "XOR")
 SHJ_TYPES = ("I", "II", "III", "IV", "V", "VI")
 ARITY_3_FAMILIES = SHJ_TYPES + ("compositional",)
@@ -206,6 +218,18 @@ class RuleSampling:
         """The weight of scalar threshold literals in the input pool (no effect without scalars)."""
         return self.input_type_weights.get("scalar", 1.0)
 
+    @property
+    def part_property_weight(self) -> float:
+        """The weight of part property features in the input pool (stage d5; no effect without
+        rich kinds of part)."""
+        return self.input_type_weights.get(PART_PROPERTY_TYPE, 1.0)
+
+    @property
+    def count_weight(self) -> float:
+        """The weight of count thresholds in the input pool (stage d5; no effect without rich
+        kinds of part, or with one count value)."""
+        return self.input_type_weights.get(COUNT_TYPE, 1.0)
+
     def resolved(self) -> dict[str, Any]:
         return {
             "arity": dict(self.arity),
@@ -228,7 +252,10 @@ class RulesConfig:
     variance_bound: tuple[float, float] | None
 
     def sampling_for(self, output_type: str) -> RuleSampling:
-        """The effective sampling settings for rules whose output has the given type."""
+        """The effective sampling settings for rules whose output has the given type. A part
+        property's rule (stage d5) takes the settings of every type, with no override."""
+        if output_type == PART_PROPERTY_TYPE:
+            return self.sampling
         if output_type not in FEATURE_TYPES:
             raise ValueError(f"{output_type!r} is not a feature type")
         return self.overrides.get(output_type, self.sampling)
@@ -304,15 +331,67 @@ class ScalarsConfig:
 
 
 @dataclass(frozen=True)
+class PartsConfig:
+    """The parts block (stage d5 of ``docs/specs/WORLD_PHASE_D.md``, "Parts"): the rich kinds
+    of part, the shared part properties, the share of their combinations that rules determine,
+    the typical counts, and the exception rate. With ``rich_kinds`` 0 (the code's default) the
+    run draws nothing from the part streams and is byte-identical to the run before stage d5."""
+
+    rich_kinds: int
+    """How many ``PART.<n>`` features are rich: have part properties and a count (WM.86)."""
+    properties: int
+    """The shared part properties ``PARTPROPERTY.1`` to ``PARTPROPERTY.<properties>`` (WM.87)."""
+    proportion_determined: float
+    """The share of the combinations ``PART.<n>.PARTPROPERTY.<m>`` that rules determine."""
+    counts: tuple[int, ...]
+    """The typical counts a category draws from, with equal weights (WM.89)."""
+    count_exception_rate: float
+    """The rate at which an entity with the part has one fewer than its category's typical
+    count, never below 1."""
+
+    @property
+    def on(self) -> bool:
+        return self.rich_kinds > 0 and self.properties > 0
+
+    @property
+    def combinations(self) -> int:
+        return self.rich_kinds * self.properties
+
+    @property
+    def thresholds(self) -> tuple[int, ...]:
+        """The thresholds ``k`` of the count literals ``COUNT.PART.<n> >= k``: every count value
+        above the smallest, so that each literal can be true and false. One count value makes
+        no literal."""
+        return tuple(sorted(set(self.counts)))[1:]
+
+    def resolved(self) -> dict[str, Any]:
+        return {
+            "rich_kinds": self.rich_kinds,
+            "properties": self.properties,
+            "proportion_determined": self.proportion_determined,
+            "counts": list(self.counts),
+            "count_exception_rate": self.count_exception_rate,
+        }
+
+
+DEFAULT_PARTS = PartsConfig(0, 4, 0.25, (1, 2, 4), 0.05)
+"""The code's defaults: no rich kind of part, so that every configuration without a ``parts``
+block runs as before; the default world's figures (10 rich kinds of 40, WM.86) live in its
+taxonomy configuration."""
+
+
+@dataclass(frozen=True)
 class TreeSettings:
     """What the tree builder needs: the shape, the inheritance schedules, the superordinate
-    bound, the scalar settings (None for a tree without scalars), and the label prefix."""
+    bound, the scalar settings (None for a tree without scalars), the label prefix, and (stage
+    d5) the parts settings, None for a tree without rich kinds of part."""
 
     taxonomy: TaxonomyConfig
     inheritance: InheritanceConfig
     similarity_bound: SimilarityBound | None
     scalars: ScalarsConfig | None
     prefix: str
+    parts: PartsConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -333,6 +412,8 @@ class Config:
     """Where the configuration came from: the file path, or a label for an in-memory mapping."""
     labels: Labels = ENTITY_LABELS
     """The label prefixes the run writes (``labels.kind``, stage c1)."""
+    parts: PartsConfig = DEFAULT_PARTS
+    """The parts block (stage d5): rich kinds of part, part properties, and counts."""
 
     def tree_settings(self) -> TreeSettings:
         return TreeSettings(
@@ -341,6 +422,7 @@ class Config:
             self.similarity_bound,
             self.scalars,
             self.labels.category + ".",
+            self.parts if self.parts.on else None,
         )
 
     def rule_file_path(self) -> Path | None:
@@ -407,6 +489,7 @@ class Config:
                 "threshold_quantiles": list(self.scalars.threshold_quantiles),
                 "thermometer_bins": self.scalars.thermometer_bins,
             },
+            "parts": self.parts.resolved(),
         }
 
     def to_yaml(self) -> str:
@@ -463,7 +546,7 @@ DEFAULT_SAMPLING = RuleSampling(
     negation_probability=0.2,
     arity_3_families={"I": 1, "II": 1, "III": 1, "IV": 1, "V": 1, "VI": 1, "compositional": 1},
     nesting_depth={1: 0.5, 2: 0.5},
-    input_type_weights={"property": 1, "part": 1, "scalar": 1},
+    input_type_weights={"property": 1, "part": 1, "part_property": 1, "count": 1, "scalar": 1},
 )
 
 DEFAULT_SIMILARITY_BOUND = {
@@ -855,13 +938,15 @@ def _read_sampling(node: _Node, base: RuleSampling) -> RuleSampling:
 
 
 def _read_input_type_weights(node: _Node, base: RuleSampling) -> dict[str, float]:
-    """``property`` and ``part`` weights, plus a ``scalar`` weight that defaults to 1 when
-    absent."""
+    """``property`` and ``part`` weights, plus ``part_property``, ``count`` (stage d5), and
+    ``scalar`` weights that take the base's value when absent (1 in the taxonomy's defaults;
+    the world's part weights of WM.138 in a requirement sampling block of the world)."""
     value = node.data.get("input_type_weights")
     if isinstance(value, dict):
         _check_renamed_keys(node.mapping("input_type_weights"))
     weights = node.weights("input_type_weights", base.input_type_weights, allowed=INPUT_TYPES)
-    weights.setdefault("scalar", 1.0)
+    for name in (PART_PROPERTY_TYPE, COUNT_TYPE, "scalar"):
+        weights.setdefault(name, base.input_type_weights.get(name, 1.0))
     return {t: weights[t] for t in INPUT_TYPES}
 
 
@@ -1042,6 +1127,32 @@ def _read_scalars(node: _Node, depth: int) -> ScalarsConfig:
     return ScalarsConfig(count, drift, instance_drift, quantiles, bins)
 
 
+def _read_parts(node: _Node, features: FeaturesConfig) -> PartsConfig:
+    """The ``parts`` block (stage d5). ``rich_kinds`` may not exceed the PART features."""
+    rich_kinds = node.int("rich_kinds", DEFAULT_PARTS.rich_kinds, min=0)
+    properties = node.int("properties", DEFAULT_PARTS.properties, min=0)
+    proportion = node.probability("proportion_determined", DEFAULT_PARTS.proportion_determined)
+    counts = node.get("counts", list(DEFAULT_PARTS.counts))
+    if not isinstance(counts, list) or not counts:
+        raise node.error(
+            "counts", f"expected a non-empty list of counts, found {_describe(counts)}"
+        )
+    checked = tuple(node.check_int("counts", c, min=1) for c in counts)
+    if len(set(checked)) != len(checked):
+        raise node.error("counts", f"the counts {list(checked)} repeat a value")
+    rate = node.probability("count_exception_rate", DEFAULT_PARTS.count_exception_rate)
+    node.finish()
+    part_count = features.count("part")
+    if rich_kinds > part_count:
+        raise node.error(
+            "rich_kinds",
+            f"is {rich_kinds}, but the configuration has {part_count} PART features",
+        )
+    if rich_kinds > 0 and properties == 0:
+        raise node.error("properties", "must be at least 1 when any kind of part is rich")
+    return PartsConfig(rich_kinds, properties, proportion, checked, rate)
+
+
 def _read_open_interval(node: _Node, key: str, default: Any) -> tuple[float, float]:
     """A pair ``[low, high]`` of quantiles inside (0, 1) with ``low < high``."""
     value = node.get(key, default)
@@ -1089,7 +1200,14 @@ def config_from_mapping(data: Any, *, source: str = "<mapping>", seed: int | Non
     features = _read_features(root.mapping("features"))
     taxonomy = _read_taxonomy(root.mapping("taxonomy"))
     scalars = _read_scalars(root.mapping("scalars"), taxonomy.depth)
+    parts = _read_parts(root.mapping("parts"), features)
     rules = _read_rules(root.mapping("rules"), features, scalars)
+    if parts.on and parts.proportion_determined > 0 and rules.max_chain_depth < 1:
+        raise root.error(
+            "parts.proportion_determined",
+            "a determined part property needs a layer above its part's, so rules.max_chain_depth "
+            "must be at least 1 when the proportion is positive",
+        )
     similarity_bound = _read_similarity_bound(root.mapping("superordinates"))
     inheritance = _read_inheritance(root.mapping("inheritance"), taxonomy.depth)
     instances = _read_instances(root.mapping("instances"))
@@ -1110,6 +1228,7 @@ def config_from_mapping(data: Any, *, source: str = "<mapping>", seed: int | Non
         scalars=scalars,
         source=source,
         labels=labels,
+        parts=parts,
     )
 
 

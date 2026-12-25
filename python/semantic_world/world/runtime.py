@@ -49,12 +49,17 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
 from semantic_world.world.carry import carry_candidates, carry_group
 from semantic_world.world.computed import ADJACENT, parse_relation
-from semantic_world.world.definition import EventTypeRecord, RuntimeDefinition
+from semantic_world.world.definition import (
+    COUNT_THRESHOLD_KIND,
+    EventTypeRecord,
+    RuntimeDefinition,
+)
 from semantic_world.world.dynamics import (
     CARRY_CONDITION_ROLES,
     CARRY_ROLES,
@@ -70,6 +75,7 @@ from semantic_world.world.dynamics import (
     PairLiteral,
 )
 from semantic_world.world.errors import (
+    DefinitionError,
     IllegalEventError,
     InterferenceError,
     LinkViolationError,
@@ -476,6 +482,7 @@ def static_facts(definition: RuntimeDefinition) -> StaticFacts:
     n = definition.entity_count
     free_index = {label: j for j, label in enumerate(definition.free_features)}
     scalar_index = {label: j for j, label in enumerate(definition.scalars)}
+    count_index = {label: j for j, label in enumerate(definition.counts)}
     literals = definition.entity_matrices.literal_matrix(n)
     for i, spec in enumerate(definition.literals):
         reads = spec.reads
@@ -486,6 +493,11 @@ def static_facts(definition: RuntimeDefinition) -> StaticFacts:
         elif reads["kind"] == "threshold" and reads["scalar"] in scalar_index:
             column = definition.scalar_values[:, scalar_index[reads["scalar"]]]
             literals[:, i] = (column > reads["threshold"]).astype(np.uint8)
+        elif reads["kind"] == COUNT_THRESHOLD_KIND and reads["count"] in count_index:
+            # a count threshold (stage d5): the entity's count of the part is at least k
+            assert definition.count_values is not None
+            column = definition.count_values[:, count_index[reads["count"]]]
+            literals[:, i] = (column >= reads["threshold"]).astype(np.uint8)
     outputs = definition.entity_matrices.evaluate(literals)
     values = {label: definition.free_values[:, j] for label, j in free_index.items()}
     for label in definition.derived_features:
@@ -498,6 +510,18 @@ def static_facts(definition: RuntimeDefinition) -> StaticFacts:
         if definition.derived_features
         else np.zeros((n, 0), dtype=np.uint8)
     )
+    # the counts of parts (stage d5) are positive exactly with the part; the loader checks the
+    # counts of free parts, and the counts of determined parts are checked here, once
+    for j, label in enumerate(definition.counts):
+        part = label.split(".", 1)[1]
+        if part in definition.derived_features:
+            assert definition.count_values is not None
+            positive = definition.count_values[:, j] > 0
+            if not np.array_equal(positive, values[part].astype(bool)):
+                raise DefinitionError(
+                    f"the count {label} is positive for entities that lack {part}, or 0 for "
+                    f"entities that have it; a count is positive exactly with the part"
+                )
     facts = StaticFacts(literals, values, derived)
     definition.cache["static"] = facts
     return facts
@@ -806,15 +830,19 @@ def _place_binding_literals(definition: RuntimeDefinition, array: np.ndarray) ->
         elif role == "agent":
             if reads["kind"] == "feature":
                 literals[:, i] = facts.values[reads["feature"]][agents]
+            elif reads["kind"] == COUNT_THRESHOLD_KIND:
+                literals[:, i] = _count_threshold(definition, reads, agents)
             else:
                 column = definition.scalar_values[agents, scalar_index[reads["scalar"]]]
                 literals[:, i] = (column > reads["threshold"]).astype(np.uint8)
         elif reads["kind"] == "feature":
             if reads["feature"] in places.values:
                 literals[:, i] = places.values[reads["feature"]][patients]
-        elif reads["scalar"] in place_scalar_index:
+        elif reads["kind"] == "threshold" and reads["scalar"] in place_scalar_index:
             column = definition.place_scalar_values[patients, place_scalar_index[reads["scalar"]]]
             literals[:, i] = (column > reads["threshold"]).astype(np.uint8)
+        # a count threshold of the patient (stage d5) is an entity binding's literal: places
+        # have no counts, so it stays 0 here
     return literals
 
 
@@ -877,10 +905,22 @@ def _binding_literals(
             if reads["kind"] == "feature":
                 if reads["feature"] in facts.values:
                     literals[:, i] = facts.values[reads["feature"]][rows[role]]
+            elif reads["kind"] == COUNT_THRESHOLD_KIND:
+                literals[:, i] = _count_threshold(definition, reads, rows[role])
             elif reads["scalar"] in scalar_index:
                 column = definition.scalar_values[rows[role], scalar_index[reads["scalar"]]]
                 literals[:, i] = (column > reads["threshold"]).astype(np.uint8)
     return literals
+
+
+def _count_threshold(
+    definition: RuntimeDefinition, reads: Mapping[str, Any], entities: np.ndarray
+) -> np.ndarray:
+    """A count threshold literal (stage d5) over the given entities: their count of the part is
+    at least the threshold."""
+    assert definition.count_values is not None
+    column = definition.count_values[entities, definition.counts.index(reads["count"])]
+    return (column >= reads["threshold"]).astype(np.uint8)
 
 
 def able_table(definition: RuntimeDefinition) -> dict[str, np.ndarray]:

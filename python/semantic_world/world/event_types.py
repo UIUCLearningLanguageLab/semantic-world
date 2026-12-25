@@ -54,7 +54,7 @@ import numpy as np
 
 from semantic_world.common.boolean import TruthTable, dnf_literal_count
 from semantic_world.taxonomy.config import ConfigError
-from semantic_world.taxonomy.expressions import Cmp, Const, Expr, Gt, Not, Op, Var
+from semantic_world.taxonomy.expressions import Cmp, Const, Expr, Ge, Gt, Not, Op, Var
 from semantic_world.taxonomy.rules import MAX_TRIES, Rule, _draw, input_key
 from semantic_world.world.computed import (
     ADJACENT,
@@ -139,6 +139,9 @@ def prefixed(expr: Expr, role: str) -> Expr:
         return Var(f"{role}.{expr.name}")
     if isinstance(expr, Gt):
         return Gt(f"{role}.{expr.scalar}", expr.threshold)
+    if isinstance(expr, Ge):
+        # a count threshold (stage d5)
+        return Ge(f"{role}.{expr.count}", expr.threshold)
     if isinstance(expr, Const):
         return expr
     if isinstance(expr, Not):
@@ -1088,6 +1091,7 @@ class _Dynamics:
                 "pair_conditions_rejected_named": 0,
                 "pair_conditions_rejected_fixed": 0,
                 "pair_conditions_rejected_other": 0,
+                "pair_conditions_rejected_included": 0,
                 "adds_kept_unconditional": 0,
                 "pair_literals_redrawn_implied": 0,
                 "pair_literals_dropped_implied": 0,
@@ -2644,6 +2648,16 @@ class _Dynamics:
         ):
             self.pair_stats["pair_conditions_rejected_other"] += 1
             return False
+        if effect.pair and not effect.value and self.links:
+            # the compiled deletes of the pair fluents included in the effect's (stage d3a,
+            # WM.82) carry the effect's condition, so the condition may not read a pair they
+            # write either: the delete of an including pair fluent under "NOT A(x, y)" would
+            # compile a delete of A(x, y) that reads the pair it writes (found at seed 5 of the
+            # default full world of stage d5a)
+            compiled = link_effects([effect], (), self.pair_fluents, self.links)
+            if any(key == pair_effect_key(c, self.pair_fluents[c.fluent]) for c in compiled):
+                self.pair_stats["pair_conditions_rejected_included"] += 1
+                return False
         names = pair_literal_names(lit, fluent)
         for draft in holders:
             for other in draft.precondition:

@@ -166,6 +166,37 @@ def test_a_world_without_places_declares_the_entity_sort_alone(tmp_path: Path) -
     assert not any(symbol["kind"] == "computed" for symbol in record["symbols"])
 
 
+def test_a_world_with_parts_declares_the_count_prefix(tmp_path: Path) -> None:
+    """Stage d5: the entity sort of a world whose taxonomy has rich kinds of part declares the
+    prefix of the counts, ``count: COUNT``, after the scalar prefix; a world without them
+    declares the five prefixes alone, so that every world of stage d4 reads as before."""
+    world = define(load_config(DATA / "tiny_full.yaml"))
+    world.write(tmp_path)
+    record = read_json(tmp_path / "definition.json")
+    sorts = Sorts.from_record(record[SORTS_KEY])
+    entity = sorts[ENTITY_SORT]
+    assert list(entity.prefixes) == [
+        "category",
+        "instance",
+        "property",
+        "part",
+        "scalar",
+        "count",
+    ]
+    assert entity.prefixes["count"] == "COUNT"
+    assert "count" not in sorts[PLACE_SORT].prefixes
+    assert sorts == world_sorts(True, counts=True) != world_sorts(True)
+    for label in world.taxonomy.features.count_labels:
+        assert sorts.sort_of_label(label) == ENTITY_SORT
+    # the block round-trips through the loader
+    runtime_definition(
+        record,
+        pl.read_csv(tmp_path / "entities.csv"),
+        pl.read_csv(tmp_path / "places.csv"),
+        pl.read_csv(tmp_path / INITIAL_PAIRS_FILE),
+    )
+
+
 # ---------------------------------------------------------------------------------------------
 # The loader's checks: an argument of the wrong sort names the symbol
 # ---------------------------------------------------------------------------------------------

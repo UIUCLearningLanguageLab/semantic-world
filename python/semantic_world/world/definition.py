@@ -49,7 +49,8 @@ import numpy as np
 import polars as pl
 
 from semantic_world.common.boolean import TruthTable
-from semantic_world.taxonomy.rules import Rule, Threshold, input_key
+from semantic_world.taxonomy.config import PART_PROPERTY_TYPE
+from semantic_world.taxonomy.rules import CountThreshold, Rule, Threshold, input_key
 from semantic_world.world.carry import check_carry, never_conditional_without_condition
 from semantic_world.world.computed import (
     ADJACENT,
@@ -63,6 +64,7 @@ from semantic_world.world.computed import (
 )
 from semantic_world.world.constraints import (
     Constraint,
+    RoleCount,
     RoleFeature,
     RoleThreshold,
     ScalarComparison,
@@ -152,7 +154,15 @@ from semantic_world.world.statics import StaticWorld
 DEFINITION_FILE = "definition.json"
 ENTITIES_FILE = "entities.csv"
 BINDING_CHUNK_ROWS = 32768
-KIND_OF_TYPE = {"property": "property", "part": "part"}
+KIND_OF_TYPE = {"property": "property", "part": "part", PART_PROPERTY_TYPE: PART_PROPERTY_TYPE}
+"""The symbol kind of each taxonomy feature type; the part properties of stage d5 have the
+kind ``part_property``, after the PROPERTY and PART features in the symbol table."""
+COUNT_KIND = "count"
+"""The symbol kind of a count of parts, ``COUNT.PART.<n>`` (stage d5): an integer static
+feature of the entity, listed after the scalars."""
+COUNT_THRESHOLD_KIND = "count_threshold"
+"""The literal kind of ``COUNT.PART.<n> >= k`` (stage d5): ``{"kind": "count_threshold",
+"role": ..., "count": "COUNT.PART.<n>", "operator": ">=", "threshold": k}``."""
 
 
 def _natural(label: str) -> tuple:
@@ -374,11 +384,31 @@ def constraint_literal(label: str) -> LiteralSpec:
     return LiteralSpec(label, {"kind": "constraint", "role": "binding", "constraint": label})
 
 
+def count_literal(count_label: str, threshold: int, role: str | None) -> LiteralSpec:
+    """A count threshold literal (stage d5): ``COUNT.PART.3>=2``, or ``agent.COUNT.PART.3>=2``
+    with a role."""
+    key = f"{count_label}>={threshold}"
+    if role is not None:
+        key = f"{role}.{key}"
+    return LiteralSpec(
+        key,
+        {
+            "kind": COUNT_THRESHOLD_KIND,
+            "role": role,
+            "count": count_label,
+            "operator": ">=",
+            "threshold": int(threshold),
+        },
+    )
+
+
 def _rule_input_literals(rule: Rule, role: str | None) -> list[LiteralSpec]:
     specs = []
     for item in rule.inputs:
         if isinstance(item, Threshold):
             specs.append(threshold_literal(item.label, item.threshold, role))
+        elif isinstance(item, CountThreshold):
+            specs.append(count_literal(item.label, item.threshold, role))
         else:
             specs.append(feature_literal(item.label, role))
     return specs
@@ -393,6 +423,8 @@ def _constraint_input_literals(constraint: Constraint) -> list[LiteralSpec]:
             specs.append(
                 threshold_literal(item.threshold.label, item.threshold.threshold, item.role)
             )
+        elif isinstance(item, RoleCount):
+            specs.append(count_literal(item.count.label, item.count.threshold, item.role))
         else:
             specs.append(comparison_literal(item))
     return specs
@@ -419,6 +451,8 @@ def _is_place_literal(
         symbol = reads["feature"]
     elif kind == "threshold":
         symbol = reads["scalar"]
+    elif kind == COUNT_THRESHOLD_KIND:
+        symbol = reads["count"]
     elif kind == "comparison":
         symbol = reads["patient_scalar"]
     elif kind == "constraint":
@@ -434,6 +468,7 @@ _GROUP_ORDER = {
         (
             (None, "feature"),
             (None, "threshold"),
+            (None, COUNT_THRESHOLD_KIND),
             (None, "fluent"),
             (None, "numeric_threshold"),
             (None, PAIR_SOME),
@@ -441,8 +476,10 @@ _GROUP_ORDER = {
             (None, COMPUTED_WITH),
             ("agent", "feature"),
             ("agent", "threshold"),
+            ("agent", COUNT_THRESHOLD_KIND),
             ("patient", "feature"),
             ("patient", "threshold"),
+            ("patient", COUNT_THRESHOLD_KIND),
             ("binding", "comparison"),
             ("binding", "constraint"),
         )
@@ -450,8 +487,9 @@ _GROUP_ORDER = {
 }
 """The order of the literal groups in the literal table. The entity-scope pair literals of
 stage c2a (``SOME`` and ``SOMEOF`` of the entity) follow the numeric thresholds, and the
-form-2 computed literals of stage d2 (``SOME.PAIRFL.k.WITH.F`` of the entity) follow them; a
-world without them orders its literals as before."""
+form-2 computed literals of stage d2 (``SOME.PAIRFL.k.WITH.F`` of the entity) follow them; the
+count thresholds of stage d5 follow the scalar thresholds of their scope; a world without them
+orders its literals as before."""
 
 
 def _literal_sort_key(
@@ -474,6 +512,8 @@ def _literal_sort_key(
         return (group, position_of[reads["feature"]], 0.0)
     if reads["kind"] == "threshold":
         return (group, _natural(reads["scalar"]), reads["threshold"])
+    if reads["kind"] == COUNT_THRESHOLD_KIND:
+        return (group, _natural(reads["count"]), float(reads["threshold"]))
     if reads["kind"] == "fluent":
         return (group, _natural(reads["fluent"]), 0.0)
     if reads["kind"] == "numeric_threshold":
@@ -545,7 +585,11 @@ class Definition:
         if self.pair_fluents is None:
             object.__setattr__(self, "pair_fluents", empty_pair_fluents())
         if self.sorts is None:
-            object.__setattr__(self, "sorts", world_sorts(self.places is not None))
+            object.__setattr__(
+                self,
+                "sorts",
+                world_sorts(self.places is not None, self.statics.taxonomy.features.has_parts),
+            )
         if self.places is not None and (
             self.place_matrices is None or self.place_binding_matrices is None
         ):
@@ -695,12 +739,14 @@ class Definition:
         base_fluents: np.ndarray,
         numeric: np.ndarray | None = None,
         pairs: Sequence[np.ndarray] | None = None,
+        counts: np.ndarray | None = None,
     ) -> np.ndarray:
         """The base literal matrix of entities: free features from ``values`` (the static
         feature matrix, by position), thresholds from ``scalars``, base fluents from
         ``base_fluents`` (``(n, base fluents)``), numeric thresholds from ``numeric`` (``(n,
         numeric fluents)``, the initial values when None), the pair literals ``SOME`` and
-        ``SOMEOF`` from ``pairs`` (one matrix per pair fluent; the initial pairs when None), and
+        ``SOMEOF`` from ``pairs`` (one matrix per pair fluent; the initial pairs when None),
+        count thresholds (stage d5) from ``counts`` (the taxonomy's instances' when None), and
         0 for every literal that a rule computes or that a binding reads."""
         n = values.shape[0]
         matrix = self.entity_matrices.literal_matrix(n)
@@ -709,6 +755,9 @@ class Definition:
             numeric = self.numeric.initial_values
         if pairs is None:
             pairs = self.pair_fluents.initial_pairs
+        if counts is None:
+            counts = self.statics.instances.counts
+        count_labels = self.statics.taxonomy.features.count_labels
         for i, spec in enumerate(self.literals):
             reads = spec.reads
             if reads["role"] is not None or self._is_place_literal(reads):
@@ -720,6 +769,9 @@ class Definition:
             elif reads["kind"] == "threshold":
                 scalar = int(reads["scalar"].split(".")[1])
                 matrix[:, i] = (scalars[:, scalar - 1] > reads["threshold"]).astype(np.uint8)
+            elif reads["kind"] == COUNT_THRESHOLD_KIND:
+                column = count_labels.index(reads["count"])
+                matrix[:, i] = (counts[:, column] >= reads["threshold"]).astype(np.uint8)
             elif reads["kind"] == "fluent" and reads["fluent"] in base_index:
                 matrix[:, i] = base_fluents[:, base_index[reads["fluent"]]]
             elif reads["kind"] == "numeric_threshold":
@@ -751,14 +803,23 @@ class Definition:
         return matrix
 
     def binding_literal_values(
-        self, values: np.ndarray, scalars: np.ndarray, agents: np.ndarray, patients: np.ndarray
+        self,
+        values: np.ndarray,
+        scalars: np.ndarray,
+        agents: np.ndarray,
+        patients: np.ndarray,
+        counts: np.ndarray | None = None,
     ) -> np.ndarray:
         """The base literal matrix of aligned bindings ``(agents[k], patients[k])``, from the
-        entities' full static values (free and derived) and scalars. Constraint outputs are 0."""
+        entities' full static values (free and derived), scalars, and counts (stage d5; the
+        taxonomy's instances' when None). Constraint outputs are 0."""
         agents = np.asarray(agents, dtype=np.intp)
         patients = np.asarray(patients, dtype=np.intp)
         matrix = self.binding_matrices.literal_matrix(agents.shape[0])
         rows = {"agent": agents, "patient": patients}
+        if counts is None:
+            counts = self.statics.instances.counts
+        count_labels = self.statics.taxonomy.features.count_labels
         for i, spec in enumerate(self.literals):
             reads = spec.reads
             role = reads["role"]
@@ -773,6 +834,9 @@ class Definition:
                 matrix[:, i] = (scalars[rows[role], scalar - 1] > reads["threshold"]).astype(
                     np.uint8
                 )
+            elif reads["kind"] == COUNT_THRESHOLD_KIND:
+                column = count_labels.index(reads["count"])
+                matrix[:, i] = (counts[rows[role], column] >= reads["threshold"]).astype(np.uint8)
             else:
                 a = int(reads["agent_scalar"].split(".")[1])
                 p = int(reads["patient_scalar"].split(".")[1])
@@ -848,6 +912,12 @@ class Definition:
                 else:
                     continue
                 matrix[:, i] = (column > reads["threshold"]).astype(np.uint8)
+            elif reads["kind"] == COUNT_THRESHOLD_KIND:
+                # a count threshold of the agent (stage d5); places have no counts
+                if role == "agent":
+                    counts = self.statics.instances.counts
+                    column = self.statics.taxonomy.features.count_labels.index(reads["count"])
+                    matrix[:, i] = (counts[agents, column] >= reads["threshold"]).astype(np.uint8)
             elif place:
                 a = int(reads["agent_scalar"].split(".")[1])
                 p = int(reads["patient_scalar"].split(".")[1])
@@ -949,6 +1019,19 @@ def _symbols(
             {
                 "label": label,
                 "kind": "scalar",
+                "derived": False,
+                "fluent": False,
+                "arity": 1,
+                SIGNATURE_KEY: [ENTITY_SORT],
+            }
+        )
+    # the counts of the rich kinds of part (stage d5), after the scalars: integer static
+    # features of the entity, read at thresholds
+    for label in taxonomy.features.count_labels:
+        symbols.append(
+            {
+                "label": label,
+                "kind": COUNT_KIND,
                 "derived": False,
                 "fluent": False,
                 "arity": 1,
@@ -1139,7 +1222,7 @@ def build_definition(
                 RuleSpec(pet.requirement_label, labels, table, " AND ".join(labels) or "TRUE")
             )
             families[pet.requirement_label] = "requirement"
-    sorts = world_sorts(places is not None)
+    sorts = world_sorts(places is not None, statics.taxonomy.features.has_parts)
     # the computed facts the preconditions and the conditions read (stage d2: a fact is
     # declared when something reads it), rebuilt from the literals' labels
     literal_facts: list[ComputedFact] = []
@@ -1292,7 +1375,9 @@ def check_definition(definition: Definition) -> DefinitionReport:
                 # the one-place capacity column of the static world, by the extended position
             else:
                 expected_binding[spec.label] = (
-                    spec.source.matrix(values, scalars, agent_rows).reshape(-1).astype(np.uint8)
+                    spec.source.matrix(values, scalars, agent_rows, counts=instances.counts)
+                    .reshape(-1)
+                    .astype(np.uint8)
                 )
         for et in definition.event_types.event_types:
             out = np.ones(len(agents), dtype=np.uint8)
@@ -1352,7 +1437,15 @@ def _check_places(definition: Definition) -> tuple[AgreementReport, AgreementRep
         expected_binding: dict[str, np.ndarray] = {}
         for constraint in places.constraints:
             expected_binding[constraint.label] = (
-                constraint.matrix(values, scalars, agent_rows, place_values, place_scalars)
+                constraint.matrix(
+                    values,
+                    scalars,
+                    agent_rows,
+                    place_values,
+                    place_scalars,
+                    instances.counts,
+                    place_instances.counts,
+                )
                 .reshape(-1)
                 .astype(np.uint8)
             )
@@ -1397,6 +1490,9 @@ def entities_frame(definition: Definition) -> pl.DataFrame:
         data[feature.label] = instances.values[:, feature.position].astype(np.int64).tolist()
     for j, label in enumerate(taxonomy.features.scalar_labels):
         data[label] = instances.scalars[:, j].astype(float).tolist()
+    for j, label in enumerate(taxonomy.features.count_labels):
+        # the counts of the rich kinds of part (stage d5), after the scalars
+        data[label] = instances.counts[:, j].astype(np.int64).tolist()
     for i, fluent in enumerate(definition.fluents.base):
         data[fluent.label] = definition.fluents.initial_values[:, i].astype(np.int64).tolist()
     for i, numeric_fluent in enumerate(definition.numeric.fluents):
@@ -1429,10 +1525,11 @@ def write_definition(definition: Definition, folder: str | Path) -> None:
 # Loading: the definition as the runtime reads it
 # ---------------------------------------------------------------------------------------------
 
-STATIC_KINDS = ("property", "part")
+STATIC_KINDS = ("property", "part", PART_PROPERTY_TYPE)
 PLACE_STATIC_KINDS = ("place_property", "place_part")
 SYMBOL_KINDS = STATIC_KINDS + (
     "scalar",
+    COUNT_KIND,
     "fluent",
     NUMERIC_KIND,
     "event_type",
@@ -1449,7 +1546,9 @@ EVENT_TYPE_KINDS = ("event_type", "event_type_category", PLACE_EVENT_TYPE_KIND)
 WHAT_OF_KIND = {
     "property": "property",
     "part": "part",
+    PART_PROPERTY_TYPE: PART_PROPERTY_TYPE,
     "scalar": "scalar",
+    COUNT_KIND: COUNT_KIND,
     "place_property": "property",
     "place_part": "part",
     PLACE_SCALAR_KIND: "scalar",
@@ -1464,7 +1563,9 @@ SPACE_KEY = "space"
 KIND_OF_SORT = {
     ("property", ENTITY_SORT): "property",
     ("part", ENTITY_SORT): "part",
+    (PART_PROPERTY_TYPE, ENTITY_SORT): PART_PROPERTY_TYPE,
     ("scalar", ENTITY_SORT): "scalar",
+    (COUNT_KIND, ENTITY_SORT): COUNT_KIND,
     ("property", PLACE_SORT): "place_property",
     ("part", PLACE_SORT): "place_part",
     ("scalar", PLACE_SORT): PLACE_SCALAR_KIND,
@@ -1482,6 +1583,7 @@ requirement lives in the scope of the event type's signature."""
 LITERAL_KINDS = (
     "feature",
     "threshold",
+    COUNT_THRESHOLD_KIND,
     "fluent",
     "numeric_threshold",
     "comparison",
@@ -1609,7 +1711,13 @@ class RuntimeDefinition:
     """Shape ``(entities, free features)``, uint8."""
     scalar_values: np.ndarray
     """Shape ``(entities, scalars)``, float64."""
-    initial_values: np.ndarray | None
+    counts: tuple[str, ...] = ()
+    """The counts of the rich kinds of part (stage d5), ``COUNT.PART.<n>``, in symbol order;
+    empty without rich kinds."""
+    count_values: np.ndarray | None = None
+    """Shape ``(entities, counts)``, int64: each entity's count of each rich kind of part, 0
+    without the part; None without counts."""
+    initial_values: np.ndarray | None = None
     """Shape ``(entities, base fluents)``, uint8: the initial base fluents of ``entities.csv``;
     None when the entities table carries no fluent columns (a fixture gives them apart)."""
     numeric_fluents: tuple[str, ...] = ()
@@ -1693,6 +1801,7 @@ class RuntimeDefinition:
         for arr in (
             self.free_values,
             self.scalar_values,
+            self.count_values,
             self.initial_values,
             self.initial_numeric,
             self.place_free_values,
@@ -2070,6 +2179,7 @@ def _runtime_definition(
     place_event_types: list[str] = []
     pair_fluents: list[PairFluent] = []
     link_symbols: list[Link] = []
+    counts: list[str] = []
     free_by_sort = {ENTITY_SORT: free_features, PLACE_SORT: place_free}
     derived_by_sort = {ENTITY_SORT: derived_features, PLACE_SORT: place_derived}
     scalars_by_sort = {ENTITY_SORT: scalars, PLACE_SORT: place_scalars}
@@ -2092,6 +2202,9 @@ def _runtime_definition(
                 scalars_by_sort[sort].append(label)
                 if what == "coordinate":
                     place_coordinates.append(label)
+            elif what == COUNT_KIND:
+                _expect(not symbol["derived"], f"the count {label} is written as derived")
+                counts.append(label)
             else:
                 (derived_by_sort if symbol["derived"] else free_by_sort)[sort].append(label)
         elif kind in EVENT_TYPE_KINDS:
@@ -2355,6 +2468,25 @@ def _runtime_definition(
                 f"the literal {key} has the operator {entry['operator']!r}; only > is defined",
             )
             float(entry["threshold"])
+        elif kind == COUNT_THRESHOLD_KIND:
+            # a count threshold of stage d5: COUNT.PART.<n> >= k, of the entity or of a role
+            _expect(role in (None, *ROLES), f"the literal {key} has the role {role!r}")
+            _expect(
+                symbols.get(entry["count"], {}).get("kind") == COUNT_KIND,
+                f"the literal {key} reads {entry['count']}, which is not a count",
+            )
+            _expect(
+                entry["operator"] == ">=",
+                f"the literal {key} has the operator {entry['operator']!r}; a count threshold "
+                f"is >=",
+            )
+            _expect(
+                isinstance(entry["threshold"], int)
+                and not isinstance(entry["threshold"], bool)
+                and entry["threshold"] >= 1,
+                f"the literal {key} has the threshold {entry['threshold']!r}; a count threshold "
+                f"is a positive integer",
+            )
         elif kind == "fluent":
             _expect(
                 role is None,
@@ -2544,6 +2676,8 @@ def _runtime_definition(
                 checks = [(read_role, reads["feature"], 0)]
             elif read_kind == "threshold":
                 checks = [(read_role, reads["scalar"], 0)]
+            elif read_kind == COUNT_THRESHOLD_KIND:
+                checks = [(read_role, reads["count"], 0)]
             else:
                 checks = [(read_role, reads["fluent"], 0)]
             for read_role, read_symbol, position in checks:
@@ -2899,6 +3033,7 @@ def _runtime_definition(
         set(ENTITY_COLUMNS)
         | set(free_features)
         | set(scalars)
+        | set(counts)
         | set(base_fluents)
         | set(numeric_fluents)
         | set(location_labels)
@@ -2907,14 +3042,14 @@ def _runtime_definition(
         _expect(
             column in allowed,
             f"the entities table has the column {column}, which is not a label, a leaf, a free "
-            f"feature, a scalar, a base fluent, or a location fluent",
+            f"feature, a scalar, a count, a base fluent, or a location fluent",
         )
     location_columns_present = [f for f in location_labels if f in columns]
     _expect(
         not location_columns_present or len(location_columns_present) == len(location_labels),
         "the entities table has some location fluent columns but not all of them",
     )
-    for needed in ("label", *free_features, *scalars):
+    for needed in ("label", *free_features, *scalars, *counts):
         _expect(needed in columns, f"the entities table has no column {needed}")
     fluent_columns = [f for f in base_fluents if f in columns]
     _expect(
@@ -2938,6 +3073,10 @@ def _runtime_definition(
     scalar_values = np.array(
         [[float(row[s]) for s in scalars] for row in rows], dtype=np.float64
     ).reshape(len(rows), len(scalars))
+    count_values = None
+    if counts:
+        # the counts of parts (stage d5): non-negative integers, 0 without the part
+        count_values = _count_matrix(rows, counts, free_features, derived_features)
     initial = _bit_matrix(rows, base_fluents) if fluent_columns or not base_fluents else None
     initial_numeric = None
     if numeric_columns or not numeric_fluents:
@@ -3063,6 +3202,8 @@ def _runtime_definition(
         initial_rates=initial_rates,
         free_values=free_values,
         scalar_values=scalar_values,
+        counts=tuple(counts),
+        count_values=count_values,
         initial_values=initial,
         numeric_fluents=tuple(numeric_fluents),
         numeric_ranges=numeric_ranges,
@@ -3343,6 +3484,41 @@ def pair_literal_sort_problem(
     if literal.kind == PAIR_SOME and fluent.total:
         return f"reads SOME on the location fluent {fluent.label}: always true, never allowed"
     return None
+
+
+def _count_matrix(
+    rows: Sequence[Mapping[str, Any]],
+    counts: Sequence[str],
+    free_features: Sequence[str],
+    derived_features: Sequence[str],
+) -> np.ndarray:
+    """The entities' counts of parts (stage d5): each a non-negative integer, and 0 exactly when
+    the entity lacks the part the count is of (``COUNT.PART.<n>`` is of ``PART.<n>``). The
+    agreement is checked here for a free part; for a determined part the runtime checks it when
+    it first computes the static facts (``static_facts``)."""
+    matrix = np.zeros((len(rows), len(counts)), dtype=np.int64)
+    for j, column in enumerate(counts):
+        part = column.split(".", 1)[1]
+        _expect(
+            part in free_features or part in derived_features,
+            f"the count {column} is of {part}, which is not a static feature of the entities",
+        )
+        for i, row in enumerate(rows):
+            value = row[column]
+            number = int(value) if isinstance(value, int | float | str) else None
+            _expect(
+                number is not None and number == float(value) and number >= 0,
+                f"the entities table has the value {value!r} for {column} of {row['label']}; "
+                f"expected a non-negative integer",
+            )
+            if part in free_features:
+                _expect(
+                    (number > 0) == bool(int(row[part])),
+                    f"the entities table gives {row['label']} the count {number} of {column}, "
+                    f"but {part} is {row[part]}; a count is positive exactly with the part",
+                )
+            matrix[i, j] = number
+    return matrix
 
 
 def _bit_matrix(rows: Sequence[Mapping[str, Any]], columns: Sequence[str]) -> np.ndarray:

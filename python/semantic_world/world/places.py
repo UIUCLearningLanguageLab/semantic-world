@@ -372,14 +372,19 @@ def requirement_matrix(
     scalars: np.ndarray,
     place_values: np.ndarray,
     place_scalars: np.ndarray,
+    counts: np.ndarray | None = None,
+    place_counts: np.ndarray | None = None,
 ) -> np.ndarray:
     """A conjunction of constraints over every binding of an entity (a row of ``values``) and
-    a place (a row of ``place_values``): shape ``(entities, places)``, bool."""
+    a place (a row of ``place_values``): shape ``(entities, places)``, bool. ``counts`` and
+    ``place_counts`` (stage d5) are the two taxonomies' count matrices."""
     n = values.shape[0]
     out = np.ones((n, place_values.shape[0]), dtype=bool)
     agents = np.arange(n)
     for constraint in constraints:
-        out &= constraint.matrix(values, scalars, agents, place_values, place_scalars)
+        out &= constraint.matrix(
+            values, scalars, agents, place_values, place_scalars, counts, place_counts
+        )
     return out
 
 
@@ -439,7 +444,9 @@ def generate_places(
         patient_features=place_run.features,
     )
     values, scalars = taxonomy.instances.values, taxonomy.instances.scalars
+    counts = taxonomy.instances.counts
     place_values, place_scalars = place_run.instances.values, place_run.instances.scalars
+    place_counts = place_run.instances.counts
     event_types: list[PlaceEventType] = []
     requirement: dict[str, np.ndarray] = {}
     warnings: list[str] = []
@@ -455,14 +462,18 @@ def generate_places(
                 sampler.sample(place_constraint_label(index, position))
                 for position in range(1, count + 1)
             )
-            matrix = requirement_matrix(constraints, values, scalars, place_values, place_scalars)
+            matrix = requirement_matrix(
+                constraints, values, scalars, place_values, place_scalars, counts, place_counts
+            )
             density = float(matrix.mean()) if bindings else math.nan
             if bindings == 0 or settings.density_ok(density) or tries >= MAX_TRIES:
                 break
         in_band = label in explicit or bindings == 0 or settings.density_ok(density)
         if label in explicit:
             constraints = (explicit[label],)
-            matrix = requirement_matrix(constraints, values, scalars, place_values, place_scalars)
+            matrix = requirement_matrix(
+                constraints, values, scalars, place_values, place_scalars, counts, place_counts
+            )
             density = float(matrix.mean()) if bindings else math.nan
         elif bindings and not 0.0 < density < 1.0:
             warnings.append(

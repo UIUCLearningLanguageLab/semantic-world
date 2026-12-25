@@ -45,6 +45,7 @@ _ORDER = (
     "CAN.PLACEEVENTTYPE.",
     "CANBE.",
     "SCALARDIM.",
+    "COUNT.",
     "BOOLFL.",
     "NUMFL.",
     "PLACEPROPERTY.",
@@ -88,7 +89,10 @@ def available_columns(run: Path) -> tuple[pl.DataFrame, dict[str, list[str]]]:
     sort = Sorts.from_record(definition[SORTS_KEY])[ENTITY_SORT]
     kinds = {
         "base": _columns_of(entities, sort, "property", "part"),
-        "scalars": _columns_of(entities, sort, "scalar"),
+        # the scalars, then the counts of parts (stage d5) in a world whose entity sort
+        # declares the count prefix
+        "scalars": _columns_of(entities, sort, "scalar")
+        + (_columns_of(entities, sort, "count") if "count" in sort.prefixes else []),
         "fluents": [c for c in entities.columns if c.startswith("BOOLFL.")],
         "numeric": [c for c in entities.columns if c.startswith("NUMFL.")],
         "derived_static": [c for c in static.columns if c != "label"],

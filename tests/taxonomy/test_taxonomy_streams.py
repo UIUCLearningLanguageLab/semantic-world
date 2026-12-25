@@ -51,6 +51,10 @@ def test_streams_have_the_named_generators() -> None:
         "analysis",
         "scalars",
         "scalar_instances",
+        "parts",
+        "part_rules",
+        "part_tree",
+        "part_instances",
     )
     # The verb tree, the constraints, and the pairs are drawn by the world package now.
     assert not {"verb_tree", "constraints", "pairs"} & set(STREAM_NAMES)

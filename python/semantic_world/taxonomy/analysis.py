@@ -325,7 +325,7 @@ def summary_stats(
     similarity = tree.superordinate_similarity
     if similarity is not None:
         similarity = (rounded_similarity(similarity[0]), rounded_similarity(similarity[1]))
-    return {
+    summary: dict[str, Any] = {
         "categories": len(tree.categories),
         "leaves": len(tree.leaves),
         "instances": n,
@@ -338,5 +338,65 @@ def summary_stats(
             "similarity_max": None if similarity is None else similarity[1],
             "tries": tree.superordinate_tries,
         },
-        "warnings": list(warnings),
+    }
+    if features.has_parts:
+        summary["parts"] = parts_stats(rules, tree, instances)
+    summary["warnings"] = list(warnings)
+    return summary
+
+
+def parts_stats(rules: RuleSet, tree: Tree, instances: Instances) -> dict[str, Any]:
+    """The ``parts`` block of ``summary.yaml`` (stage d5): the rich kinds of part, the part
+    properties (how many are free and determined, and how many are true per instance), the
+    typical counts (how many leaves have each, for each rich kind), the exceptions (instances
+    with the part and one fewer than their leaf's typical count), and the mean count among the
+    instances with the part."""
+    features = rules.features
+    values = instances.values
+    n = values.shape[0]
+    rich = features.rich_parts
+    part_properties = features.of_type("part_property")
+    positions = [f.position for f in part_properties]
+    leaf_typical = (
+        np.stack([leaf.typical for leaf in tree.leaves])
+        if tree.leaves
+        else np.zeros((0, len(rich)), dtype=np.int64)
+    )
+    counts = instances.counts
+    typical_of_instance = np.stack([tree.categories[i].typical for i in instances.leaf_index])
+    with_part = counts > 0
+    exceptions = with_part & (counts != typical_of_instance)
+    by_kind = {}
+    for j, part in enumerate(rich):
+        by_kind[part.label] = {
+            "typical_counts": {
+                int(c): int((leaf_typical[:, j] == c).sum()) for c in features.count_values
+            },
+            "instances_with_part": int(with_part[:, j].sum()),
+            "exceptions": int(exceptions[:, j].sum()),
+            "mean_count_with_part": (
+                round(float(counts[with_part[:, j], j].mean()), 6)
+                if with_part[:, j].any()
+                else math.nan
+            ),
+        }
+    return {
+        "rich_kinds": [part.label for part in rich],
+        "properties": features.part_properties,
+        "part_properties": {
+            "free": sum(1 for f in part_properties if f.free),
+            "determined": sum(1 for f in part_properties if not f.free),
+            "mean_true_per_instance": (
+                round(float(values[:, positions].sum(axis=1).mean()), 6)
+                if n and positions
+                else math.nan
+            ),
+        },
+        "counts": {
+            "values": list(features.count_values),
+            "exception_rate": features.count_exception_rate,
+            "exceptions": int(exceptions.sum()),
+            "instances_with_a_part": int(with_part.any(axis=1).sum()),
+        },
+        "by_kind": by_kind,
     }

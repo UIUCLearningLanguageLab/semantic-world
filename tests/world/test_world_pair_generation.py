@@ -430,7 +430,7 @@ def test_the_three_new_streams_come_after_every_existing_stream() -> None:
     # (test_world_locations.py, test_world_location_generation.py), then stage d2's three
     # streams (test_world_computed.py), stage d3a's world:links, stage d3b's two, and stage d4's
     # world:coordinates
-    assert STREAM_NAMES[-14:-9] == (
+    assert STREAM_NAMES[-15:-10] == (
         "pair_fluents",
         "pair_initial",
         "pair_preconditions",
@@ -438,7 +438,7 @@ def test_the_three_new_streams_come_after_every_existing_stream() -> None:
         "pair_conditions",
     )
     seeds = WorldStreams(1).seeds()
-    assert list(seeds)[-12:-9] == [
+    assert list(seeds)[-13:-10] == [
         "world:pair_preconditions",
         "world:pair_effects",
         "world:pair_conditions",

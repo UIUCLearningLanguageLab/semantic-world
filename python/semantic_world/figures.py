@@ -83,6 +83,16 @@ GUIDES = (
     "docs/guides/CORPUS.md",
     "docs/guides/WORDFORMS.md",
 )
+TAXONOMY_WITHOUT_PARTS_MARK = "without_parts"
+"""The value of ``taxonomy`` in an off setting that swaps the world's taxonomy file for the one
+without rich kinds of part (stage d5), by ``TAXONOMY_WITHOUT_PARTS``."""
+TAXONOMY_WITHOUT_PARTS = {
+    "data/taxonomy/tiny_relations_full.yaml": "data/taxonomy/tiny_relations.yaml",
+    "data/taxonomy/relations_full.yaml": "data/taxonomy/relations.yaml",
+}
+"""Each taxonomy configuration with rich kinds of part (stage d5) and the configuration it adds
+them to, which is byte-identical to it apart from the ``parts`` block."""
+
 OFF_SETTINGS: dict[str, dict[str, Any]] = {
     "conditional_effects_off": {"event_types": {"effects": {"conditional_share": 0}}},
     "fluents_off": {"fluents": {"count": 0}},
@@ -122,7 +132,14 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
     # literal, and the partners kind, the adjacent_rules quota, and the direction kind read
     # nothing
     "space_off": {"places": {"space": None}},
+    # stage d5: the parts (the taxonomy's rich kinds of part, part properties, and counts, from
+    # the taxonomy's part streams, and the quota parts.requirement_rules from world:part_quota),
+    # on in tiny_full and default_full alone until stage d7; the taxonomy without parts is the
+    # file the full configuration's taxonomy file is built on (TAXONOMY_WITHOUT_PARTS)
+    "parts_off": {"taxonomy": TAXONOMY_WITHOUT_PARTS_MARK, "parts": {"requirement_rules": 0}},
     "phase_d_off": {
+        "taxonomy": TAXONOMY_WITHOUT_PARTS_MARK,
+        "parts": {"requirement_rules": 0},
         "places": {"space": None},
         "pair_fluents": {
             "backward_functional_rate": 0,
@@ -453,6 +470,21 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
         figures["space"] = json.loads(
             json.dumps({k: v for k, v in stats["space"].items() if not k.endswith("labels")})
         )
+    if stats.get("parts"):
+        # the parts of stage d5a, only in a world whose taxonomy has rich kinds of part: the
+        # summary numbers, not the label lists of the requirements and rules that read a part
+        figures["parts"] = json.loads(
+            json.dumps(
+                {
+                    key: (
+                        {k: v for k, v in value.items() if k != "labels"}
+                        if isinstance(value, dict)
+                        else value
+                    )
+                    for key, value in stats["parts"].items()
+                }
+            )
+        )
     # the reachability, dependency, and role analyses of stage d2 run in every world
     figures["reachability"] = json.loads(json.dumps(stats["reachability"]))
     figures["dependencies"] = json.loads(json.dumps(stats["dependencies"]))
@@ -682,7 +714,13 @@ def world_config_off(name: str, feature: str):
     path = REPO / WORLD_CONFIGS[name]
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     for key, value in OFF_SETTINGS[feature].items():
-        if isinstance(value, dict) and isinstance(data.get(key), dict):
+        if key == "taxonomy" and value == TAXONOMY_WITHOUT_PARTS_MARK:
+            # stage d5: the taxonomy file without the parts block, for a world whose file has
+            # one; a world on a taxonomy without parts keeps its file
+            config = data["taxonomy"]["config"]
+            swapped = TAXONOMY_WITHOUT_PARTS.get(config, config)
+            data["taxonomy"] = {**data["taxonomy"], "config": swapped}
+        elif isinstance(value, dict) and isinstance(data.get(key), dict):
             for inner, setting in value.items():
                 if isinstance(setting, dict) and isinstance(data[key].get(inner), dict):
                     data[key][inner] = {**data[key][inner], **setting}

@@ -13,6 +13,13 @@ features, and scalars; ``derived/static_features.csv`` holds the determined feat
 ``derived/manifest.yaml`` with the rule-set identity that produced it; ``rule_matrices.json`` holds
 the rules as threshold matrices with that identity. The category-vector files keep both kinds of
 feature, because they describe categories, not world inputs.
+
+With rich kinds of part (stage d5 of ``docs/specs/WORLD_PHASE_D.md``), ``features.csv`` lists
+the part properties (type ``part_property``) and the counts (type ``count``, after the scalars),
+``base.csv`` gains the free part properties and the counts after the scalars,
+``derived/static_features.csv`` the determined part properties after the existing columns, and
+``parts.csv`` holds each category's typical counts. A run without rich kinds writes the files it
+wrote before.
 """
 
 from __future__ import annotations
@@ -50,6 +57,9 @@ CSV_FILES = (
 YAML_FILES = ("config.yaml", "rules.yaml", "summary.yaml")
 OUTPUT_FILES = YAML_FILES[:1] + CSV_FILES[:1] + YAML_FILES[1:2] + CSV_FILES[1:] + YAML_FILES[2:]
 
+PARTS_FILE = "parts.csv"
+"""Each category's typical count of every rich kind of part (stage d5); written only in a run
+with rich kinds of part."""
 STATIC_FEATURES_FILE = "static_features.csv"
 WORLD_FILES = (
     "rule_matrices.json",
@@ -146,25 +156,29 @@ def result_frames(result: TaxonomyResult) -> dict[str, pl.DataFrame]:
 
     k = features.scalar_count
     scalar_labels = list(features.scalar_labels)
+    count_labels = list(features.count_labels)
+    rich = list(features.rich_parts)
     features_frame = pl.DataFrame(
         {
-            "label": list(labels) + scalar_labels,
+            "label": list(labels) + scalar_labels + count_labels,
             "type": ["isa"] * vectors.isa_count
             + [f.type for f in features.features]
-            + ["scalar"] * k,
+            + ["scalar"] * k
+            + ["count"] * len(rich),
             "kind": ["determined"] * vectors.isa_count
             + ["free" if f.free else "determined" for f in features.features]
-            + ["free"] * k,
+            + ["free"] * (k + len(rich)),
             "layer": pl.Series(
                 [float("nan")] * vectors.isa_count
                 + [float(f.layer) for f in features.features]
-                + [0.0] * k,
+                + [0.0] * k
+                + [float(part.layer) for part in rich],
                 dtype=pl.Float64,
             ),
             "base_rate": pl.Series(
                 [float("nan")] * vectors.isa_count
                 + [float("nan") if f.base_rate is None else f.base_rate for f in features.features]
-                + [float("nan")] * k,
+                + [float("nan")] * (k + len(rich)),
                 dtype=pl.Float64,
             ),
         }
@@ -231,6 +245,8 @@ def result_frames(result: TaxonomyResult) -> dict[str, pl.DataFrame]:
         extra["instances_scalar_codes.csv"] = thermometer_frame(
             list(instances.labels), scalar_labels, instances.scalars, bins
         )
+    if features.has_parts:
+        extra[PARTS_FILE] = parts_frame(result)
 
     return {
         "features.csv": features_frame,
@@ -272,15 +288,29 @@ def base_frame(result: TaxonomyResult) -> pl.DataFrame:
         data[feature.label] = instances.values[:, feature.position].astype(np.int64).tolist()
     for j, label in enumerate(result.features.scalar_labels):
         data[label] = _means(instances.scalars[:, j : j + 1])[0]
+    for j, label in enumerate(result.features.count_labels):
+        data[label] = instances.counts[:, j].astype(np.int64).tolist()
     return pl.DataFrame(data, schema_overrides={"label": pl.Utf8, "leaf": pl.Utf8})
+
+
+def parts_frame(result: TaxonomyResult) -> pl.DataFrame:
+    """``parts.csv`` (stage d5): one row per category, with its typical count of every rich
+    kind of part under the count's label (the count a member has with the part)."""
+    tree = result.tree
+    data: dict[str, Any] = {"label": [c.label for c in tree.categories]}
+    typical = tree.typical_matrix()
+    for j, label in enumerate(result.features.count_labels):
+        data[label] = typical[:, j].astype(np.int64).tolist()
+    return pl.DataFrame(data, schema_overrides={"label": pl.Utf8})
 
 
 def static_features_frame(result: TaxonomyResult) -> pl.DataFrame:
     """``derived/static_features.csv``: one row per instance, with every derived static feature
-    (the determined PROPERTY and PART features, in matrix order)."""
+    (the determined PROPERTY and PART features, in evaluation order, then the determined part
+    properties, stage d5)."""
     features = result.features
     data: dict[str, Any] = {"label": list(result.instances.labels)}
-    for feature in features.determined:
+    for feature in features.derived_columns:
         data[feature.label] = result.instances.values[:, feature.position].astype(np.int64).tolist()
     return pl.DataFrame(data, schema_overrides={"label": pl.Utf8})
 

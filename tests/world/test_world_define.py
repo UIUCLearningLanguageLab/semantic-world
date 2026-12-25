@@ -1129,6 +1129,7 @@ def test_config_yaml_records_the_taxonomy_and_every_seed(tiny_folder: Path) -> N
         "world:carry",
         "world:computed_conditions",
         "world:coordinates",
+        "world:part_quota",
     ]
     assert "taxonomy:rules" in seeds
     assert not any(name in seeds for name in ("taxonomy:verb_tree", "taxonomy:constraints"))

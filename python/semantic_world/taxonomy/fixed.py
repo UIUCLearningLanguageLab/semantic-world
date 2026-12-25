@@ -12,6 +12,14 @@ of the free features in its cone that are not defining at the category. When the
 ``CONE_ENUMERATION_LIMIT`` non-defining features, the test enumerates them, which is exact. Above
 that, a local test treats each non-fixed input of the rule as independent. The local test never
 marks a feature fixed when it is not, but it can miss a fixed feature.
+
+With rich kinds of part (stage d5 of ``docs/specs/WORLD_PHASE_D.md``), a free part property is
+fixed at a category when its gated value is: its bit is defining 0, or its part is fixed absent,
+or its bit is defining 1 and its part is fixed present. A count threshold ``COUNT.PART.<n> >= k``
+is fixed when its part is fixed absent (false), or fixed present and the category's typical
+count and the exception's count agree on ``k`` (every member below inherits the typical count,
+since the part never leaves the chain); otherwise it is open, and the exact test enumerates the
+intervals between the thresholds on one count as it does for the scalars.
 """
 
 from __future__ import annotations
@@ -23,9 +31,11 @@ import numpy as np
 
 from semantic_world.common.boolean import settings_array
 from semantic_world.taxonomy.config import ScalarsConfig
+from semantic_world.taxonomy.features import Feature
 from semantic_world.taxonomy.instances import Instances
 from semantic_world.taxonomy.rules import (
     CONE_ENUMERATION_LIMIT,
+    CountThreshold,
     RuleSet,
     Threshold,
     evaluate_feature,
@@ -50,7 +60,8 @@ class NodeVectors:
     mean: np.ndarray
     """Shape ``(categories, features)``, float, NaN for a category with no instances."""
     fixed_by_rule: np.ndarray
-    """Shape ``(categories, non-ISA features)``, bool: determined features fixed by rule."""
+    """Shape ``(categories, non-ISA features)``, bool: determined features fixed by rule, and
+    (stage d5) free part properties whose gated value is fixed."""
     fixed_test: np.ndarray
     """Shape ``(categories, non-ISA features)``, int8: which test marked the feature fixed."""
     scalar_labels: tuple[str, ...] = ()
@@ -90,6 +101,9 @@ def compute_node_vectors(
         mask = category.defining_mask()
         defining[ci, n_cat + features.free_positions[mask]] = category.free_values[mask]
         fixed[ci], fixed_test[ci] = fixed_by_rule(rules, category, scalars=scalars)
+        # a free part property (stage d5) is fixed by its gated value, not by its bit alone
+        for feature in features.part_free:
+            defining[ci, n_cat + feature.position] = np.nan
         positions = np.flatnonzero(fixed[ci])
         defining[ci, n_cat + positions] = category.values[positions]
 
@@ -150,15 +164,17 @@ def fixed_by_rule(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Which determined features are fixed by rule at a category, and which test decided.
 
-    Returns two arrays over the non-ISA features: a bool array (free features are always False)
-    and an int8 array of ``FIXED_EXACT``, ``FIXED_LOCAL``, or ``FIXED_NONE``. Rules are visited in
-    evaluation order, so the local test knows which lower-layer inputs are already fixed.
+    Returns two arrays over the non-ISA features: a bool array (free features are always False,
+    except a free part property whose gated value is fixed, stage d5) and an int8 array of
+    ``FIXED_EXACT``, ``FIXED_LOCAL``, or ``FIXED_NONE``. Rules are visited in evaluation order,
+    so the local test knows which lower-layer inputs are already fixed.
 
     A threshold literal is fixed at the category when every drift below the category's level,
     including the instance drift, is 0; it then has the category's own value. Otherwise the
     literal is free to vary. The exact test enumerates, for each scalar with open literals, the
     intervals between its thresholds, so two literals on one scalar are never given an impossible
-    combination. The enumeration is exact when it has at most ``2 ** cone_limit`` rows.
+    combination, and the same for the count thresholds on one count. The enumeration is exact
+    when it has at most ``2 ** cone_limit`` rows.
     """
     features = rules.features
     free_index = {f.label: i for i, f in enumerate(features.free)}
@@ -167,12 +183,60 @@ def fixed_by_rule(
     fixed = np.zeros(len(features), dtype=bool)
     test = np.zeros(len(features), dtype=np.int8)
     scalars_fixed = scalars is not None and scalars.fixed_below(category.level)
+    exception_rate = features.count_exception_rate
 
     def literal_is_fixed(t: Threshold) -> bool:
         return scalars_fixed
 
     def literal_value(t: Threshold) -> int:
         return int(category.scalars[t.scalar - 1] > t.threshold)
+
+    def part_value(part: Feature) -> int | None:
+        """The value of a kind of part when it is fixed at the category, else None."""
+        if part.free:
+            i = free_index[part.label]
+            return int(category.free_values[i]) if defining[i] else None
+        return int(category.values[part.position]) if fixed[part.position] else None
+
+    def part_property_value(feature: Feature) -> int | None:
+        """The gated value of a free part property when it is fixed at the category."""
+        assert feature.gate is not None
+        i = free_index[feature.label]
+        bit = int(category.free_values[i]) if defining[i] else None
+        if bit == 0:
+            return 0
+        gate = part_value(feature.gate)
+        if gate == 0:
+            return 0
+        if bit == 1 and gate == 1:
+            return 1
+        return None
+
+    def count_value(c: CountThreshold) -> int | None:
+        """The value of a count threshold when it is fixed at the category, else None."""
+        has = part_value(c.part)
+        if has is None:
+            return None
+        if has == 0:
+            return 0
+        typical = int(category.typical[c.column])
+        lowest = max(typical - 1, 1) if exception_rate > 0 else typical
+        if (typical >= c.threshold) == (lowest >= c.threshold):
+            return int(typical >= c.threshold)
+        return None
+
+    def count_bits(c: CountThreshold) -> int:
+        """The bits of "at least k with the part" of a fixed count threshold (0 when the part
+        is fixed absent; the gate gives the literal its value)."""
+        return int(category.typical[c.column] >= c.threshold) if part_value(c.part) else 0
+
+    # the free part properties, at their parts' layers: fixed when their gated value is
+    for feature in features.part_free:
+        if feature.gate is not None and feature.gate.free:
+            value = part_property_value(feature)
+            if value is not None:
+                fixed[feature.position] = True
+                test[feature.position] = FIXED_EXACT
 
     for rule in rules.rules:
         output = rule.output
@@ -184,15 +248,20 @@ def fixed_by_rule(
         open_groups = _open_threshold_groups(
             [t for t in rules.thresholds_of(output) if not literal_is_fixed(t)]
         )
+        count_literals = rules.count_thresholds_of(output)
+        held_counts = {c.key: count_bits(c) for c in count_literals if count_value(c) is not None}
+        open_counts = _open_count_groups([c for c in count_literals if count_value(c) is None])
         rows = 2 ** len(non_defining)
         for group in open_groups:
             rows *= len(group) + 1
+        for count_group in open_counts:
+            rows *= len(count_group) + 1
         if rows <= 2**cone_limit:
             grid = settings_array(len(non_defining))
-            if open_groups:
+            group_sizes = [len(g) + 1 for g in open_groups] + [len(g) + 1 for g in open_counts]
+            if group_sizes:
                 intervals = np.array(
-                    list(itertools.product(*[range(len(g) + 1) for g in open_groups])),
-                    dtype=np.intp,
+                    list(itertools.product(*[range(size) for size in group_sizes])), dtype=np.intp
                 )
             else:
                 intervals = np.zeros((1, 0), dtype=np.intp)
@@ -203,7 +272,10 @@ def fixed_by_rule(
             literal_values: dict[str, np.ndarray] = {
                 key: np.full(rows, value, dtype=np.uint8) for key, value in held_literals.items()
             }
-            for gi, group in enumerate(open_groups):
+            literal_values.update(
+                {key: np.full(rows, value, dtype=np.uint8) for key, value in held_counts.items()}
+            )
+            for gi, group in enumerate(open_groups + open_counts):
                 chosen = intervals[interval_index, gi]
                 for j, t in enumerate(group):
                     literal_values[t.key] = (chosen > j).astype(np.uint8)
@@ -211,6 +283,7 @@ def fixed_by_rule(
             if out.min() == out.max():
                 fixed[output.position] = True
                 test[output.position] = FIXED_EXACT
+            _fix_part_properties_of(output, features, fixed, test, part_property_value)
             continue
         # The local test: enumerate the inputs that are not fixed, holding the fixed ones.
         held = np.zeros(rule.arity, dtype=np.uint8)
@@ -219,6 +292,18 @@ def fixed_by_rule(
             if isinstance(feature, Threshold):
                 if literal_is_fixed(feature):
                     held[k] = literal_value(feature)
+                else:
+                    open_inputs.append(k)
+            elif isinstance(feature, CountThreshold):
+                value = count_value(feature)
+                if value is not None:
+                    held[k] = value
+                else:
+                    open_inputs.append(k)
+            elif feature.free and feature.gate is not None:
+                value = part_property_value(feature)
+                if value is not None:
+                    held[k] = value
                 else:
                     open_inputs.append(k)
             elif feature.free and defining[free_index[feature.label]]:
@@ -234,7 +319,30 @@ def fixed_by_rule(
         if out.min() == out.max():
             fixed[output.position] = True
             test[output.position] = FIXED_LOCAL
+        _fix_part_properties_of(output, features, fixed, test, part_property_value)
     return fixed, test
+
+
+def _fix_part_properties_of(output: Feature, features, fixed, test, part_property_value) -> None:
+    """After a determined kind of part is judged, judge the free part properties it gates
+    (stage d5): their gated value is fixed when the part's is."""
+    if output.type != "part":
+        return
+    for feature in features.part_properties_of(output):
+        if feature.free and not fixed[feature.position]:
+            value = part_property_value(feature)
+            if value is not None:
+                fixed[feature.position] = True
+                test[feature.position] = FIXED_EXACT
+
+
+def _open_count_groups(counts: list[CountThreshold]) -> list[list[CountThreshold]]:
+    """The open count thresholds grouped by count, each group sorted by threshold. A count in
+    interval ``i`` (0 to the group size) makes the first ``i`` literals true."""
+    groups: dict[int, list[CountThreshold]] = {}
+    for c in counts:
+        groups.setdefault(c.column, []).append(c)
+    return [sorted(groups[j], key=lambda c: c.threshold) for j in sorted(groups)]
 
 
 def _open_threshold_groups(thresholds: list[Threshold]) -> list[list[Threshold]]:

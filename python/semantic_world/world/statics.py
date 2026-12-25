@@ -22,8 +22,10 @@ from semantic_world.taxonomy.instances import Instances
 from semantic_world.taxonomy.rules import Rule, RuleSet
 from semantic_world.world.config import Config
 from semantic_world.world.constraints import (
+    CATEGORY_REDRAW_PART,
     Constraint,
     Relations,
+    constraint_label,
     generate_relations,
     leaf_pair_density,
 )
@@ -39,7 +41,13 @@ from semantic_world.world.unary import (
     assemble_unary,
     extended_features,
     generate_unary,
+    requirement_sampler,
+    rule_reads_part,
 )
+
+PART_QUOTA_STATS = ("requirement_rules_added", "requirement_rules_short")
+"""The counts the quota ``parts.requirement_rules`` reports (stage d5): the requirements it
+drew again so that they read a part, and its shortfall."""
 
 
 @dataclass(frozen=True)
@@ -51,6 +59,9 @@ class StaticWorld:
     projections: Projections | None
     relation_stats: RelationStats | None
     warnings: tuple[str, ...]
+    part_quota: dict[str, int] | None = None
+    """The counts of the quota ``parts.requirement_rules`` (stage d5), None when the quota is
+    0."""
 
     @property
     def features(self) -> FeatureSet:
@@ -87,6 +98,7 @@ def build_statics(
         taxonomy.instances,
         streams.constraints,
         streams.event_tree,
+        streams.part("constraints", CATEGORY_REDRAW_PART),
     )
     warnings: list[str] = []
     if explicit_constraints and relations is None:
@@ -102,6 +114,19 @@ def build_statics(
         if explicit_constraints:
             assert event_file is not None
             relations = _with_own_constraints(relations, explicit_constraints, taxonomy, event_file)
+    # the quota parts.requirement_rules (stage d5, WM.88): event types whose requirement reads a
+    # part property or a count threshold, drawn again from world:part_quota, before the
+    # capacities, the projections, and the relation statistics read the requirements
+    part_quota = None
+    if config.parts.requirement_rules > 0:
+        unary, relations, part_quota = apply_part_quota(
+            taxonomy,
+            unary,
+            relations,
+            config,
+            streams.part_quota,
+            frozenset(explicit_rules) | frozenset(explicit_constraints),
+        )
     projections = None
     relation_stats = None
     if relations is not None and settings.binary is not None:
@@ -118,8 +143,115 @@ def build_statics(
             streams.pairs,
         )
     return StaticWorld(
-        taxonomy, unary, event_tree, relations, projections, relation_stats, tuple(warnings)
+        taxonomy,
+        unary,
+        event_tree,
+        relations,
+        projections,
+        relation_stats,
+        tuple(warnings),
+        part_quota,
     )
+
+
+def requirements_reading_parts(
+    unary: UnaryRequirements, relations: Relations | None
+) -> dict[str, bool]:
+    """Whether each event type's requirement reads a part property or a count threshold (stage
+    d5): a one-place event type by its rule, a two-place one by any constraint of its
+    relation."""
+    reading = {r.output.label: rule_reads_part(r) for r in unary.requirement_rules}
+    if relations is not None:
+        for event_type in relations.event_tree.event_types:
+            reading[event_type.label] = any(
+                c.reads_part for c in relations.relation(event_type).constraints
+            )
+    return reading
+
+
+def apply_part_quota(
+    taxonomy: TaxonomyResult,
+    unary: UnaryRequirements,
+    relations: Relations | None,
+    config: Config,
+    rng: np.random.Generator,
+    explicit: frozenset[str],
+) -> tuple[UnaryRequirements, Relations | None, dict[str, int]]:
+    """The quota ``parts.requirement_rules`` (stage d5, WM.88): when fewer event types than the
+    quota have a requirement that reads a part property or a count threshold, event types are
+    drawn uniformly without replacement, in label order, among those whose requirement reads
+    none and that no event file gives, from ``world:part_quota``, and each gets its requirement
+    drawn again from the same stream until it reads a part: a one-place event type its rule, a
+    two-place one its own constraint (the constraints of its event-type features stay). The
+    quota runs before the capacities, the projections, and the relation statistics read the
+    requirements, so that everything downstream sees the final requirements; with the quota at
+    0 nothing is drawn."""
+    quota = config.parts.requirement_rules
+    reading = requirements_reading_parts(unary, relations)
+    already = sum(1 for v in reading.values() if v)
+    stats = {"requirement_rules_added": 0, "requirement_rules_short": 0}
+    if already >= quota:
+        return unary, relations, stats
+    candidates = sorted(
+        label for label, reads in reading.items() if not reads and label not in explicit
+    )
+    count = min(quota - already, len(candidates))
+    stats["requirement_rules_short"] = quota - already - count
+    if count == 0:
+        return unary, relations, stats
+    picks = rng.choice(len(candidates), size=count, replace=False)
+    chosen = sorted(candidates[int(i)] for i in picks)
+    features = unary.features
+    settings = config.event_types
+    sampler = requirement_sampler(taxonomy, features, settings.unary, rng)
+    rules = {r.output.label: r for r in unary.requirement_rules}
+    own = dict(relations.own_constraints) if relations is not None else {}
+    changed_two_place = False
+    for label in chosen:
+        if label.startswith(f"{ONE_PLACE}."):
+            rules[label] = sampler.sample(features[label], reading_part=True)
+        else:
+            assert relations is not None and settings.binary is not None
+            from semantic_world.world.constraints import _ConstraintSampler
+
+            constraint_sampler = _ConstraintSampler(
+                settings.binary, taxonomy.config.scalars, taxonomy.features, rng
+            )
+            own[label] = constraint_sampler.sample_reading_part(constraint_label(label))
+            changed_two_place = True
+        stats["requirement_rules_added"] += 1
+    new_unary = assemble_unary(
+        taxonomy, features, tuple(rules[r.output.label] for r in unary.requirement_rules)
+    )
+    new_relations = relations
+    if changed_two_place:
+        assert relations is not None
+        density = relations.constraint_density
+        if density is not None:
+            leaves = taxonomy.tree.leaves
+            leaf_values = np.stack([leaf.values for leaf in leaves])
+            leaf_scalars = np.stack([leaf.scalars for leaf in leaves])
+            leaf_counts = np.stack([leaf.counts for leaf in leaves])
+            density = dict(density)
+            for label in chosen:
+                if label in own and not label.startswith(f"{ONE_PLACE}."):
+                    density[own[label].label] = leaf_pair_density(
+                        [own[label]], leaf_values, leaf_scalars, leaf_counts
+                    )
+        new_relations = Relations(
+            relations.event_tree,
+            relations.feature_constraints,
+            own,
+            relations.instances,
+            constraint_density=density,
+            event_type_density=relations.event_type_density,
+            event_type_tries=relations.event_type_tries,
+            outside_range=relations.outside_range,
+            warnings=relations.warnings,
+            category_redraws=relations.category_redraws,
+            explicit=relations.explicit,
+        )
+    return new_unary, new_relations, stats
 
 
 def _explicit(
@@ -176,9 +308,12 @@ def _with_own_constraints(
     if density is not None:
         leaf_values = np.stack([leaf.values for leaf in taxonomy.tree.leaves])
         leaf_scalars = np.stack([leaf.scalars for leaf in taxonomy.tree.leaves])
+        leaf_counts = np.stack([leaf.counts for leaf in taxonomy.tree.leaves])
         density = dict(density)
         for label in explicit:
-            density[own[label].label] = leaf_pair_density([own[label]], leaf_values, leaf_scalars)
+            density[own[label].label] = leaf_pair_density(
+                [own[label]], leaf_values, leaf_scalars, leaf_counts
+            )
     return Relations(
         relations.event_tree,
         relations.feature_constraints,
@@ -189,6 +324,7 @@ def _with_own_constraints(
         event_type_tries=relations.event_type_tries,
         outside_range=relations.outside_range,
         warnings=relations.warnings,
+        category_redraws=relations.category_redraws,
         explicit=frozenset(explicit),
     )
 

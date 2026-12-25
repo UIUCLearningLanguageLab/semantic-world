@@ -130,6 +130,39 @@ class Gt(Expr):
 
 
 @dataclass(frozen=True)
+class Ge(Expr):
+    """A count threshold literal on a count of parts (stage d5 of ``WORLD_PHASE_D.md``):
+    ``COUNT.PART.3 >= 2``, true when the whole has the part and at least that many. Inside a
+    rule it acts like a binary input. Its negation prints as ``COUNT.PART.3 < 2``."""
+
+    count: str
+    threshold: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.threshold, int) or isinstance(self.threshold, bool):
+            raise ExpressionError(f"a count threshold must be an integer, got {self.threshold!r}")
+        if self.threshold < 1:
+            raise ExpressionError(f"a count threshold must be at least 1, got {self.threshold}")
+
+    @property
+    def key(self) -> str:
+        """The literal as a variable name, ``COUNT.PART.3>=2``."""
+        return f"{self.count}>={self.threshold}"
+
+    def _atom_occurrences(self) -> list[Var | Gt]:
+        return [self]  # type: ignore[list-item]
+
+    def depth(self) -> int:
+        return 0
+
+    def evaluate(self, env: Mapping[str, np.ndarray]) -> np.ndarray:
+        try:
+            return np.asarray(env[self.key], dtype=bool)
+        except KeyError:
+            raise ExpressionError(f"no value for {self.key}") from None
+
+
+@dataclass(frozen=True)
 class Cmp(Expr):
     """A scalar comparison between two arguments of a relation: the order ``a.SC.1 - p.SC.2 >
     low`` when ``high`` is None, and the window ``low < a.SC.1 - p.SC.2 < high`` otherwise.
@@ -173,7 +206,7 @@ def atom_key(atom: str | Expr) -> str:
         return atom
     if isinstance(atom, Var):
         return atom.name
-    if isinstance(atom, Gt | Cmp):
+    if isinstance(atom, Gt | Ge | Cmp):
         return atom.key
     raise TypeError(f"not an atom: {atom!r}")
 
@@ -248,6 +281,8 @@ def format_expression(expr: Expr, nested: bool = False) -> str:
         return expr.name
     if isinstance(expr, Gt):
         return f"{expr.scalar} > {expr.threshold:.4f}"
+    if isinstance(expr, Ge):
+        return f"{expr.count} >= {expr.threshold}"
     if isinstance(expr, Cmp):
         if expr.high is None:
             text = f"{expr.agent} - {expr.patient} > {expr.low:.4f}"
@@ -259,6 +294,8 @@ def format_expression(expr: Expr, nested: bool = False) -> str:
     if isinstance(expr, Not):
         if isinstance(expr.operand, Gt):
             return f"{expr.operand.scalar} <= {expr.operand.threshold:.4f}"
+        if isinstance(expr.operand, Ge):
+            return f"{expr.operand.count} < {expr.operand.threshold}"
         if isinstance(expr.operand, Op | Cmp):
             return f"NOT ({format_expression(expr.operand)})"
         return f"NOT {format_expression(expr.operand)}"
@@ -277,6 +314,9 @@ _TOKEN = re.compile(
     r"|(?P<number>-?\d+(?:\.\d+)?)|(?P<op><=|>=|<|>|-)|(?P<bad>\S))"
 )
 COMPARISONS = (">", "<=")
+COUNT_COMPARISONS = (">=", "<")
+"""The comparisons of a count threshold literal (stage d5): ``>= k``, and ``< k`` for its
+negation."""
 
 
 @dataclass(frozen=True)
@@ -418,14 +458,24 @@ class _Parser:
             raise ExpressionError(f"{error} in {self.text!r}") from None
 
     def parse_threshold(self, scalar: str) -> Expr:
-        """``SC.n > x`` is a threshold literal; ``SC.n <= x`` is its negation."""
+        """``SC.n > x`` is a threshold literal and ``SC.n <= x`` its negation; ``COUNT.PART.n >=
+        k`` is a count threshold literal (stage d5) and ``COUNT.PART.n < k`` its negation."""
         operator = self.advance()
-        if operator.text not in COMPARISONS:
+        if operator.text not in COMPARISONS + COUNT_COMPARISONS:
             self.index -= 1
-            raise self.error("a threshold literal uses > or <= (its negation)")
+            raise self.error(
+                "a threshold literal uses > or <= (its negation), a count threshold >= or <"
+            )
         if self.current.kind != "number":
             raise self.error("expected a threshold number")
         number = self.advance()
+        if operator.text in COUNT_COMPARISONS:
+            value = float(number.text)
+            if not value.is_integer() or value < 1:
+                self.index -= 1
+                raise self.error("a count threshold needs a positive integer")
+            count_node = Ge(scalar, int(value))
+            return count_node if operator.text == ">=" else Not(count_node)
         literal_node = Gt(scalar, float(number.text))
         return literal_node if operator.text == ">" else Not(literal_node)
 

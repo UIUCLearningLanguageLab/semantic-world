@@ -31,7 +31,7 @@ import yaml
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.world.config import LinksConfig, config_from_mapping, load_config
 from semantic_world.world.definition import RuntimeDefinition, runtime_definition
-from semantic_world.world.dynamics import LINK_ORIGIN, SCOPE_ORIGIN
+from semantic_world.world.dynamics import LINK_ORIGIN, SCOPE_ORIGIN, PairLiteral
 from semantic_world.world.episodes import (
     STATS_STREAM,
     EpisodeGenerator,
@@ -251,8 +251,8 @@ def _linked(definition: RuntimeDefinition) -> list[str]:
 def test_the_links_stream_comes_after_every_existing_stream(tiny_full: WorldResult) -> None:
     # stage d3b's world:carry and world:computed_conditions follow it (test_world_carry.py),
     # then stage d4's world:coordinates (test_world_space.py)
-    assert STREAM_NAMES[-4] == "links"
-    assert list(WorldStreams(1).seeds())[-4] == "world:links"
+    assert STREAM_NAMES[-5] == "links"
+    assert list(WorldStreams(1).seeds())[-5] == "world:links"
     assert "world:links" in tiny_full.stream_seeds
 
 
@@ -502,10 +502,18 @@ def test_draw_links_obeys_the_rules_for_every_seed() -> None:
 
 
 def test_legal_and_derive_agree_with_brute_force_in_random_states(
-    runtime: RuntimeDefinition, brute: BruteForce
+    tiny_full: WorldResult, runtime: RuntimeDefinition, brute: BruteForce
 ) -> None:
     rng = np.random.default_rng(20261222)
     seen = {label: 0 for label in _performable(runtime)}
+    # an event type the generator reports as never able (no binding satisfies its requirement;
+    # since stage d5 tiny_full has one, whose key-lock constraint reads a count threshold) is
+    # legal in no state, and the comparison covers every other
+    never_able = {
+        label
+        for label, reason in tiny_full.stats["episodes"]["never_legal"].items()
+        if reason == "never_able"
+    }
     for _ in range(RANDOM_STATES):
         state = _random_state(runtime, rng)
         brute_state = _brute_state(runtime, state)
@@ -518,7 +526,8 @@ def test_legal_and_derive_agree_with_brute_force_in_random_states(
             got = [_labels(runtime, label, b) for b in legal_bindings(runtime, state, label)]
             assert got == brute.legal_bindings(label, brute_state, None, numeric, pairs), label
             seen[label] += bool(got)
-    assert all(count > 0 for count in seen.values()), seen
+    assert all(count > 0 for label, count in seen.items() if label not in never_able), seen
+    assert all(seen[label] == 0 for label in never_able), seen
 
 
 def test_applying_together_equals_one_at_a_time_in_every_order(
@@ -905,6 +914,39 @@ def test_generation_draws_conditions_on_adds_on_linked_pair_fluents() -> None:
                 assert link_violations_of(runtime, state.pairs) == []
 
 
+def test_a_drawn_condition_never_reads_a_pair_a_compiled_delete_writes() -> None:
+    """The compiled delete of an included pair fluent carries the including delete's condition
+    (``link_effects``), so a drawn condition on a delete may not read a pair those deletes
+    write either: "when NOT A(x, y) then B(x, y) := 0" would compile "when NOT A(x, y) then
+    A(x, y) := 0", which reads the pair it writes (the rule of the dynamics; found at seed 5
+    of the default full world, stage d5a). The sampler rejects such a literal and counts the
+    rejection; with every effect conditional and the pair kind weighted up, seed 1 of the tiny
+    full world draws one."""
+    from semantic_world.world.event_types import pair_effect_key, pair_literal_key
+
+    result = _world(
+        "tiny_full",
+        HEAVY_LINKS,
+        {"event_types": {"effects": {"conditional_share": 1.0, "condition_kinds": {"pair": 5}}}},
+    )
+    fix_ups = result.stats["pair_fluents"]["fix_ups"]
+    assert fix_ups["pair_conditions_rejected_included"] >= 1
+    runtime = result.definition.runtime()
+    compiled = 0
+    for et in runtime.event_types:
+        for effect in et.effects:
+            if not effect.pair or not effect.condition:
+                continue
+            key = pair_effect_key(effect, runtime.pair_fluent(effect.fluent))
+            for lit in effect.condition:
+                if isinstance(lit, PairLiteral):
+                    assert pair_literal_key(lit, runtime.pair_fluent(lit.pair_fluent)) != key
+            compiled += effect.origin == LINK_ORIGIN
+    assert compiled, "the heavy links compile a conditional delete"
+    # the statistic is in every world's fix-ups, 0 without links
+    assert _world("tiny").stats["pair_fluents"]["fix_ups"]["pair_conditions_rejected_included"] == 0
+
+
 def test_a_symmetric_pair_fluent_is_never_included_in_an_asymmetric_one(tmp_path: Path) -> None:
     data = json.loads(json.dumps(EVENT_FILE))
     data["pair_fluents"]["PAIRFL.2"]["symmetry"] = "asymmetric"
@@ -1139,7 +1181,6 @@ def test_a_redraw_of_preconditions_compiles_the_link_effects_it_uncovers(
     is compiled then, with any endings it brings; without the links the redraw would leave the
     event type short of it, which the dynamics check refuses."""
     from semantic_world.world.computed_literals import computed_pool
-    from semantic_world.world.dynamics import PairLiteral
     from semantic_world.world.event_types import check_dynamics, redraw_preconditions
     from semantic_world.world.fluents import derived_initial_values
 

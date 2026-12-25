@@ -9,13 +9,21 @@ the capacities and the relation statistics are computed, in ``semantic_world.wor
 from __future__ import annotations
 
 from semantic_world.common.boolean import dnf_literal_count
-from semantic_world.taxonomy.config import ConfigError, ScalarsConfig
-from semantic_world.taxonomy.expressions import Cmp, Const, Expr, Gt, Not, Op, Var
+from semantic_world.taxonomy.config import PART_PROPERTY_TYPE, ConfigError, ScalarsConfig
+from semantic_world.taxonomy.expressions import Cmp, Const, Expr, Ge, Gt, Not, Op, Var
 from semantic_world.taxonomy.features import Feature, FeatureSet
-from semantic_world.taxonomy.rules import Input, Rule, Threshold, input_key, model_quantile_of
+from semantic_world.taxonomy.rules import (
+    CountThreshold,
+    Input,
+    Rule,
+    Threshold,
+    input_key,
+    model_quantile_of,
+)
 from semantic_world.world.constraints import (
     Constraint,
     ConstraintLiteral,
+    RoleCount,
     RoleFeature,
     RoleThreshold,
     ScalarComparison,
@@ -24,7 +32,7 @@ from semantic_world.world.constraints import (
 from semantic_world.world.dynamics import ROLES
 from semantic_world.world.event_file import ExplicitEventType
 
-STATIC_TYPES = ("property", "part")
+STATIC_TYPES = ("property", "part", PART_PROPERTY_TYPE)
 
 
 def _split_role(name: str, source: str, field: str) -> tuple[str, str]:
@@ -61,6 +69,40 @@ def _threshold(
     return Threshold(int(number), threshold, model_quantile_of(scalars, threshold))
 
 
+def _count_threshold(
+    label: str, threshold: int, features: FeatureSet, source: str, field: str
+) -> CountThreshold:
+    """A count threshold ``COUNT.PART.<n> >= k`` of an event file (stage d5): the count must be
+    one of the taxonomy's rich kinds and ``k`` one of its thresholds."""
+    labels = features.count_labels
+    if label not in labels:
+        raise ConfigError(
+            source,
+            field,
+            f"unknown count {label}; the world has the counts "
+            f"{', '.join(labels) or 'of no rich kind of part'}",
+        )
+    if threshold not in features.count_thresholds:
+        raise ConfigError(
+            source,
+            field,
+            f"{label} is read at the threshold {threshold}; the thresholds are "
+            f"{list(features.count_thresholds)}",
+        )
+    column = labels.index(label)
+    return CountThreshold(features.rich_parts[column], column, threshold)
+
+
+def _atom_name(atom: Expr) -> str:
+    """The role-prefixed name an atom reads: a scalar, a count, or a feature."""
+    if isinstance(atom, Gt):
+        return atom.scalar
+    if isinstance(atom, Ge):
+        return atom.count
+    assert isinstance(atom, Var)
+    return atom.name
+
+
 def _unprefixed(expr: Expr) -> Expr:
     """A one-place requirement over the agent alone, with the role prefixes dropped, as a rule
     over the entity's own features."""
@@ -72,6 +114,8 @@ def _unprefixed(expr: Expr) -> Expr:
         return Var(name(expr.name))
     if isinstance(expr, Gt):
         return Gt(name(expr.scalar), expr.threshold)
+    if isinstance(expr, Ge):
+        return Ge(name(expr.count), expr.threshold)
     if isinstance(expr, Const):
         return expr
     if isinstance(expr, Not):
@@ -92,11 +136,13 @@ def one_place_rule(
     for atom in entry.requirement.atoms():
         if isinstance(atom, Cmp):
             raise ConfigError(source, field, "a one-place requirement holds no comparison")
-        role, label = _split_role(atom.scalar if isinstance(atom, Gt) else atom.name, source, field)
+        role, label = _split_role(_atom_name(atom), source, field)
         if role != "agent":
             raise ConfigError(source, field, f"{entry.label} has the role agent only")
         if isinstance(atom, Gt):
             inputs.append(_threshold(label, atom.threshold, scalars, source, field))
+        elif isinstance(atom, Ge):
+            inputs.append(_count_threshold(label, atom.threshold, features, source, field))
         else:
             inputs.append(_static_feature(label, features, source, field))
     expression = _unprefixed(entry.requirement)
@@ -135,6 +181,11 @@ def two_place_constraint(
             role, label = _split_role(atom.scalar, source, field)
             literals.append(
                 RoleThreshold(role, _threshold(label, atom.threshold, scalars, source, field))
+            )
+        elif isinstance(atom, Ge):
+            role, label = _split_role(atom.count, source, field)
+            literals.append(
+                RoleCount(role, _count_threshold(label, atom.threshold, features, source, field))
             )
         else:
             role, label = _split_role(atom.name, source, field)
@@ -213,6 +264,15 @@ def place_requirement(
                         ),
                     )
                 )
+        elif isinstance(atom, Ge):
+            role, label = _split_role(atom.count, source, field)
+            if role != "agent":
+                raise ConfigError(
+                    source, field, "a count threshold reads the agent; places have no counts"
+                )
+            literals.append(
+                RoleCount(role, _count_threshold(label, atom.threshold, features, source, field))
+            )
         else:
             role, label = _split_role(atom.name, source, field)
             pool = features if role == "agent" else place_features

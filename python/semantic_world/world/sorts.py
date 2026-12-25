@@ -18,6 +18,7 @@ symbols are, and the block adds nothing to them that the symbols do not already 
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -29,7 +30,7 @@ PLACE_SORT = "place"
 SORT_LABEL_PREFIX = "SORT."
 SORT_NAMES = (ENTITY_SORT, PLACE_SORT)
 """The sorts of phase (d), in the order the block declares them."""
-PREFIX_KEYS = ("category", "instance", "property", "part", "scalar", "coordinate")
+PREFIX_KEYS = ("category", "instance", "property", "part", "scalar", "coordinate", "count")
 """What a sort's label prefixes label, in the order of the record (``coordinate`` is written for
 the sorts that have coordinates: the places, since stage d4)."""
 ROLE_NAMES = ("agent", "patient")
@@ -290,7 +291,7 @@ class Sorts:
         sorts = tuple(Sort.from_record(entry) for entry in data)
         for sort in sorts:
             known = KNOWN_SORTS.get(sort.name)
-            if known is not None and sort != known:
+            if known is not None and sort != known and sort != with_counts(known):
                 raise DefinitionError(
                     f"the sort {sort.name} is declared otherwise than the world package defines "
                     f"it: {sort.record()} against {known.record()}"
@@ -298,10 +299,23 @@ class Sorts:
         return cls(sorts)
 
 
-def world_sorts(places: bool) -> Sorts:
+COUNT_PREFIX = "COUNT"
+"""The prefix of the counts of parts, ``COUNT.PART.<n>`` (stage d5); the entity sort declares it
+only in a world whose taxonomy has rich kinds of part, so that every other world's sorts block
+is the one before."""
+
+
+def with_counts(sort: Sort) -> Sort:
+    """The sort with the ``count`` prefix declared (stage d5): the entity sort of a world whose
+    taxonomy has rich kinds of part."""
+    return dataclasses.replace(sort, prefixes={**sort.prefixes, "count": COUNT_PREFIX})
+
+
+def world_sorts(places: bool, counts: bool = False) -> Sorts:
     """The sorts of a generated world: the entity sort, and the place sort when the world has
-    places."""
-    return Sorts((ENTITY, PLACE) if places else (ENTITY,))
+    places. With ``counts`` (stage d5) the entity sort declares the ``count`` prefix too."""
+    entity = with_counts(ENTITY) if counts else ENTITY
+    return Sorts((entity, PLACE) if places else (entity,))
 
 
 def signature(*sorts: str) -> list[str]:
@@ -310,6 +324,8 @@ def signature(*sorts: str) -> list[str]:
 
 
 __all__ = [
+    "COUNT_PREFIX",
+    "with_counts",
     "ENTITY",
     "ENTITY_SORT",
     "PLACE",

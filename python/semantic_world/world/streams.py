@@ -59,7 +59,11 @@ direction and the scalar of a vertical move), after every earlier stream, with t
 ``PARTNERS.PAIRFL.loc.ADJACENT``, WM.98), ``world:coordinates:partners`` (the ``partners`` kind
 of a drawn pair literal, as a replacement at its share of the kind weights), and
 ``world:coordinates:carry`` (the ``direction`` kind of a carry condition literal, as a
-replacement at its share); without the block nothing is read from any of them.
+replacement at its share); without the block nothing is read from any of them. The stage d5a
+follow-up adds the part ``world:constraints:categories`` (Jon's ruling WM.135): the constraints
+drawn again for a category of two-place event types whose every event type has leaf-pair
+density 0 after the tuner, and the tuning of its event types after; a world without such a
+category reads nothing from it.
 """
 
 from __future__ import annotations
@@ -102,6 +106,7 @@ STREAM_NAMES = (
     "carry",
     "computed_conditions",
     "coordinates",
+    "part_quota",
 )
 """The order is the order of creation: the two place streams of stage c1 (``world:places``, the
 place taxonomy's seed, and ``world:place_event_types``, the requirements of the place event types
@@ -116,7 +121,9 @@ location fluents, which draws nothing from it, is byte-identical to the world of
 from ``config.yaml``, which lists its seed; and ``world:place_dynamics`` (stage c3b: the drawn
 dynamics of the place event types) comes after it (WM.64), so that a world without location
 fluents, which draws nothing from it, is byte-identical to the world of stage c3a apart from
-``config.yaml``."""
+``config.yaml``. The streams of phase (d) follow in build order (WM.94): ``world:part_quota``
+(stage d5) comes after ``world:coordinates`` (stage d4), so that a world whose quota is 0, which
+draws nothing from it, is byte-identical to the world of stage d4 apart from ``config.yaml``."""
 
 
 class WorldStreams:
@@ -154,6 +161,10 @@ class WorldStreams:
     carry: np.random.Generator
     computed_conditions: np.random.Generator
     coordinates: np.random.Generator
+    part_quota: np.random.Generator
+    """The quotas of stage d5 (``world:part_quota``): the event types whose requirement reads
+    a part property or a count threshold (``parts.requirement_rules``, WM.88), and in stage d5b
+    the attachment and arrangement quotas; with the quotas at 0 nothing is drawn from it."""
 
     def __init__(self, master_seed: int) -> None:
         self.master_seed = master_seed

@@ -1,0 +1,19 @@
+# The default taxonomy with 2 scalar dimensions and the parts of stage d5 of
+# docs/specs/WORLD_PHASE_D.md: relations.yaml with a parts block, held apart until stage d7 (the
+# pattern of Jon's ruling WM.63), so that the default world and corpus keep running on their own
+# taxonomy. The default full world (data/world/default_full.yaml) builds on it. With the parts
+# block removed the run is byte-identical to relations.yaml's. Parameters not listed keep their
+# defaults (see default.yaml and docs/specs/TAXONOMY_RELATIONS.md).
+
+name: relations_full
+seed: 1
+
+scalars:
+  count: 2
+
+parts:
+  rich_kinds: 10                 # the kinds of part (PART.<n>) that get part properties and a count, drawn uniformly from taxonomy:parts (the specification's default: 10 of 40)
+  properties: 4                  # the shared part properties PARTPROPERTY.1 to 4; each combination with a rich kind is a feature of the whole, PART.<n>.PARTPROPERTY.<m>
+  proportion_determined: 0.25    # the share of the combinations determined by rules, drawn from taxonomy:part_rules
+  counts: [1, 2, 4]              # the typical counts a category draws from, with equal weights, from taxonomy:part_tree
+  count_exception_rate: 0.05     # the rate at which an instance with the part has one fewer than its category's typical count, never below 1, from taxonomy:part_instances

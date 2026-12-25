@@ -44,7 +44,11 @@ import numpy as np
 from semantic_world.common.boolean import TruthTable
 from semantic_world.world.carry import carrying_fluents
 from semantic_world.world.computed import PARTNER_RELATED_TO, PARTNER_WITH, PARTNERS_RELATED
-from semantic_world.world.definition import EventTypeRecord, RuntimeDefinition
+from semantic_world.world.definition import (
+    COUNT_THRESHOLD_KIND,
+    EventTypeRecord,
+    RuntimeDefinition,
+)
 from semantic_world.world.dynamics import (
     COMPUTED_KINDS,
     COMPUTED_WITH,
@@ -60,6 +64,7 @@ from semantic_world.world.dynamics import (
 from semantic_world.world.errors import WorldError
 from semantic_world.world.planning_graph import (
     COMPUTED_FACT,
+    COUNT_FACT,
     DEPENDENCIES_FILE,
     FACT_KINDS,
     FLUENT_FACT,
@@ -216,6 +221,24 @@ def _able_any(definition: RuntimeDefinition, et: EventTypeRecord) -> bool:
     return bool(table.any()) if table is not None else False
 
 
+def count_fact_columns(definition: RuntimeDefinition) -> dict[str, np.ndarray]:
+    """The count thresholds the definition's literals read (stage d5), as kinds of fact: the
+    fact ``COUNT.PART.<n>>=k`` and, over the entities, whether it holds; in literal order,
+    each once whatever the roles that read it."""
+    found: dict[str, np.ndarray] = {}
+    for spec in definition.literals:
+        reads = spec.reads
+        if reads["kind"] != COUNT_THRESHOLD_KIND:
+            continue
+        label = f"{reads['count']}>={reads['threshold']}"
+        if label in found:
+            continue
+        assert definition.count_values is not None
+        column = definition.count_values[:, definition.counts.index(reads["count"])]
+        found[label] = column >= reads["threshold"]
+    return found
+
+
 def _static_values(definition: RuntimeDefinition) -> dict[str, np.ndarray]:
     values = dict(static_facts(definition).values)
     if definition.has_places:
@@ -229,6 +252,11 @@ def _static_possible(
     """The values a static literal of an entity rule takes among the entities."""
     if reads["kind"] == "feature":
         column = np.asarray(statics[reads["feature"]], dtype=bool)
+    elif reads["kind"] == COUNT_THRESHOLD_KIND:
+        # a count threshold (stage d5): the entities' counts of the part against k
+        assert definition.count_values is not None
+        values = definition.count_values[:, definition.counts.index(reads["count"])]
+        column = values >= reads["threshold"]
     else:
         assert reads["kind"] == "threshold"
         values = definition.scalar_values[:, definition.scalars.index(reads["scalar"])]
@@ -254,7 +282,7 @@ def _rule_specs(
         for index in rule["inputs"]:
             reads = definition.literals[index].reads
             kind = reads["kind"]
-            if kind in ("feature", "threshold"):
+            if kind in ("feature", "threshold", COUNT_THRESHOLD_KIND):
                 inputs.append(None)
                 static.append(_static_possible(definition, reads, statics))
             elif kind == "fluent":
@@ -422,6 +450,11 @@ def problem_of(definition: RuntimeDefinition, effects_only: bool = False) -> Pro
     for spec in linked:
         facts.append((spec.output, spec.kind))
         initial[spec.output] = (False, False)
+    # the count thresholds the definition reads (stage d5): static kinds of fact, each true or
+    # false at the start for the entities it holds of, never produced
+    for label, column in count_fact_columns(definition).items():
+        facts.append((label, COUNT_FACT))
+        initial[label] = (bool(column.any()), bool((~column).any()))
     facts.append((_NEVER, FLUENT_FACT))
     initial[_NEVER] = (False, False)
     rules = _rule_specs(definition, statics)
@@ -496,6 +529,11 @@ class _Individuals:
         self.m = definition.place_count
         self.statics = _static_values(definition)
         self.thresholds = _thresholds(definition)
+        # the count thresholds (stage d5): static, per entity
+        self.count: dict[tuple[str, bool], np.ndarray] = {}
+        for label, column in count_fact_columns(definition).items():
+            self.count[(label, True)] = column
+            self.count[(label, False)] = ~column
         n = self.n
         self.fluent: dict[tuple[str, bool], np.ndarray] = {}
         for label in definition.base_fluents:
@@ -570,6 +608,8 @@ class _Individuals:
             return self.numeric[key]
         if key in self.pair:
             return self.pair[key]
+        if key in self.count:
+            return self.count[key]
         return self.derived[key]
 
     def settle(self) -> None:

@@ -142,7 +142,7 @@ class BruteForce:
         self.derived_features = [
             s["label"]
             for s in record["symbols"]
-            if s["kind"] in ("property", "part") and s["derived"]
+            if s["kind"] in ("property", "part", "part_property") and s["derived"]
         ]
         self.numeric_fluents = [
             s["label"] for s in record["symbols"] if s["kind"] == "numeric_fluent"
@@ -206,6 +206,9 @@ class BruteForce:
             return self.feature(literal["feature"], entity)
         if kind == "threshold":
             return int(float(self._row(entity)[literal["scalar"]]) > literal["threshold"])
+        if kind == "count_threshold":
+            # stage d5: the entity's count of the part, read from its row, is at least k
+            return int(int(self._row(entity)[literal["count"]]) >= literal["threshold"])
         if kind == "fluent":
             assert state is not None
             return self.fluent(literal["fluent"], entity, state)

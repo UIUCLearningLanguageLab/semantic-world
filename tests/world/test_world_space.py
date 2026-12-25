@@ -181,8 +181,9 @@ def _space_literals(result: WorldResult) -> dict[str, list[PairLiteral]]:
 
 
 def test_the_coordinates_stream_comes_after_every_existing_stream(tiny_full: WorldResult) -> None:
-    assert STREAM_NAMES[-1] == "coordinates"
-    assert list(WorldStreams(1).seeds())[-1] == "world:coordinates"
+    # stage d5 added world:part_quota after it (WM.94's build order)
+    assert STREAM_NAMES.index("coordinates") == len(STREAM_NAMES) - 2
+    assert list(WorldStreams(1).seeds())[-2] == "world:coordinates"
     assert "world:coordinates" in tiny_full.stream_seeds
 
 
@@ -941,11 +942,18 @@ def test_the_quotas_run_before_the_replacement_draws() -> None:
             assert literal in by_label[label].precondition
     assert everything.event_types.pair_stats["partners_replacement_draws"] > 0
     # the worlds differ only in the literals the replacements changed: every event type whose
-    # precondition is not the plain world's holds a computed or partners literal
+    # precondition is not the plain world's holds a computed or partners literal, apart from
+    # an event type whose preconditions the planner drew again because it was never legal
+    # (stage c4a), which may differ in either world for that reason alone
     on = {et["label"]: et for et in everything.definition.record()["event_types"]}
     off = {et["label"]: et for et in plain.definition.record()["event_types"]}
+    drawn_again = set(everything.stats["episodes"]["precondition_redraws"]) | set(
+        plain.stats["episodes"]["precondition_redraws"]
+    )
     changed = 0
     for label, record in on.items():
+        if label in drawn_again:
+            continue
         if record["precondition"] != off[label]["precondition"]:
             changed += 1
             # a computed literal's record carries its fact (a partners literal is one)
