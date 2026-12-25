@@ -109,3 +109,4 @@ analysis:
 
 parts:
   requirement_rules: 2                        # the quota of event types whose requirement reads a part property or a count threshold (stage d5, WM.88), drawn again from world:part_quota when fewer do; the specification's default, 0 in the code until stage d7
+  requirement_weights: {part_property: 0.1, count: 0.1}   # the weights of the part properties and the counts in the requirement draws of the event types (the d5a follow-up, WM.138): the code's default, lower than the taxonomy's 1 for any feature, so that about a quarter of the default full world's requirements read a part; the taxonomy's rules keep the weight 1

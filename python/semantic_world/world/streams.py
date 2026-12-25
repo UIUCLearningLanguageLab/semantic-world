@@ -59,7 +59,11 @@ direction and the scalar of a vertical move), after every earlier stream, with t
 ``PARTNERS.PAIRFL.loc.ADJACENT``, WM.98), ``world:coordinates:partners`` (the ``partners`` kind
 of a drawn pair literal, as a replacement at its share of the kind weights), and
 ``world:coordinates:carry`` (the ``direction`` kind of a carry condition literal, as a
-replacement at its share); without the block nothing is read from any of them.
+replacement at its share); without the block nothing is read from any of them. The stage d5a
+follow-up adds the part ``world:constraints:categories`` (Jon's ruling WM.135): the constraints
+drawn again for a category of two-place event types whose every event type has leaf-pair
+density 0 after the tuner, and the tuning of its event types after; a world without such a
+category reads nothing from it.
 """
 
 from __future__ import annotations

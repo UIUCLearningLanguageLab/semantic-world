@@ -11,10 +11,12 @@ With rich kinds of part (stage d5 of ``docs/specs/WORLD_PHASE_D.md``), the free 
 ride along: their roles and their bits are drawn beside the PROPERTY and PART features', with the
 same proportions and probabilities, but from the ``taxonomy:part_tree`` stream, so that the
 existing streams draw exactly what they drew before. Each category also carries a typical count
-for every rich kind of part (WM.89): a category whose parent has the part inherits the parent's,
-and every other category draws its own, from ``parts.counts`` with equal weights; the count the
-category's members have with the part. The similarity bound is judged on the PROPERTY and PART
-features alone.
+for every rich kind of part (WM.89, Jon's ruling WM.136): the roles decide. A category at which
+the part is a trait of its kind (defining or characteristic) draws its own typical count, from
+``parts.counts`` with equal weights; its subcategories inherit it, and a lower category at which
+the part is again a trait replaces it; a category whose chain never had the part as a trait, a
+leaf included, draws its own. The typical count is the count the category's members have with
+the part. The similarity bound is judged on the PROPERTY and PART features alone.
 """
 
 from __future__ import annotations
@@ -66,6 +68,10 @@ class Category:
     typical: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
     """The typical count of every rich kind of part (stage d5), in rich-kind order: the count a
     member has with the part."""
+    typical_from_trait: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
+    """Whether each typical count was drawn at a category at which the part is a trait of its
+    kind, this one or an ancestor (WM.136): such a count is inherited by the subcategories; a
+    count drawn at a category whose chain never had the part as a trait is not."""
     counts: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
     """The category's counts: the typical count where its generative vector has the part, 0
     elsewhere."""
@@ -236,6 +242,11 @@ class _TreeBuilder:
         self.n_part = self.n_free - self.n_base
         self.n_rich = len(self.features.rich_parts)
         self.rich_positions = self.features.rich_positions
+        # the free-feature index of each rich kind of part, -1 for a determined one (WM.136)
+        free_index = {f.label: i for i, f in enumerate(self.features.free)}
+        self.rich_free_index = np.array(
+            [free_index.get(f.label, -1) for f in self.features.rich_parts], dtype=np.intp
+        )
         self.count_values = np.array(self.features.count_values, dtype=np.int64)
         if (self.n_part or self.n_rich) and rng_parts is None:
             raise GenerationError("the tree of a taxonomy with rich kinds of part needs rng_parts")
@@ -318,14 +329,41 @@ class _TreeBuilder:
         return self.count_values[picks]
 
     def _child_typical(self, parent: Category) -> np.ndarray:
-        """A child's typical counts: the parent's where the parent has the part, and a fresh
-        draw elsewhere (WM.89: a category at which the part appears draws; its subcategories
-        inherit; a leaf whose chain never had the part draws its own)."""
-        drawn = self._typical_draw()
+        """A child's candidate typical counts: one draw per rich kind, made when the child is
+        created, so that the part stream is read in a fixed order. Whether the child keeps a
+        candidate or inherits the parent's count is decided once its roles are known
+        (:meth:`_settle_typical`)."""
+        return self._typical_draw()
+
+    def _trait_mask(self, category: Category) -> np.ndarray:
+        """Whether each rich kind of part is a trait of the category's kind (WM.89, WM.136): its
+        PART feature is defining or characteristic at this category itself. A determined rich
+        kind has no role, so it is a trait of no category."""
+        trait = np.zeros(self.n_rich, dtype=bool)
+        for j, position in enumerate(self.rich_free_index):
+            if position >= 0:
+                trait[j] = category.roles[position] in (Role.DEFINING_NEW, Role.CHARACTERISTIC)
+        return trait
+
+    def _settle_typical(self, category: Category) -> None:
+        """Decide the category's typical counts once its roles are assigned (WM.136): where the
+        part is a trait of this category's kind, the candidate draw stands and the subcategories
+        inherit it; where an ancestor's chain had the part as a trait and this category does
+        not, the parent's count is inherited; elsewhere the candidate draw stands as the
+        category's own. The generative vector and the counts are computed again, since a rule
+        may read a count threshold."""
         if self.n_rich == 0:
-            return drawn
-        parent_has = parent.values[self.rich_positions] == 1
-        return np.where(parent_has, parent.typical, drawn)
+            return
+        trait = self._trait_mask(category)
+        parent = category.parent
+        if parent is None:
+            category.typical_from_trait = trait
+        else:
+            inherit = parent.typical_from_trait & ~trait
+            category.typical = np.where(inherit, parent.typical, category.typical)
+            category.typical_from_trait = trait | parent.typical_from_trait
+        category.values = self._compute(category.free_values, category.scalars, category.typical)
+        category.counts = self._counts(category.values, category.typical)
 
     # Superordinates ------------------------------------------------------------------------------
 
@@ -469,6 +507,7 @@ class _TreeBuilder:
         level = category.level
         inheritance = self.settings.inheritance
         category.roles = self._assign_roles(category, level, rng)
+        self._settle_typical(category)
         if level == self.depth:
             self._check_leaf(category, rng)
             return

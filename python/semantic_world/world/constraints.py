@@ -453,6 +453,7 @@ class Relations:
         outside_range: tuple[str, ...] = (),
         warnings: tuple[str, ...] = (),
         explicit: frozenset[str] = frozenset(),
+        category_redraws: tuple[dict[str, Any], ...] = (),
     ) -> None:
         self.event_tree = event_tree
         self.feature_constraints = tuple(feature_constraints)
@@ -470,6 +471,11 @@ class Relations:
         self.outside_range = outside_range
         """The event types the generator could not bring inside the density range."""
         self.warnings = warnings
+        self.category_redraws = category_redraws
+        """One record per category of event types whose every event type had leaf-pair density
+        0 after the tuner, and whose defining constraints were drawn again (Jon's ruling
+        WM.135): the category, its event types, the constraints drawn again, the tries, the
+        event types alive after, and the event types outside the category tuned again."""
         self.constraints: tuple[Constraint, ...] = self.feature_constraints + tuple(
             self.own_constraints[v.label]
             for v in event_tree.event_types
@@ -588,6 +594,7 @@ def generate_relations(
     instances: Instances,
     rng_constraints: np.random.Generator,
     rng_event_tree: np.random.Generator,
+    rng_redraw: np.random.Generator | None = None,
 ) -> tuple[EventTree | None, Relations | None]:
     """The full build of the two-place event types: the constraints of the event-type features
     (with the constraint density floor), the event-type tree, and each event type's own
@@ -595,7 +602,12 @@ def generate_relations(
 
     Densities are measured over the leaves of the category tree, never the entities. Constraints
     draw from ``world:constraints`` and the event tree from ``world:event_tree``, so with both
-    checks off the build equals the one without them.
+    checks off the build equals the one without them. With the density range on and
+    ``rng_redraw`` given (the part ``world:constraints:categories``), a category of event types
+    whose every event type has leaf-pair density 0 after the tuner has the constraints of its
+    own defining features drawn again from ``rng_redraw`` (Jon's ruling WM.135; a corpus should
+    not describe event types no one can perform); a world without such a category reads nothing
+    from it.
     """
     if binary is None:
         return None, None
@@ -636,7 +648,8 @@ def generate_relations(
         for event_type in event_tree.event_types:
             if settings.own_constraint:
                 own[event_type.label] = sampler.sample(constraint_label(event_type.label))
-    else:
+    category_redraws: list[dict[str, Any]] = []
+    if settings.density is not None:
         tuner = _DensityTuner(
             settings, event_tree, feature_constraints, sampler, density, rng_event_tree
         )
@@ -646,12 +659,31 @@ def generate_relations(
                 own[event_type.label] = result.own
             event_type_density[event_type.label] = result.density
             event_type_tries[event_type.label] = result.tries
-            if not result.in_range:
+        if rng_redraw is not None:
+            redraw_sampler = _ConstraintSampler(settings, scalars, rules.features, rng_redraw)
+            category_redraws, redraw_warnings = _redraw_dead_categories(
+                settings,
+                event_tree,
+                feature_constraints,
+                own,
+                event_type_density,
+                event_type_tries,
+                redraw_sampler,
+                density,
+                rng_redraw,
+            )
+            warnings += redraw_warnings
+            if checks_on:
+                for constraint in feature_constraints:
+                    constraint_density[constraint.label] = density([constraint])
+        for event_type in event_tree.event_types:
+            value = event_type_density[event_type.label]
+            if settings.density.distance(value) != 0.0:
                 outside.append(event_type.label)
                 warnings.append(
-                    f"event type {event_type.label} has leaf-pair density {result.density:.4f}, "
+                    f"event type {event_type.label} has leaf-pair density {value:.4f}, "
                     f"outside ({settings.density.min}, {settings.density.max}) after "
-                    f"{result.tries} tries"
+                    f"{event_type_tries[event_type.label]} tries"
                 )
     if checks_on:
         for constraint in own.values():
@@ -666,8 +698,155 @@ def generate_relations(
         event_type_tries=event_type_tries if settings.density is not None else None,
         outside_range=tuple(outside),
         warnings=tuple(warnings),
+        category_redraws=tuple(category_redraws),
     )
     return event_tree, relations
+
+
+def _redraw_dead_categories(
+    settings: BinaryConfig,
+    event_tree: EventTree,
+    feature_constraints: list[Constraint],
+    own: dict[str, Constraint],
+    event_type_density: dict[str, float],
+    event_type_tries: dict[str, int],
+    sampler: _ConstraintSampler,
+    density,
+    rng: np.random.Generator,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Jon's ruling WM.135. In category order, a category of event types whose every event type
+    has leaf-pair density 0 has the constraints of its own defining features (defining at this
+    category, with value 1) drawn again from ``sampler`` (the part
+    ``world:constraints:categories``), each with the single-constraint floor, and its event
+    types tuned again by a tuner on the same stream, up to ``density.max_tries`` rounds, until
+    every event type of the category has a positive density; otherwise the round with the most
+    event types alive (then the smallest total distance from the range) stands. Another event
+    type that carries a drawn-again feature is tuned again when its density left the range. The
+    feature constraints, the own constraints, the densities, and the tries are updated in
+    place; the records and the warnings are returned. A category with no defining feature of
+    its own to draw again is reported and left as it is."""
+    assert settings.density is not None
+    tuner = _DensityTuner(settings, event_tree, feature_constraints, sampler, density, rng)
+    labels = event_tree.features.labels
+    records: list[dict[str, Any]] = []
+    warnings: list[str] = []
+
+    def install(constraints: Mapping[int, Constraint]) -> None:
+        for index, constraint in constraints.items():
+            feature_constraints[index] = constraint
+        tuner.feature_constraints = tuple(feature_constraints)
+
+    def retune(event_type: Category) -> _TuneResult:
+        result = tuner.tune(event_type)
+        if result.own is not None:
+            own[event_type.label] = result.own
+        else:
+            own.pop(event_type.label, None)
+        event_type_density[event_type.label] = result.density
+        event_type_tries[event_type.label] += result.tries
+        return result
+
+    def restore(event_type: Category, state: tuple) -> None:
+        free_values, values, own_constraint, value, tries = state
+        event_type.free_values = free_values.copy()
+        event_type.values = values.copy()
+        tuner.vectors[event_type.label] = values.tobytes()
+        if own_constraint is not None:
+            own[event_type.label] = own_constraint
+        else:
+            own.pop(event_type.label, None)
+        event_type_density[event_type.label] = value
+        event_type_tries[event_type.label] = tries
+
+    def state_of(event_type: Category) -> tuple:
+        return (
+            event_type.free_values.copy(),
+            event_type.values.copy(),
+            own.get(event_type.label),
+            event_type_density[event_type.label],
+            event_type_tries[event_type.label],
+        )
+
+    for category in event_tree.categories:
+        if category.is_leaf:
+            continue
+        leaves = category.leaves()
+        if any(event_type_density[leaf.label] > 0.0 for leaf in leaves):
+            continue
+        defining = [
+            int(i)
+            for i in np.flatnonzero(
+                (category.roles == Role.DEFINING_NEW) & (category.free_values == 1)
+            )
+        ]
+        record: dict[str, Any] = {
+            "category": category.label,
+            "event_types": [leaf.label for leaf in leaves],
+            "constraints": [constraint_label(labels[i]) for i in defining],
+            "rounds": 0,
+            "alive": 0,
+            "retuned": [],
+        }
+        if not defining:
+            warnings.append(
+                f"category {category.label} has leaf-pair density 0.0000 at every event type "
+                f"and no defining constraint of its own to draw again"
+            )
+            records.append(record)
+            continue
+        best: tuple[tuple[int, float], dict[int, Constraint], dict[str, tuple]] | None = None
+        rounds = 0
+        while rounds < settings.density.max_tries:
+            rounds += 1
+            drawn = {
+                i: _sample_dense_constraint(
+                    sampler,
+                    constraint_label(labels[i]),
+                    density,
+                    settings.constraint_min_density,
+                    settings.density_tries,
+                )[0]
+                for i in defining
+            }
+            install(drawn)
+            alive = 0
+            distance = 0.0
+            for leaf in leaves:
+                result = retune(leaf)
+                alive += int(result.density > 0.0)
+                distance += settings.density.distance(result.density)
+            key = (alive, -distance)
+            if best is None or key > best[0]:
+                best = (key, drawn, {leaf.label: state_of(leaf) for leaf in leaves})
+            if alive == len(leaves):
+                break
+        assert best is not None
+        install(best[1])
+        for leaf in leaves:
+            restore(leaf, best[2][leaf.label])
+        record["rounds"] = rounds
+        record["alive"] = best[0][0]
+        if best[0][0] < len(leaves):
+            dead = len(leaves) - best[0][0]
+            warnings.append(
+                f"category {category.label} has leaf-pair density 0.0000 at {dead} of "
+                f"{len(leaves)} event types after {rounds} redraws of its defining constraints"
+            )
+        # every other event type that carries a drawn-again feature sees a new constraint
+        under = {leaf.label for leaf in leaves}
+        for other in event_tree.event_types:
+            if other.label in under or not any(other.values[i] == 1 for i in defining):
+                continue
+            constraints = tuner.base_constraints(other)
+            if other.label in own:
+                constraints.append(own[other.label])
+            value = density(constraints)
+            event_type_density[other.label] = value
+            if settings.density.distance(value) != 0.0:
+                retune(other)
+                record["retuned"].append(other.label)
+        records.append(record)
+    return records, warnings
 
 
 def _sample_dense_constraint(
@@ -698,6 +877,11 @@ def _sample_dense_constraint(
         f"constraint {label} has leaf-pair density {value:.4f}, below "
         f"event_types.binary.constraint_min_density {minimum} after {max_tries} tries"
     )
+
+
+CATEGORY_REDRAW_PART = "categories"
+"""The part of ``world:constraints`` the redraw of a wholly never-able category's defining
+constraints draws from (WM.135): ``world:constraints:categories``."""
 
 
 @dataclass(frozen=True)

@@ -5,8 +5,9 @@ the four part streams come after every existing stream and nothing else draws fr
 with ``rich_kinds: 0`` every output is byte-identical to the run without the block, and the base
 free features, the scalars, and the tree are the same with the parts on; the part properties and
 the counts keep their invariants (no part property without the part, a count positive exactly
-with the part, typical counts inherited down the tree where the parent has the part, exceptions
-one fewer and never below 1, at the configured rate within a sampling margin); the rules read part
+with the part, typical counts drawn where the part is a trait of the kind and inherited below,
+WM.136, exceptions one fewer and never below 1, at the configured rate within a sampling
+margin); the rules read part
 properties and count thresholds and their matrices agree with the instance table; and the outputs
 list them (``features.csv``, ``base.csv``, ``parts.csv``, ``rules.yaml``, ``summary.yaml``).
 """
@@ -14,6 +15,7 @@ list them (``features.csv``, ``base.csv``, ``parts.csv``, ``rules.yaml``, ``summ
 from __future__ import annotations
 
 import filecmp
+import itertools
 import math
 from pathlib import Path
 
@@ -34,6 +36,7 @@ from semantic_world.taxonomy.config import COUNT_TYPE, PART_PROPERTY_TYPE
 from semantic_world.taxonomy.expressions import Ge, Not, atom_key, parse_expression
 from semantic_world.taxonomy.rule_matrices import check_rule_agreement
 from semantic_world.taxonomy.rules import CountThreshold
+from semantic_world.taxonomy.tree import Category, Role
 
 REPO = Path(__file__).resolve().parents[2]
 DATA = REPO / "data" / "taxonomy"
@@ -255,18 +258,74 @@ def _check_invariants(result) -> None:
         assert np.all((with_part == expected) | (with_part == np.maximum(expected - 1, 1)))
         assert np.all(with_part >= 1)
         assert set(np.unique(typical)) <= set(features.count_values)
-    # the typical counts are inherited down the tree where the parent has the part
+    # the roles decide the typical counts (WM.136): a category inherits its parent's count
+    # exactly where the part was a trait of an ancestor's kind and is not a trait of its own
     for category in result.tree.categories:
         parent = category.parent
         if parent is None:
             continue
         for j, part in enumerate(rich):
-            if parent.values[part.position] == 1:
+            trait = _is_trait(result, category, part)
+            assert category.typical_from_trait[j] == (trait or parent.typical_from_trait[j])
+            if parent.typical_from_trait[j] and not trait:
                 assert category.typical[j] == parent.typical[j], (category.label, part.label)
     # a category's counts are its typical counts where it has the part, 0 elsewhere
     for category in result.tree.categories:
         has = category.values[[p.position for p in rich]] == 1
         assert np.array_equal(category.counts, np.where(has, category.typical, 0))
+
+
+def _is_trait(result, category: Category, part) -> bool:
+    """Whether a rich kind of part is a trait of the category's kind: its PART feature is
+    defining or characteristic at the category itself (a determined part has no role)."""
+    free = [f.label for f in result.features.free]
+    if part.label not in free:
+        return False
+    return category.roles[free.index(part.label)] in (Role.DEFINING_NEW, Role.CHARACTERISTIC)
+
+
+def test_sibling_categories_with_the_part_as_a_trait_can_differ_in_their_counts(large) -> None:
+    """WM.136: every category at which a rich kind of part is a trait of its kind draws its own
+    typical count, so two siblings that both have the part as a trait need not agree, where the
+    reading of stage d5a (the count fixed where the part first appears) made them agree."""
+    rich = large.features.rich_parts
+    pairs = differing = 0
+    for category in large.tree.categories:
+        for j, part in enumerate(rich):
+            traits = [c for c in category.children if _is_trait(large, c, part)]
+            for a, b in itertools.combinations(traits, 2):
+                pairs += 1
+                differing += int(a.typical[j] != b.typical[j])
+    assert pairs >= 30, pairs
+    # two independent draws among three equally weighted values agree with probability 1/3;
+    # the share that differs is near 2/3, and surely above a third
+    assert differing / pairs > 1 / 3, (differing, pairs)
+
+
+def test_a_count_drawn_at_a_trait_category_is_inherited_until_the_part_is_a_trait_again(
+    large,
+) -> None:
+    """A chain of categories under one at which the part is a trait shares that category's
+    count until a lower category has the part as a trait again, which replaces it (WM.136)."""
+    rich = large.features.rich_parts
+    replaced = inherited = 0
+    for leaf in large.tree.leaves:
+        for j, part in enumerate(rich):
+            chain = [leaf, *leaf.ancestors()]  # the leaf first, up to the superordinate
+            traits = [c for c in chain if _is_trait(large, c, part)]
+            if not traits:
+                assert not leaf.typical_from_trait[j]
+                continue
+            nearest = traits[0]
+            assert leaf.typical[j] == nearest.typical[j], (leaf.label, part.label)
+            for category in chain:
+                if category is nearest:
+                    break
+                assert category.typical[j] == nearest.typical[j]
+            if len(traits) > 1 and traits[1].typical[j] != nearest.typical[j]:
+                replaced += 1
+            inherited += 1
+    assert inherited > 0 and replaced > 0, (inherited, replaced)
 
 
 def test_the_tiny_parts_keep_the_invariants(tiny_parts) -> None:

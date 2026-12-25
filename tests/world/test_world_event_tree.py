@@ -112,7 +112,12 @@ def test_binary_defaults_match_the_specification() -> None:
     assert binary.comparison.window_probability == 0.3
     assert binary.comparison.cross_dimension_probability == 0.2
     assert binary.comparison.margin_quantiles == (0.1, 0.9)
-    assert binary.rules == config.taxonomy_config().rules.sampling
+    # the world's requirement draws take the taxonomy's sampling with the part weights of
+    # ``parts.requirement_weights`` as the base (WM.138); the default world has no parts, so the
+    # weights change nothing it draws
+    taxonomy_sampling = config.taxonomy_config().rules.sampling
+    assert binary.rules == config.parts.sampling_base(taxonomy_sampling)
+    assert binary.rules != taxonomy_sampling
     assert (binary.sampled_true, binary.sampled_false, binary.max_exact_pairs) == (
         1000,
         1000,

@@ -26,10 +26,21 @@ import polars as pl
 import pytest
 import yaml
 
+from semantic_world.taxonomy import generate as generate_taxonomy
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.taxonomy.rules import CountThreshold
-from semantic_world.world.config import config_from_mapping, load_config
-from semantic_world.world.constraints import RoleCount
+from semantic_world.taxonomy.tree import Role
+from semantic_world.world.config import (
+    DEFAULT_PART_REQUIREMENT_WEIGHT,
+    config_from_mapping,
+    load_config,
+)
+from semantic_world.world.constraints import (
+    CATEGORY_REDRAW_PART,
+    RoleCount,
+    constraint_label,
+    generate_relations,
+)
 from semantic_world.world.definition import (
     COUNT_KIND,
     COUNT_THRESHOLD_KIND,
@@ -91,6 +102,17 @@ def tiny() -> WorldResult:
     return define(load_config(DATA / "tiny.yaml"))
 
 
+FULL_WEIGHT = {"parts": {"requirement_weights": {"part_property": 1.0, "count": 1.0}}}
+"""The part weights of stage d5a, under which the tiny full world's draws read parts as often as
+any feature; the tests of the quota's idleness and of the count literals use them."""
+
+
+@pytest.fixture(scope="module")
+def tiny_full_heavy() -> WorldResult:
+    """The tiny full world with the part weights at 1, where the draws alone read parts."""
+    return _world("tiny_full", FULL_WEIGHT)
+
+
 def _count_literals(result: WorldResult) -> list[dict[str, Any]]:
     literals = result.definition.literals_record()
     return [lit for lit in literals if lit["kind"] == COUNT_THRESHOLD_KIND]
@@ -111,8 +133,69 @@ def test_the_parts_block_loads_and_defaults_to_no_quota() -> None:
     assert config_from_mapping(_mapping("tiny")).parts.requirement_rules == 0
     config = config_from_mapping(_mapping("tiny_full"))
     assert config.parts.requirement_rules == 2
-    assert config.resolved()["parts"] == {"requirement_rules": 2}
+    weight = DEFAULT_PART_REQUIREMENT_WEIGHT
+    weights = {"part_property": weight, "count": weight}
+    assert config.resolved()["parts"] == {"requirement_rules": 2, "requirement_weights": weights}
     assert config_from_mapping(config.resolved()).resolved() == config.resolved()
+
+
+def test_the_part_weights_of_the_requirement_draws_are_lower_than_a_features(tiny: WorldResult):
+    """WM.138: the part properties and the counts carry a lower default weight in the
+    requirement draws of the world's event types than the taxonomy's weight of 1 for any
+    feature; the three requirement samplings read it as their base, and the taxonomy's rules
+    keep their own weights."""
+    config = tiny.config
+    assert 0 < DEFAULT_PART_REQUIREMENT_WEIGHT < 1
+    for sampling in (
+        config.event_types.unary.rules,
+        config.event_types.binary.rules,
+        config.place_event_types.rules,
+    ):
+        assert sampling.part_property_weight == DEFAULT_PART_REQUIREMENT_WEIGHT
+        assert sampling.count_weight == DEFAULT_PART_REQUIREMENT_WEIGHT
+        assert sampling.input_type_weights["property"] == 1
+    taxonomy_sampling = config.taxonomy_run.rules.sampling
+    assert taxonomy_sampling.part_property_weight == 1 and taxonomy_sampling.count_weight == 1
+
+
+def test_the_part_weights_load_validate_and_yield_to_an_explicit_rules_weight() -> None:
+    data = _mapping("tiny_full")
+    data["parts"]["requirement_weights"] = {"part_property": 0.5}
+    config = config_from_mapping(data)
+    assert config.parts.requirement_weights == {
+        "part_property": 0.5,
+        "count": DEFAULT_PART_REQUIREMENT_WEIGHT,
+    }
+    assert config.event_types.unary.rules.part_property_weight == 0.5
+    assert config.event_types.binary.rules.count_weight == DEFAULT_PART_REQUIREMENT_WEIGHT
+    # a rules block's own entry overrides the base for that block alone
+    weights = {"property": 1, "part": 1, "part_property": 2.0}
+    data["event_types"]["unary"] = {"rules": {"input_type_weights": weights}}
+    config = config_from_mapping(data)
+    assert config.event_types.unary.rules.part_property_weight == 2.0
+    assert config.event_types.unary.rules.count_weight == DEFAULT_PART_REQUIREMENT_WEIGHT
+    assert config.event_types.binary.rules.part_property_weight == 0.5
+    assert config_from_mapping(config.resolved()).resolved() == config.resolved()
+    for bad in ({"part_property": -1}, {"scalar": 1}, {"part_property": "heavy"}):
+        data = _mapping("tiny_full")
+        data["parts"]["requirement_weights"] = bad
+        with pytest.raises(ConfigError) as error:
+            config_from_mapping(data)
+        assert "requirement_weights" in str(error.value)
+
+
+def test_with_part_weights_of_zero_no_requirement_reads_a_part() -> None:
+    """With both weights 0 the part properties and the counts leave the requirement pools, so
+    no requirement reads a part, and a positive quota, which could not be met, is refused."""
+    zero = {"part_property": 0, "count": 0}
+    world = _world("tiny_full", {"parts": {"requirement_rules": 0, "requirement_weights": zero}})
+    reading = world.stats["parts"]["requirements_reading_parts"]
+    assert reading["one_place"] + reading["two_place"] == 0
+    data = _mapping("tiny_full")
+    data["parts"]["requirement_weights"] = zero
+    with pytest.raises(ConfigError) as error:
+        config_from_mapping(data)
+    assert "requirement_weights" in str(error.value) and "requirement_rules" in str(error.value)
 
 
 def test_a_quota_needs_rich_kinds_of_part() -> None:
@@ -367,36 +450,62 @@ def test_the_quota_draws_requirements_again_until_they_read_a_part() -> None:
 
 
 def test_the_quota_leaves_the_requirements_alone_when_enough_read_a_part(
-    tiny_full: WorldResult,
+    tiny_full_heavy: WorldResult,
 ) -> None:
     """The quota reads the requirements as drawn and draws again only when fewer than the quota
-    read a part; the tiny full world's draws already meet the quota, so the world with the quota
-    at 0 is the same world, identity for identity."""
-    assert tiny_full.statics.part_quota == {
+    read a part; with the part weights at 1 the tiny full world's draws already meet the quota,
+    so the world with the quota at 0 is the same world, identity for identity."""
+    assert tiny_full_heavy.statics.part_quota == {
         "requirement_rules_added": 0,
         "requirement_rules_short": 0,
     }
-    off = _world("tiny_full", {"parts": {"requirement_rules": 0}})
+    off = _world("tiny_full", FULL_WEIGHT, {"parts": {"requirement_rules": 0}})
     assert off.statics.part_quota is None
-    assert off.rule_set_id == tiny_full.rule_set_id
-    assert off.definition.record() == tiny_full.definition.record()
+    assert off.rule_set_id == tiny_full_heavy.rule_set_id
+    assert off.definition.record() == tiny_full_heavy.definition.record()
     assert "quota" not in off.stats["parts"]
 
 
-def test_the_quota_keeps_the_other_requirements_and_the_taxonomy(tiny_full: WorldResult) -> None:
-    world = _world("tiny_full", {"parts": {"requirement_rules": 12}})
-    assert world.taxonomy.rules.records() == tiny_full.taxonomy.rules.records()
-    before = requirements_reading_parts(tiny_full.statics.unary, tiny_full.statics.relations)
+def test_the_quota_does_its_work_under_the_lower_part_weights(tiny_full: WorldResult) -> None:
+    """WM.138: at the default part weights the quota is met, and what it adds is counted; the
+    requirements it drew again read a part, and the others are the requirements drawn without
+    the quota."""
+    quota = tiny_full.statics.part_quota
+    assert quota is not None and quota["requirement_rules_short"] == 0
+    reading = requirements_reading_parts(tiny_full.statics.unary, tiny_full.statics.relations)
+    assert sum(reading.values()) >= tiny_full.config.parts.requirement_rules
+    off = _world("tiny_full", {"parts": {"requirement_rules": 0}})
+    before = requirements_reading_parts(off.statics.unary, off.statics.relations)
+    assert quota["requirement_rules_added"] == max(
+        0, tiny_full.config.parts.requirement_rules - sum(before.values())
+    )
+    changed = {
+        rule.output.label
+        for rule in tiny_full.statics.unary.requirement_rules
+        if rule.record() != off.statics.unary.rule_for(rule.output.label).record()
+    }
+    assert tiny_full.statics.relations is not None and off.statics.relations is not None
+    for label, constraint in tiny_full.statics.relations.own_constraints.items():
+        if off.statics.relations.own_constraints.get(label) != constraint:
+            changed.add(label)
+    assert len(changed) == quota["requirement_rules_added"]
+    assert all(reading[label] and not before[label] for label in changed)
+
+
+def test_the_quota_keeps_the_other_requirements_and_the_taxonomy(
+    tiny_full_heavy: WorldResult,
+) -> None:
+    world = _world("tiny_full", FULL_WEIGHT, {"parts": {"requirement_rules": 12}})
+    assert world.taxonomy.rules.records() == tiny_full_heavy.taxonomy.rules.records()
+    statics = tiny_full_heavy.statics
+    before = requirements_reading_parts(statics.unary, statics.relations)
     kept = {label for label, reads in before.items() if reads}
-    for rule in tiny_full.statics.unary.requirement_rules:
+    for rule in statics.unary.requirement_rules:
         if rule.output.label in kept:
             assert world.statics.unary.rule_for(rule.output.label).record() == rule.record()
-    assert tiny_full.statics.relations is not None and world.statics.relations is not None
-    assert (
-        world.statics.relations.feature_constraints
-        == tiny_full.statics.relations.feature_constraints
-    )
-    for label, constraint in tiny_full.statics.relations.own_constraints.items():
+    assert statics.relations is not None and world.statics.relations is not None
+    assert world.statics.relations.feature_constraints == statics.relations.feature_constraints
+    for label, constraint in statics.relations.own_constraints.items():
         if label in kept:
             assert world.statics.relations.own_constraints[label] == constraint
 
@@ -409,12 +518,129 @@ def test_the_default_full_world_meets_the_quota_on_every_seed(seed: int) -> None
     reading = block["requirements_reading_parts"]
     assert reading["one_place"] + reading["two_place"] >= world.config.parts.requirement_rules
     assert block["quota"]["requirement_rules_short"] == 0
-    # seeds 3 and 5 warn that a whole category of two-place event types has leaf-pair density
-    # 0 (the category's constraint reads a count threshold that few entities meet, and the
-    # density tuner's tries cannot mend a constraint the leaves share): a finding of stage d5a,
-    # open question 1 of its proposal file, not a failure of the quota
+    # WM.135: no category of two-place event types is wholly never able; where every event
+    # type of a category had leaf-pair density 0 after the tuner, the category's defining
+    # constraints were drawn again and some event type of it came alive
+    relations = world.statics.relations
+    assert relations is not None and relations.event_type_density is not None
+    for category in world.statics.event_tree.categories:
+        if not category.is_leaf:
+            assert any(relations.event_type_density[leaf.label] > 0 for leaf in category.leaves())
+    for record in relations.category_redraws:
+        assert record["alive"] >= 1, record
     for warning in world.warnings:
-        assert "leaf-pair density 0.0000" in warning, warning
+        assert "category" not in warning, warning
+
+
+# ---------------------------------------------------------------------------------------------
+# The redraw of a wholly never-able category (WM.135)
+# ---------------------------------------------------------------------------------------------
+
+
+def _relations(config, with_redraw: bool):
+    taxonomy = generate_taxonomy(config.taxonomy_config())
+    streams = WorldStreams(config.seed)
+    event_tree, relations = generate_relations(
+        config.event_types.binary,
+        taxonomy.config.scalars,
+        taxonomy.rules,
+        taxonomy.tree,
+        taxonomy.instances,
+        streams.constraints,
+        streams.event_tree,
+        streams.part("constraints", CATEGORY_REDRAW_PART) if with_redraw else None,
+    )
+    assert event_tree is not None and relations is not None
+    return relations
+
+
+def _config(name: str, *settings, seed: int | None = None):
+    data = _mapping(name)
+    for setting in settings:
+        _deep_update(data, json.loads(json.dumps(setting)))
+    if seed is not None:
+        data["seed"] = seed
+    return config_from_mapping(data, source=str(DATA / f"{name}.yaml"))
+
+
+def test_a_world_without_a_dead_category_reads_nothing_from_the_redraw_part() -> None:
+    """The part ``world:constraints:categories`` is read only when every event type of a
+    category has leaf-pair density 0 after the tuner; otherwise the build is the build without
+    it, so every earlier world keeps its identity."""
+    for name in ("tiny", "tiny_full"):
+        config = _config(name)
+        with_part = _relations(config, True)
+        without = _relations(config, False)
+        assert with_part.category_redraws == ()
+        assert with_part.records() == without.records()
+        assert with_part.relation_records() == without.relation_records()
+        assert with_part.event_type_density == without.event_type_density
+        assert with_part.warnings == without.warnings
+
+
+def test_a_dead_category_has_its_defining_constraints_drawn_again() -> None:
+    """At seed 22 of the tiny full world every event type of one category has leaf-pair density
+    0 after the tuner (the tuner cannot change a defining feature's constraint); the category's
+    own defining constraints are drawn again from the part, its event types tuned again, and
+    the other event types that carry a drawn-again feature see the new constraint. The redraw
+    is deterministic, and the world builds."""
+    config = _config("tiny_full", seed=22)
+    before = _relations(config, False)
+    after = _relations(config, True)
+    dead = [
+        c
+        for c in before.event_tree.categories
+        if not c.is_leaf and all(before.event_type_density[v.label] == 0.0 for v in c.leaves())
+    ]
+    assert dead, "the seed was chosen for a wholly never-able category"
+    assert [r["category"] for r in after.category_redraws] == [c.label for c in dead]
+    for record in after.category_redraws:
+        category = after.event_tree.tree[record["category"]]
+        assert record["event_types"] == [v.label for v in category.leaves()]
+        assert record["rounds"] >= 1 and record["alive"] == len(record["event_types"])
+        own_defining = [
+            after.event_tree.features.labels[i]
+            for i in np.flatnonzero(
+                (category.roles == Role.DEFINING_NEW) & (category.free_values == 1)
+            )
+        ]
+        assert record["constraints"] == [constraint_label(f) for f in own_defining]
+        for label in record["constraints"]:
+            assert after.constraint(label).record() != before.constraint(label).record()
+        for leaf in category.leaves():
+            assert after.event_type_density[leaf.label] > 0.0
+            assert after.event_type_tries[leaf.label] >= before.event_type_tries[leaf.label]
+        # the other constraints are the constraints of the build without the redraw
+        for constraint in before.constraints:
+            if constraint.label not in record["constraints"] and not constraint.label.startswith(
+                "CONSTRAINT.EVENTTYPE"
+            ):
+                assert after.constraint(constraint.label).record() == constraint.record()
+    assert not any("category" in w for w in after.warnings)
+    assert _relations(config, True).records() == after.records()
+    world = define(config)
+    assert world.stats["relations"]["category_redraws"] == len(after.category_redraws)
+    assert world.stats["relations"]["category_redraw_records"] == [
+        dict(r) for r in after.category_redraws
+    ]
+    check_definition(world.definition)
+
+
+def test_a_redraw_that_cannot_revive_every_event_type_keeps_its_best_round_and_warns() -> None:
+    """At seed 36 of the tiny full world with the part weights at 0.15, the redraw revives one
+    of a dead category's two event types in 200 rounds: the round with the most event types
+    alive stands, and the warning names the category and what is still dead."""
+    weights = {"parts": {"requirement_weights": {"part_property": 0.15, "count": 0.15}}}
+    config = _config("tiny_full", weights, seed=36)
+    relations = _relations(config, True)
+    records = relations.category_redraws
+    assert len(records) == 1 and records[0]["alive"] == 1 and records[0]["rounds"] == 200
+    [record] = records
+    alive = [v for v in record["event_types"] if relations.event_type_density[v] > 0.0]
+    assert len(alive) == 1
+    [warning] = [w for w in relations.warnings if w.startswith("category ")]
+    assert record["category"] in warning and "1 of 2 event types" in warning
+    assert "200 redraws" in warning
 
 
 # ---------------------------------------------------------------------------------------------
@@ -664,8 +890,8 @@ def _brute_force_projection(statics, event_type, unknown: str) -> np.ndarray:
     return out
 
 
-def test_projections_with_count_literals_match_brute_force(tiny_full: WorldResult) -> None:
-    statics = tiny_full.statics
+def test_projections_with_count_literals_match_brute_force(tiny_full_heavy: WorldResult) -> None:
+    statics = tiny_full_heavy.statics
     projections = statics.projections
     assert projections is not None and statics.relations is not None
     event_types = statics.event_tree.event_types
@@ -707,7 +933,7 @@ def test_projections_match_brute_force_when_a_rich_part_is_determined(tmp_path: 
     file.write_text(yaml.safe_dump(taxonomy), encoding="utf-8")
     found = False
     for seed in (2, 5):
-        world = _world("tiny_full", {"taxonomy": {"config": str(file)}}, seed=seed)
+        world = _world("tiny_full", FULL_WEIGHT, {"taxonomy": {"config": str(file)}}, seed=seed)
         statics = world.statics
         features = statics.taxonomy.rules.features
         determined = {p.label for p in features.rich_parts if not p.free}

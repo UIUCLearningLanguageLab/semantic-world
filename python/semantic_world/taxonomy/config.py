@@ -939,13 +939,14 @@ def _read_sampling(node: _Node, base: RuleSampling) -> RuleSampling:
 
 def _read_input_type_weights(node: _Node, base: RuleSampling) -> dict[str, float]:
     """``property`` and ``part`` weights, plus ``part_property``, ``count`` (stage d5), and
-    ``scalar`` weights that default to 1 when absent."""
+    ``scalar`` weights that take the base's value when absent (1 in the taxonomy's defaults;
+    the world's part weights of WM.138 in a requirement sampling block of the world)."""
     value = node.data.get("input_type_weights")
     if isinstance(value, dict):
         _check_renamed_keys(node.mapping("input_type_weights"))
     weights = node.weights("input_type_weights", base.input_type_weights, allowed=INPUT_TYPES)
     for name in (PART_PROPERTY_TYPE, COUNT_TYPE, "scalar"):
-        weights.setdefault(name, 1.0)
+        weights.setdefault(name, base.input_type_weights.get(name, 1.0))
     return {t: weights[t] for t in INPUT_TYPES}
 
 

@@ -22,6 +22,7 @@ from semantic_world.taxonomy.instances import Instances
 from semantic_world.taxonomy.rules import Rule, RuleSet
 from semantic_world.world.config import Config
 from semantic_world.world.constraints import (
+    CATEGORY_REDRAW_PART,
     Constraint,
     Relations,
     constraint_label,
@@ -97,6 +98,7 @@ def build_statics(
         taxonomy.instances,
         streams.constraints,
         streams.event_tree,
+        streams.part("constraints", CATEGORY_REDRAW_PART),
     )
     warnings: list[str] = []
     if explicit_constraints and relations is None:
@@ -246,6 +248,7 @@ def apply_part_quota(
             event_type_tries=relations.event_type_tries,
             outside_range=relations.outside_range,
             warnings=relations.warnings,
+            category_redraws=relations.category_redraws,
             explicit=relations.explicit,
         )
     return new_unary, new_relations, stats
@@ -321,6 +324,7 @@ def _with_own_constraints(
         event_type_tries=relations.event_type_tries,
         outside_range=relations.outside_range,
         warnings=relations.warnings,
+        category_redraws=relations.category_redraws,
         explicit=frozenset(explicit),
     )
 

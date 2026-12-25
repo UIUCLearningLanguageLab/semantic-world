@@ -412,6 +412,14 @@ def relation_stats(statics: StaticWorld) -> dict[str, Any] | None:
     if relations.event_type_density is not None:
         block["outside_density"] = len(relations.outside_range)
         block["outside_density_labels"] = list(relations.outside_range)
+        # the categories whose every event type had leaf-pair density 0 after the tuner and
+        # whose defining constraints were drawn again (WM.135), with the rounds and the event
+        # types alive after
+        block["category_redraws"] = len(relations.category_redraws)
+        block["category_redraw_records"] = [
+            {key: (list(value) if isinstance(value, list) else value) for key, value in r.items()}
+            for r in relations.category_redraws
+        ]
     return block
 
 

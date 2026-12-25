@@ -12,6 +12,7 @@ keys are errors, and every error names the file and the field.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,8 @@ import yaml
 
 from semantic_world.taxonomy.config import (
     _MISSING,
+    COUNT_TYPE,
+    PART_PROPERTY_TYPE,
     SEED_MAX,
     ConfigError,
     InheritanceConfig,
@@ -726,19 +729,48 @@ class EventTypesConfig:
         }
 
 
+DEFAULT_PART_REQUIREMENT_WEIGHT = 0.1
+"""The default weight of a part property, and of a count, in the requirement draws of the
+world's event types (Jon's ruling WM.138): lower than the taxonomy's weight of 1 for any
+feature, chosen by measurement over seeds 1 to 20 of the default full world so that about a
+quarter of its requirements read a part (``docs/proposals/2026-12-24-world-stage-d5-decisions.md``,
+"The part weights")."""
+
+
 @dataclass(frozen=True)
 class PartsConfig:
     """The ``parts`` block of a world configuration (stage d5 of ``docs/specs/WORLD_PHASE_D.md``,
     "Parts", WM.88): the quota of event types whose requirement reads a part property or a
-    count threshold, drawn from ``world:part_quota``. The specification's default is 2; the
+    count threshold, drawn from ``world:part_quota``, and the weights of the part properties and
+    the counts in the requirement draws (WM.138). The quota's specification default is 2; the
     code's default is 0 until stage d7 (WM.63's pattern), and ``tiny_full.yaml`` and
     ``default_full.yaml`` carry the specification's value. The quota needs a taxonomy with rich
-    kinds of part; without them it is an error when positive."""
+    kinds of part; without them it is an error when positive. The weights are the base of the
+    ``input_type_weights`` of ``event_types.unary.rules``, ``event_types.binary.rules``, and
+    ``place_event_types.rules``, whose own ``part_property`` and ``count`` entries override
+    them; the taxonomy's rules keep the taxonomy's weights. Without rich kinds nothing reads
+    them."""
 
     requirement_rules: int = 0
+    requirement_weights: dict[str, float] = dataclasses.field(
+        default_factory=lambda: {
+            PART_PROPERTY_TYPE: DEFAULT_PART_REQUIREMENT_WEIGHT,
+            COUNT_TYPE: DEFAULT_PART_REQUIREMENT_WEIGHT,
+        }
+    )
 
     def resolved(self) -> dict[str, Any]:
-        return {"requirement_rules": self.requirement_rules}
+        return {
+            "requirement_rules": self.requirement_rules,
+            "requirement_weights": dict(self.requirement_weights),
+        }
+
+    def sampling_base(self, sampling: RuleSampling) -> RuleSampling:
+        """The taxonomy's rule sampling with the part weights of this block in place of the
+        taxonomy's: the base a requirement sampling block of the world is read against."""
+        weights = dict(sampling.input_type_weights)
+        weights.update(self.requirement_weights)
+        return dataclasses.replace(sampling, input_type_weights=weights)
 
 
 @dataclass(frozen=True)
@@ -1064,8 +1096,10 @@ def _read_analysis(node: _Node) -> AnalysisConfig:
 
 def _read_parts(node: _Node, taxonomy_run: TaxonomyRunConfig) -> PartsConfig:
     """The ``parts`` block (stage d5): the quota ``requirement_rules``, which needs rich kinds
-    of part in the taxonomy."""
+    of part in the taxonomy, and the part weights ``requirement_weights`` of the requirement
+    draws (WM.138)."""
     quota = node.int("requirement_rules", 0, min=0)
+    weights = _read_part_weights(node)
     node.finish()
     if quota > 0 and not taxonomy_run.parts.on:
         raise node.error(
@@ -1073,7 +1107,31 @@ def _read_parts(node: _Node, taxonomy_run: TaxonomyRunConfig) -> PartsConfig:
             f"is {quota}, but the taxonomy configuration has no rich kind of part "
             f"(parts.rich_kinds); the quota needs part properties or counts to read",
         )
-    return PartsConfig(quota)
+    if quota > 0 and all(w == 0 for w in weights.values()):
+        raise node.error(
+            "requirement_weights",
+            f"are both 0, so no requirement can read a part, but requirement_rules is {quota}",
+        )
+    return PartsConfig(quota, weights)
+
+
+def _read_part_weights(node: _Node) -> dict[str, float]:
+    """``requirement_weights`` (WM.138): the weights ``part_property`` and ``count``,
+    non-negative, each the code's default when absent; both may be 0, which keeps every
+    requirement from reading a part."""
+    key = "requirement_weights"
+    allowed = (PART_PROPERTY_TYPE, COUNT_TYPE)
+    value = node.get(key, {})
+    if not isinstance(value, dict):
+        raise node.error(key, f"expected a mapping of weights, found {_describe(value)}")
+    inner = _Node(node.source, node.field(key), value)
+    for name in value:
+        if name not in allowed:
+            raise inner.error(name, f"unknown key; valid keys are: {', '.join(allowed)}")
+    default = DEFAULT_PART_REQUIREMENT_WEIGHT
+    return {
+        name: float(inner.check_number(name, value.get(name, default), min=0)) for name in allowed
+    }
 
 
 def _read_roles(node: _Node, key: str, default: dict[str, float]) -> dict[str, float]:
@@ -1151,10 +1209,10 @@ def _read_effects(node: _Node) -> EffectsConfig:
     )
 
 
-def _read_unary(node: _Node, taxonomy: TaxonomyRunConfig) -> UnaryConfig:
+def _read_unary(node: _Node, taxonomy: TaxonomyRunConfig, parts: PartsConfig) -> UnaryConfig:
     count = node.int("count", DEFAULT_UNARY_COUNT, min=0)
     rules_node = node.mapping("rules")
-    sampling = _read_sampling(rules_node, taxonomy.rules.sampling)
+    sampling = _read_sampling(rules_node, parts.sampling_base(taxonomy.rules.sampling))
     rules_node.finish()
     node.finish()
     if count:
@@ -1181,7 +1239,9 @@ def _check_requirement_pool(
         )
 
 
-def _read_binary(root: _Node, taxonomy: TaxonomyRunConfig) -> BinaryConfig | None:
+def _read_binary(
+    root: _Node, taxonomy: TaxonomyRunConfig, parts: PartsConfig
+) -> BinaryConfig | None:
     value = root.get("binary", {}, nullable=True)
     if value is None:
         return None
@@ -1232,7 +1292,7 @@ def _read_binary(root: _Node, taxonomy: TaxonomyRunConfig) -> BinaryConfig | Non
     )
     comparison_node.finish()
     rules_node = node.mapping("rules")
-    constraint_rules = _read_sampling(rules_node, taxonomy.rules.sampling)
+    constraint_rules = _read_sampling(rules_node, parts.sampling_base(taxonomy.rules.sampling))
     rules_node.finish()
     pairs = node.mapping("pairs")
     sampled_true = pairs.int("sampled_true", 1000, min=0)
@@ -1339,7 +1399,7 @@ def _read_space(node: _Node) -> SpaceConfig | None:
 
 
 def _read_place_event_types(
-    root: _Node, places: PlacesConfig | None, taxonomy: TaxonomyRunConfig
+    root: _Node, places: PlacesConfig | None, taxonomy: TaxonomyRunConfig, parts: PartsConfig
 ) -> PlaceEventTypesConfig | None:
     """The ``place_event_types`` block: the defaults when absent and the world has places; an
     error when given without places."""
@@ -1381,7 +1441,7 @@ def _read_place_event_types(
             "scalars in both the entity and the place taxonomy",
         )
     rules_node = node.mapping("rules")
-    sampling = _read_sampling(rules_node, taxonomy.rules.sampling)
+    sampling = _read_sampling(rules_node, parts.sampling_base(taxonomy.rules.sampling))
     rules_node.finish()
     band = node.get("density", list(DEFAULT_PLACE_DENSITY), nullable=True)
     if band is not None:
@@ -1411,9 +1471,11 @@ def _read_place_event_types(
     )
 
 
-def _read_event_types(node: _Node, taxonomy: TaxonomyRunConfig) -> EventTypesConfig:
-    unary = _read_unary(node.mapping("unary"), taxonomy)
-    binary = _read_binary(node, taxonomy)
+def _read_event_types(
+    node: _Node, taxonomy: TaxonomyRunConfig, parts: PartsConfig
+) -> EventTypesConfig:
+    unary = _read_unary(node.mapping("unary"), taxonomy, parts)
+    binary = _read_binary(node, taxonomy, parts)
     preconditions = _read_preconditions(node.mapping("preconditions"))
     effects = _read_effects(node.mapping("effects"))
     event_file = node.string("event_file", None, nullable=True)
@@ -1440,12 +1502,14 @@ def config_from_mapping(data: Any, *, source: str = "<mapping>", seed: int | Non
     )
     fluents = _read_fluents(root.mapping("fluents"))
     numeric = _read_numeric_fluents(root.mapping("numeric_fluents"))
-    event_types = _read_event_types(root.mapping("event_types"), taxonomy_run)
+    # the parts block is read before the event types, whose requirement samplings take the
+    # part weights of WM.138 as their base
+    parts = _read_parts(root.mapping("parts"), taxonomy_run)
+    event_types = _read_event_types(root.mapping("event_types"), taxonomy_run, parts)
     places = _read_places(root, source, master_seed)
-    place_event_types = _read_place_event_types(root, places, taxonomy_run)
+    place_event_types = _read_place_event_types(root, places, taxonomy_run, parts)
     pair_fluents = _read_pair_fluents(root.mapping("pair_fluents"), fluents, places is not None)
     analysis = _read_analysis(root.mapping("analysis"))
-    parts = _read_parts(root.mapping("parts"), taxonomy_run)
     root.finish()
     return Config(
         name,
