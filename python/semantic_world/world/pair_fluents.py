@@ -58,6 +58,9 @@ pair fluents as stage d3a did."""
 CARRIERS = ("first", "second")
 CARRY_KEY = "carry"
 ATTACHMENT_KEY = "attachment"
+ACYCLIC_KEY = "acyclic"
+"""The key of the acyclic profile in a pair fluent's symbol record (stage d6), written only
+when true."""
 """The key of the symbol record that marks the attachment pair fluent (stage d5b, WM.84),
 written only when true."""
 """The key of the carry mode in a pair fluent's symbol record: ``{"mode": ..., "carrier": ...}``,
@@ -143,6 +146,15 @@ class PairFluent:
     attachment pair fluent: the quota ``parts.attachment`` makes one from ``world:part_quota``,
     or an event file marks one (``attachment: true``). Written to the symbol record only when
     true, so that the record of every other pair fluent is the record stage d3b wrote."""
+    acyclic: bool = False
+    """Whether no chain of pairs may lead from an entity back to itself (stage d6, WM.81): the
+    declared acyclic profile, drawn at ``pair_fluents.acyclic_share`` from ``world:acyclic``
+    over the pair fluents between entities that are not symmetric, or given by an event file's
+    ``acyclic: true``; every carrying pair fluent is acyclic, the attachment included (set here
+    when the carry mode is). An acyclic pair fluent has its chain fact ``CHAIN.PAIRFL.k``, and
+    an add of ``PAIRFL.k(x, y)`` gains the compiled literal ``NOT CHAIN.PAIRFL.k(y, x)``
+    (origin ``acyclic``). Never on a symmetric pair fluent (a pair and its reverse are a loop)
+    nor on a location fluent. Written to the symbol record only when true."""
 
     def __post_init__(self) -> None:
         if self.attachment:
@@ -152,6 +164,8 @@ class PairFluent:
         if self.symmetry not in SYMMETRIES:
             raise WorldError(f"{self.label}: unknown symmetry {self.symmetry!r}")
         if self.carry is not None:
+            # stage d6: a carrying pair fluent is acyclic (WM.85), whatever the draw said
+            object.__setattr__(self, "acyclic", True)
             if self.carry not in (CARRY_ALWAYS, CARRY_CONDITIONAL):
                 raise WorldError(
                     f"{self.label}: unknown carry mode {self.carry!r}; a carrying pair fluent is "
@@ -227,6 +241,13 @@ class PairFluent:
                 f"{self.label}: a symmetric pair fluent is backward functional exactly when it "
                 f"is functional (its columns are its rows); say functional"
             )
+        if self.acyclic and self.symmetric:
+            raise WorldError(
+                f"{self.label}: a symmetric pair fluent is never acyclic (a pair and its reverse "
+                f"are a loop)"
+            )
+        if self.acyclic and self.total:
+            raise WorldError(f"{self.label}: a location fluent is never acyclic")
         if self.total:
             if self.symmetry != "general" or not self.functional:
                 raise WorldError(
@@ -264,15 +285,6 @@ class PairFluent:
     def carrier_first(self) -> bool:
         """Whether the first argument carries the second (a carrying pair fluent)."""
         return self.carrier == "first"
-
-    @property
-    def acyclic(self) -> bool:
-        """Whether the pair fluent's pairs may form no cycle (stage d3b): the carrying pair
-        fluents, whose chains carrying follows (WM.85). Stage d6 adds the declared acyclic
-        profile; until then the carrying pair fluents are the acyclic ones, and the initial
-        pairs alone are drawn acyclic (the runtime's traversal of a carry group is safe on a
-        cycle, and no add is blocked for closing one until stage d6)."""
-        return self.carry is not None
 
     @property
     def carry_mode(self) -> str:
@@ -337,6 +349,9 @@ class PairFluent:
         if self.attachment:
             # the attachment pair fluent (stage d5b) is marked; every other record is as before
             record[ATTACHMENT_KEY] = True
+        if self.acyclic:
+            # the acyclic profile (stage d6), written on the carrying pair fluents too
+            record[ACYCLIC_KEY] = True
         record["total"] = self.total
         record["initial_rate"] = None if self.initial_rate is None else float(self.initial_rate)
         return record
@@ -379,6 +394,7 @@ class PairFluent:
             carrier,
             condition,
             bool(data.get(ATTACHMENT_KEY, False)),
+            bool(data.get(ACYCLIC_KEY, False)),
         )
 
 
@@ -521,6 +537,15 @@ def profile_violations(fluent: PairFluent, matrix: np.ndarray) -> list[str]:
                 f"{fluent.label} is backward functional, but the column of entity "
                 f"{int(over[0])} holds {int(counts[over[0]])} pairs"
             )
+    if fluent.acyclic and not fluent.toward_other_sort and m.any():
+        # stage d6: no chain of pairs leads from an entity back to itself; the loop is located
+        # only when the closure has a true diagonal
+        on_loop = np.flatnonzero(np.diagonal(transitive_closure(m)))
+        if on_loop.size:
+            found.append(
+                f"{fluent.label} is acyclic, but a chain of pairs leads from entity "
+                f"{int(on_loop[0])} back to itself"
+            )
     return found
 
 
@@ -544,8 +569,9 @@ def draw_initial_pairs(
     candidate partner outside them is left out, an ordered pair outside them gets no draw, a
     symmetric pair needs both directions allowed, and an asymmetric pair with one direction
     allowed takes that direction without the direction draw. An acyclic pair fluent (stage
-    d3b: the carrying ones) draws no pair that closes a loop: a candidate partner from which
-    the entity is already reachable is left out, as a candidate outside the allowed pairs is."""
+    d3b: the carrying ones; stage d6: the declared profile) draws no pair that closes a loop: a
+    candidate partner from which the entity is already reachable is left out, as a candidate
+    outside the allowed pairs is."""
     if fluent.total:
         raise WorldError(
             f"{fluent.label} is a location fluent; its initial pairs are the initial places"
@@ -612,6 +638,32 @@ def draw_initial_pairs(
                 else:
                     matrix[y, x] = True
     return matrix
+
+
+def transitive_closure(matrix: np.ndarray) -> np.ndarray:
+    """The transitive closure of a Boolean pair matrix (stage d6): ``closure[x, y]`` when one or
+    more pairs lead from ``x`` to ``y``; the chain fact ``CHAIN.PAIRFL.k`` of an acyclic pair
+    fluent, and the loop check of its profile (a true diagonal). By repeated Boolean squaring
+    over the entities that hold a pair at all (an entity with an empty row and an empty column
+    is on no chain), about log2 of the longest chain's length rounds of one floating-point
+    matrix product each: the runtime computes the closure once per state, so the product runs
+    on the pair fluent's few active entities, not on every entity of the world."""
+    pairs = np.asarray(matrix, dtype=bool)
+    if pairs.ndim != 2 or pairs.shape[0] != pairs.shape[1]:
+        raise WorldError(f"the closure needs a square matrix, got {pairs.shape}")
+    closure = np.zeros(pairs.shape, dtype=bool)
+    active = np.flatnonzero(pairs.any(axis=1) | pairs.any(axis=0))
+    if active.size == 0:
+        return closure
+    reach = pairs[np.ix_(active, active)]
+    while True:
+        product = reach.astype(np.float64) @ reach.astype(np.float64)
+        step = reach | (product > 0.5)
+        if np.array_equal(step, reach):
+            break
+        reach = step
+    closure[np.ix_(active, active)] = reach
+    return closure
 
 
 def _reaches(matrix: np.ndarray, start: int, goal: int) -> bool:
@@ -712,10 +764,19 @@ def generate_pair_fluents(
     # the draws, as for the other three.
     backward_rate = getattr(config, "backward_functional_rate", 0.0)
     rng_d = streams.pair_fluents_d
+    # The acyclic profiles (stage d6, WM.81) come from world:acyclic, the last of the phase (d)
+    # streams, one draw per pair fluent that is not symmetric, in label order, at
+    # pair_fluents.acyclic_share; an event file's entry replaces the drawn value, and a
+    # carrying pair fluent (drawn later) is acyclic whatever this draw said.
+    acyclic_share = getattr(config, "acyclic_share", 0.0)
+    rng_a = streams.acyclic
     for index, (label, symmetry, functional, rate) in enumerate(drawn, start=1):
         backward = False
         if backward_rate > 0 and symmetry != "symmetric":
             backward = bool(rng_d.random() < backward_rate)
+        acyclic = False
+        if acyclic_share > 0 and symmetry != "symmetric":
+            acyclic = bool(rng_a.random() < acyclic_share)
         override = overrides.get(label)
         if override is not None:
             if override.symmetry is not None:
@@ -732,10 +793,21 @@ def generate_pair_fluents(
             functional = bool(entry["functional"])
             rate = float(entry["initial_rate"])
             backward = bool(entry.get("backward_functional", False))
+            acyclic = bool(entry.get("acyclic", False))
         if backward and symmetry == "symmetric":
             backward = False  # an override made it symmetric: functional covers the columns
+        if acyclic and symmetry == "symmetric":
+            acyclic = False  # an override made it symmetric: never acyclic
         fluents.append(
-            PairFluent(label, index, symmetry, functional, rate, backward_functional=backward)
+            PairFluent(
+                label,
+                index,
+                symmetry,
+                functional,
+                rate,
+                backward_functional=backward,
+                acyclic=acyclic,
+            )
         )
     rng = streams.pair_initial
     initial = tuple(draw_initial_pairs(fluent, entity_count, rng) for fluent in fluents)
@@ -834,6 +906,7 @@ def matrices_from_rows(
 
 
 __all__ = [
+    "ACYCLIC_KEY",
     "ATTACHMENT_KEY",
     "EMPTY",
     "INITIAL_PAIRS_COLUMNS",
@@ -854,4 +927,5 @@ __all__ = [
     "pair_label",
     "pair_rows",
     "profile_violations",
+    "transitive_closure",
 ]

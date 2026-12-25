@@ -63,6 +63,7 @@ from semantic_world.world.definition import (
 from semantic_world.world.dynamics import (
     CARRY_CONDITION_ROLES,
     CARRY_ROLES,
+    COMPUTED_CHAIN,
     COMPUTED_PARTNERS,
     COMPUTED_VIA,
     COMPUTED_WITH,
@@ -85,7 +86,12 @@ from semantic_world.world.errors import (
 from semantic_world.world.links import SCOPE, link_violations
 from semantic_world.world.matrices import AgreementReport, check_agreement
 from semantic_world.world.numeric import clamp
-from semantic_world.world.pair_fluents import matrices_from_rows, pair_rows, profile_violations
+from semantic_world.world.pair_fluents import (
+    matrices_from_rows,
+    pair_rows,
+    profile_violations,
+    transitive_closure,
+)
 from semantic_world.world.places import EVERYPLACE
 from semantic_world.world.sorts import ENTITY_SORT, PLACE_SORT
 
@@ -632,12 +638,18 @@ def computed_literal_holds(
     per role), positively: ``PARTNERS.PAIRFL.k.R(x, y)`` when some partner of ``x`` stands in
     ``R`` to some partner of ``y``; ``SOME.PAIRFL.k.WITH.F(x)`` when some partner in the row of
     ``x`` has ``F`` (``SOMEOF``: in its column); ``VIA.PAIRFL.k.R(x, y)`` when some partner in
-    the row of ``x`` stands in ``R`` to ``y`` (``VIAOF``: in its column)."""
+    the row of ``x`` stands in ``R`` to ``y`` (``VIAOF``: in its column); ``CHAIN.PAIRFL.k(x,
+    y)`` (stage d6) when one or more pairs lead from ``x`` to ``y``, read from the transitive
+    closure of the pair fluent's matrix, computed once per state (``chain_closure``)."""
     assert lit.fact is not None
     fact = definition.computed_fact(lit.fact)
     fluent = definition.pair_fluent(fact.pair_fluent)
     matrix = np.asarray(state.pairs[definition.pair_index(fact.pair_fluent)], dtype=bool)
     first = array[:, roles.index(lit.first)]
+    if lit.kind == COMPUTED_CHAIN:
+        assert lit.second is not None
+        second = array[:, roles.index(lit.second)]
+        return chain_closure(definition, state, fact.pair_fluent)[first, second]
     read = matrix if fact.forward else matrix.T
     rows = read[first]  # (bindings, partners)
     if lit.kind == COMPUTED_WITH:
@@ -652,6 +664,21 @@ def computed_literal_holds(
     assert lit.kind == COMPUTED_PARTNERS
     related = rows.astype(np.int64) @ relation.astype(np.int64)  # (bindings, partners of y)
     return ((related > 0) & read[second]).any(axis=1)
+
+
+def chain_closure(definition: RuntimeDefinition, state: State, pair_fluent: str) -> np.ndarray:
+    """The transitive closure of a pair fluent's matrix in ``state`` (stage d6): the chain fact
+    ``CHAIN.PAIRFL.k`` over every ordered pair. Cached per state object and pair fluent in the
+    definition's cache, since the runtime reads one state many times in a step (every event
+    type's legal bindings); a new state computes it afresh."""
+    key = ("chain", pair_fluent)
+    cached = definition.cache.get(key)
+    if cached is not None and cached[0] is state:
+        return cached[1]
+    matrix = np.asarray(state.pairs[definition.pair_index(pair_fluent)], dtype=bool)
+    closure = transitive_closure(matrix)
+    definition.cache[key] = (state, closure)
+    return closure
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1264,7 +1291,15 @@ when two keys share a fact."""
 ROW = "row"
 COLUMN = "column"
 PLACE_COLUMN = "place_column"
+ALL = "all"
+"""The tag of the key ``(ALL, fluent, -1)``: every pair of a pair fluent, what a chain literal
+reads (stage d6)."""
 _TAGS = (ROW, COLUMN, PLACE_COLUMN)
+
+
+def _fluent_of(key: Key) -> str:
+    """The pair fluent a pair key is about: the tag's second element, or a pair key's first."""
+    return key[1] if key[0] in _TAGS or key[0] == ALL else key[0]
 
 
 def overlaps(a: Key, b: Key) -> bool:
@@ -1273,11 +1308,14 @@ def overlaps(a: Key, b: Key) -> bool:
     one pair fluent of two different entities (they share the pair from the one to the other);
     and a row and a place's column of one location fluent (they share the pair from the entity
     to the place). Two different rows, or two different columns, share nothing, and a base
-    fluent shares nothing with a pair."""
+    fluent shares nothing with a pair. The key of every pair of a pair fluent (stage d6, what a
+    chain literal reads) shares a fact with every key of that pair fluent."""
     if a == b:
         return True
     if len(a) != 3 or len(b) != 3:
         return False
+    if a[0] == ALL or b[0] == ALL:
+        return _fluent_of(a) == _fluent_of(b)
     if a[0] in _TAGS:
         if b[0] in _TAGS:
             if a[0] == b[0] or a[1] != b[1]:
@@ -1376,8 +1414,8 @@ def _pair_reads(
 ) -> list[Key]:
     """The ordered pairs a pair literal reads, every pair of a row or a column counted: the pair
     (both directions for a symmetric pair fluent), the row of the role (``SOME``), the column
-    (``SOMEOF``; a place's column on a location fluent, stage c3a), or the rows of both roles
-    (``SAME``)."""
+    (``SOMEOF``; a place's column on a location fluent, stage c3a), the rows of both roles
+    (``SAME``), or every pair of the pair fluent (a chain, stage d6)."""
     fluent = definition.pair_fluent(lit.pair_fluent)
     first = binding[roles.index(lit.first)]
     if lit.kind == PAIR_KIND:
@@ -1400,6 +1438,9 @@ def _pair_reads(
         # a forward computed literal of stage d2 reads the row of its first role; the static
         # feature or relation it also reads is never written
         return _row_keys(definition, fluent.label, first)
+    if lit.kind == COMPUTED_CHAIN:
+        # a chain literal (stage d6) reads every pair of its pair fluent
+        return [(ALL, fluent.label, -1)]
     assert lit.second is not None and lit.kind in (PAIR_SAME, COMPUTED_PARTNERS)
     second = binding[roles.index(lit.second)]
     return _row_keys(definition, fluent.label, first) + _row_keys(definition, fluent.label, second)
@@ -1594,6 +1635,8 @@ def _fact(definition: RuntimeDefinition, key: Key) -> str:
             return f"the column of {labels[key[2]]} on {key[1]}"
         if key[0] == PLACE_COLUMN:
             return f"the column of {definition.place_labels[key[2]]} on {key[1]}"
+        if key[0] == ALL:
+            return f"every pair of {key[1]}"
         second = definition.labels_of(definition.pair_fluent(key[0]).targets_sort)[key[2]]
         return f"{key[0]} between {labels[key[1]]} and {second}"
     return f"{key[1]} of {labels[key[0]]}"

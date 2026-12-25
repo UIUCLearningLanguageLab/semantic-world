@@ -65,6 +65,7 @@ from semantic_world.world.attachment import (
 from semantic_world.world.computed import (
     ADJACENT,
     ComputedFact,
+    chain_label,
     parse_label,
     partners_label,
     relation_symmetric,
@@ -85,6 +86,8 @@ from semantic_world.world.config import (
 )
 from semantic_world.world.constraints import Constraint
 from semantic_world.world.dynamics import (
+    ACYCLIC_ORIGIN,
+    COMPUTED_CHAIN,
     COMPUTED_PARTNERS,
     COMPUTED_VIA,
     LINK_ORIGIN,
@@ -465,6 +468,16 @@ def pair_literal_names(literal: PairLiteral, fluent: PairFluent) -> set[tuple]:
             ("row", fluent.label, literal.first),
             ("row", fluent.label, literal.second),
         }
+    if literal.kind == COMPUTED_CHAIN:
+        # stage d6: a chain reads every pair of its pair fluent, so it names the rows and the
+        # columns of both roles (every pair a literal over the two roles could name)
+        return {
+            pair_literal_key(literal, fluent),
+            ("row", fluent.label, literal.first),
+            ("row", fluent.label, literal.second),
+            ("column", fluent.label, literal.first),
+            ("column", fluent.label, literal.second),
+        }
     if literal.computed:
         read = PairLiteral(
             PAIR_SOMEOF if literal.backward else PAIR_SOME, fluent.label, literal.first, None, True
@@ -488,8 +501,10 @@ def compiled_literals(
     """The compiled precondition literals (F4) of an add effect: ``NOT PAIRFL.k(second,
     first)`` for an asymmetric pair fluent, ``NOT SOME.PAIRFL.k(first)`` for a functional one,
     and ``NOT SOME.PAIRFL.k(second)`` too for a symmetric functional one, and (stage d2, WM.80)
-    ``NOT SOMEOF.PAIRFL.k(second)`` for a backward functional one; none for a delete or
-    for a general pair fluent that is not functional. Each carries the origin ``profile``. An
+    ``NOT SOMEOF.PAIRFL.k(second)`` for a backward functional one; and (stage d6, WM.81) ``NOT
+    CHAIN.PAIRFL.k(second, first)`` for an acyclic one, with the origin ``acyclic``, so that no
+    add closes a loop; none for a delete or for a general pair fluent that is neither
+    functional nor acyclic. The profile literals carry the origin ``profile``. An
     add on a location fluent (a move, stage c3a) gets ``NOT PAIRFL.k(first, second)`` with the
     origin ``move`` instead (WM.53): an entity never moves to where it is, and the total
     functional replacement keeps the profile without a ``SOME`` literal. With ``links`` (stage
@@ -529,6 +544,19 @@ def _profile_literals(effect: Effect, fluent: PairFluent) -> list[PairLiteral]:
         found.append(
             PairLiteral(PAIR_SOMEOF, fluent.label, effect.second, None, False, PROFILE_ORIGIN)
         )
+    if fluent.acyclic:
+        # stage d6: no chain already leads from the second argument back to the first
+        found.append(
+            PairLiteral(
+                COMPUTED_CHAIN,
+                fluent.label,
+                effect.second,
+                effect.role,
+                False,
+                ACYCLIC_ORIGIN,
+                chain_label(fluent.label),
+            )
+        )
     return found
 
 
@@ -549,14 +577,18 @@ def pair_literal_achievable(
 
     A computed literal (stage d2) is achievable on its pair side here: a positive one when the
     row (forward) or the column (backward) it reads can hold a pair, as ``SOME`` or ``SOMEOF``
-    of its first role can (``PARTNERS``: of both roles); a negative one always, since the read
-    row or column can be empty, or hold partners without the feature or the relation. Its
+    of its first role can (``PARTNERS``: of both roles; a chain, stage d6: when any pair of
+    the pair fluent can hold); a negative one always, since the read row or column can be
+    empty, or hold partners without the feature or the relation. Its
     static side (a feature some individual has and some lacks, a relation between some two
     individuals) is the pool's check (``computed_literals.ComputedPool``) when it is drawn or
     read from an event file."""
     if literal.computed:
         if not literal.value:
             return True
+        if literal.kind == COMPUTED_CHAIN:
+            # stage d6: a chain holds when some pair does (one pair is a chain)
+            return fluent.rate > 0.0 or fluent.label in adds
         if literal.kind == COMPUTED_PARTNERS:
             assert literal.second is not None
             return all(
@@ -651,9 +683,13 @@ def fixed_pair_literals(
     nothing beyond themselves. The literal's own key is included with its value. A positive
     computed literal (stage d2) fixes what it reads true: ``SOME.PAIRFL.k(x)`` (forward) or
     ``SOMEOF.PAIRFL.k(x)`` (backward) for ``WITH`` and ``VIA``, and ``SOME`` of both roles for
-    ``PARTNERS``; a negative one fixes nothing beyond itself. What the other literals fix about
-    a computed literal (``NOT SOME.PAIRFL.k(x)`` makes every computed literal reading the row of
-    ``x`` false) is ``fixed_value_of``'s."""
+    ``PARTNERS``; a negative one fixes nothing beyond itself. On an acyclic pair fluent (stage
+    d6) ``PAIRFL.k(x, y)`` fixes ``CHAIN.PAIRFL.k(x, y)`` true and ``CHAIN.PAIRFL.k(y, x)``
+    false, a positive ``CHAIN.PAIRFL.k(x, y)`` fixes ``SOME.PAIRFL.k(x)``, ``SOMEOF.PAIRFL.k(y)``
+    true and ``PAIRFL.k(y, x)``, ``CHAIN.PAIRFL.k(y, x)`` false, and ``NOT CHAIN.PAIRFL.k(x,
+    y)`` fixes ``PAIRFL.k(x, y)`` false. What the other literals fix about a computed literal
+    (``NOT SOME.PAIRFL.k(x)`` makes every computed literal reading the row of ``x`` false) is
+    ``fixed_value_of``'s."""
     fixed: dict[tuple, bool] = {}
     for lit in precondition:
         if not isinstance(lit, PairLiteral) or lit.pair_fluent not in pair_fluents:
@@ -661,6 +697,7 @@ def fixed_pair_literals(
         fluent = pair_fluents[lit.pair_fluent]
         implied: list[tuple[str, str, str | None, bool]] = []
         x, y = lit.first, lit.second
+        chains: list[tuple[str, str, bool]] = []
         if lit.kind == PAIR_KIND and lit.value:
             assert y is not None
             implied += [(PAIR_SOME, x, None, True), (PAIR_SOMEOF, y, None, True)]
@@ -670,6 +707,19 @@ def fixed_pair_literals(
                 implied.append((PAIR_KIND, y, x, False))
             if fluent.functional:
                 implied.append((PAIR_SAME, x, y, False))
+            if fluent.acyclic:
+                chains += [(x, y, True), (y, x, False)]
+        elif lit.kind == COMPUTED_CHAIN:
+            assert y is not None
+            if lit.value:
+                implied += [
+                    (PAIR_SOME, x, None, True),
+                    (PAIR_SOMEOF, y, None, True),
+                    (PAIR_KIND, y, x, False),
+                ]
+                chains.append((y, x, False))
+            else:
+                implied.append((PAIR_KIND, x, y, False))
         elif lit.kind in (PAIR_SOME, PAIR_SOMEOF) and not lit.value:
             other = _other_role(roles, x)
             if other is not None:
@@ -697,6 +747,11 @@ def fixed_pair_literals(
         for kind, first, second, value in implied:
             literal = PairLiteral(kind, fluent.label, first, second, value)
             fixed[pair_literal_key(literal, fluent)] = value
+        for first, second, value in chains:
+            literal = PairLiteral(
+                COMPUTED_CHAIN, fluent.label, first, second, value, None, chain_label(fluent.label)
+            )
+            fixed[pair_literal_key(literal, fluent)] = value
     return fixed
 
 
@@ -710,14 +765,19 @@ def fixed_value_of(
     ``PARTNERS``), when ``VIA.PAIRFL.k.R(x, y)`` reads a functional row fixed to ``y`` itself
     (``PAIRFL.k(x, y)`` true: the one partner is ``y``, and the relations are irreflexive), or
     when ``PARTNERS.PAIRFL.k.R(x, y)`` reads two rows fixed to one partner (``SAME.PAIRFL.k(x,
-    y)`` true)."""
+    y)`` true); for a chain (stage d6) false when the row of ``x`` or the column of ``y`` is
+    fixed empty."""
     key = pair_literal_key(literal, fluent)
     if key in fixed:
         return fixed[key]
     if not literal.computed:
         return None
     x, y = literal.first, literal.second
-    if literal.kind == COMPUTED_PARTNERS:
+    if literal.kind == COMPUTED_CHAIN:
+        # stage d6: no chain from x to y when x's row or y's column is fixed empty
+        assert y is not None
+        reads = [("row", fluent.label, x), ("column", fluent.label, y)]
+    elif literal.kind == COMPUTED_PARTNERS:
         assert y is not None
         reads = [("row", fluent.label, x), ("row", fluent.label, y)]
         if fixed.get(("same", fluent.label, frozenset((x, y)))) is True:
@@ -950,16 +1010,27 @@ def _effect_slot(effect: Effect, pair_fluents: PairFluents | None = None) -> tup
     return (effect.role, effect.fluent)
 
 
+def _profile_word(fluent: PairFluent) -> str:
+    """The part of a pair fluent's profile that keeps its adds unconditional, for a message."""
+    if fluent.asymmetric:
+        return "asymmetric"
+    if fluent.functional:
+        return "functional"
+    if fluent.backward_functional:
+        return "backward functional"
+    return "acyclic"
+
+
 def keeps_no_condition(effect: Effect, pair_fluents: PairFluents) -> bool:
-    """An add on an asymmetric, functional, or backward functional pair fluent keeps no
-    condition (F4): its compiled literals would not be a plain precondition, so the generator
-    never draws one for it. An add on a linked pair fluent may keep one (Jon's ruling WM.116,
-    the stage d3a follow-up): the link's literal stays in the precondition, where the roles are
-    bound, whether or not the add happens."""
+    """An add on an asymmetric, functional, backward functional, or (stage d6) acyclic pair
+    fluent keeps no condition (F4): its compiled literals would not be a plain precondition, so
+    the generator never draws one for it. An add on a linked pair fluent may keep one (Jon's
+    ruling WM.116, the stage d3a follow-up): the link's literal stays in the precondition, where
+    the roles are bound, whether or not the add happens."""
     if not effect.pair or not effect.value or effect.fluent not in pair_fluents:
         return False
     fluent = pair_fluents[effect.fluent]
-    return fluent.asymmetric or fluent.functional or fluent.backward_functional
+    return fluent.asymmetric or fluent.functional or fluent.backward_functional or fluent.acyclic
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2308,8 +2379,9 @@ class _Dynamics:
         seen: dict[tuple, bool | float],
     ) -> None:
         """A pair effect of an explicit entry: a known pair fluent, roles of the event type, no
-        delete on a total pair fluent, no conditional add on an asymmetric or functional pair
-        fluent (its compiled literals would not be a plain precondition, F4), and no second
+        delete on a total pair fluent, no conditional add on an asymmetric, functional, or
+        acyclic pair fluent (its compiled literals would not be a plain precondition, F4), and
+        no second
         effect on the same pair (both directions of a symmetric one)."""
         if effect.fluent not in self.pair_fluents:
             raise ConfigError(
@@ -2341,10 +2413,10 @@ class _Dynamics:
             raise ConfigError(
                 source,
                 where,
-                f"{effect.text} is a conditional add on the "
-                f"{'asymmetric' if fluent.asymmetric else 'functional'} pair fluent "
+                f"{effect.text} is a conditional add on the {_profile_word(fluent)} pair fluent "
                 f"{fluent.label}; its compiled literals would not be a plain precondition, so a "
-                f"conditional add needs a general pair fluent that is not functional",
+                f"conditional add needs a general pair fluent that is neither functional nor "
+                f"acyclic",
             )
         key = pair_effect_key(effect, fluent)
         if key in seen:
@@ -4255,8 +4327,8 @@ def _check_pair_effect(
     """The invariants of a pair effect (stage c2a): a known pair fluent, roles of the event
     type, no delete on a total pair fluent, no second effect on the same pair (both directions
     of a symmetric one), no add whose precondition requires the pair and no delete whose
-    precondition requires its absence, no conditional add on an asymmetric or functional pair
-    fluent, the compiled literals of an add present in the precondition, and every pair
+    precondition requires its absence, no conditional add on an asymmetric, functional, or
+    acyclic pair fluent, the compiled literals of an add present in the precondition, and every pair
     condition literal well formed. With ``links`` (stage d3a) the links' compiled literals
     too, on conditional adds as well (WM.116), none naming a pair the event type writes
     (``written``)."""
@@ -4288,7 +4360,7 @@ def _check_pair_effect(
     if effect.condition and effect.value and keeps_no_condition(effect, pair_fluents):
         raise ValueError(
             f"{et.label}: the effect {effect.text} is a conditional add on an asymmetric, "
-            f"functional, or backward functional pair fluent"
+            f"functional, backward functional, or acyclic pair fluent"
         )
     for literal in compiled_literals(effect, fluent, links, facts):
         literal_fluent = pair_fluents[literal.pair_fluent]

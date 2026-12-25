@@ -56,11 +56,12 @@ _FLUENT = re.compile(r"^BOOLFL\.\d+$")
 _NUMERIC = re.compile(r"^NUMFL\.\d+$")
 _PAIR = re.compile(r"^PAIRFL\.\d+$")
 _PAIR_TEXT = re.compile(
-    r"(?:(?:SOME|SOMEOF|SAME|PARTNERS|VIA|VIAOF)\.)?PAIRFL\.\d+(?:\.(?:[A-Z]+|\d+))*"
+    r"(?:(?:SOME|SOMEOF|SAME|PARTNERS|VIA|VIAOF|CHAIN)\.)?PAIRFL\.\d+(?:\.(?:[A-Z]+|\d+))*"
     r"\s*\(\s*(?:agent|patient)\s*(?:,\s*(?:agent|patient)\s*)?\)"
 )
-"""A pair literal in a precondition's text: the four kinds of phase (c), and since stage d2 the
-computed literals, whose fact label carries a tail (``.WITH.F`` or a relation)."""
+"""A pair literal in a precondition's text: the four kinds of phase (c), since stage d2 the
+computed literals, whose fact label carries a tail (``.WITH.F`` or a relation), and since stage
+d6 the chain, ``CHAIN.PAIRFL.k``."""
 _PLACEHOLDER = "PAIRLITERAL_"
 
 
@@ -303,7 +304,8 @@ def _read_computed(root: _Node) -> tuple[str, ...]:
             raise root.error(
                 "computed",
                 f"{label} is not a computed fact's label (SAME.PAIRFL.k, PARTNERS.PAIRFL.k.R, "
-                f"SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F, VIA.PAIRFL.k.R, VIAOF.PAIRFL.k.R)",
+                f"SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F, VIA.PAIRFL.k.R, VIAOF.PAIRFL.k.R, "
+                f"CHAIN.PAIRFL.k)",
             )
         if label not in found:
             found.append(label)
@@ -345,7 +347,8 @@ def _read_pair_fluents(root: _Node) -> dict[str, dict[str, Any]]:
     An entry's ``carry`` (stage d3b, WM.85) is ``{mode: always | never | conditional, carrier:
     first | second, condition: "<literals over carrier and carried>"}``: the carrier for a
     carrying mode, the condition for ``conditional`` alone (drawn when absent); the generator
-    checks the profile and the scope against them, naming the file."""
+    checks the profile and the scope against them, naming the file. An entry's ``acyclic: true``
+    (stage d6, WM.81) declares the acyclic profile, refused on a symmetric pair fluent."""
     node = root.mapping("pair_fluents")
     found: dict[str, dict[str, Any]] = {}
     for label in list(node.data):
@@ -371,6 +374,15 @@ def _read_pair_fluents(root: _Node) -> dict[str, dict[str, Any]]:
             # the generator checks the profile and the scope, naming the file
             if entry.bool("attachment", _MISSING):
                 found[label]["attachment"] = True
+        if "acyclic" in entry.data:
+            # stage d6 (WM.81): no chain of pairs leads from an entity back to itself; the
+            # generator compiles NOT CHAIN.PAIRFL.k(second, first) onto every add
+            found[label]["acyclic"] = entry.bool("acyclic", _MISSING)
+            if found[label]["acyclic"] and found[label]["symmetry"] == "symmetric":
+                raise entry.error(
+                    "acyclic",
+                    "a symmetric pair fluent is never acyclic (a pair and its reverse are a loop)",
+                )
         if "backward_functional" in entry.data:
             # stage d2 (WM.80): at most one pair in each column
             found[label]["backward_functional"] = entry.bool("backward_functional", _MISSING)

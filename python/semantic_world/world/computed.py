@@ -13,7 +13,10 @@ stage d6).
   backward (``(z, x)``).
 - Form 3, partner related to another: ``VIA.PAIRFL.k.R(x, y)`` holds when some partner ``z`` of
   ``x`` (forward) stands in ``R`` to ``y``; ``VIAOF.PAIRFL.k.R(x, y)`` reads backward.
-- Form 4, the chain: ``CHAIN.PAIRFL.k(x, y)``, reserved here, computed in stage d6.
+- Form 4, the chain (stage d6, WM.81): ``CHAIN.PAIRFL.k(x, y)`` holds when one or more pairs of
+  the acyclic pair fluent ``PAIRFL.k`` lead from ``x`` to ``y`` (the transitive closure). It is
+  declared for every acyclic pair fluent, asymmetric, and read by the compiled literal ``NOT
+  CHAIN.PAIRFL.k(y, x)`` of every add on the pair fluent (origin ``acyclic``).
 
 The static relations of forms 1 and 3 (``StaticRelation``) are between individuals of one sort:
 in stage d2 the comparisons ``LOWER.<scalar>`` and ``HIGHER.<scalar>``, the existing ``GREATER``
@@ -53,11 +56,13 @@ PARTNER_RELATED_TO = "partner_related_to"
 """Form 3: a partner related to another individual, ``VIA.PAIRFL.k.R`` (forward) or
 ``VIAOF.PAIRFL.k.R`` (backward)."""
 CHAIN = "chain"
-"""Form 4: the chain, ``CHAIN.PAIRFL.k``; its representation is reserved in stage d2 and its
-computation is stage d6's."""
+"""Form 4: the chain, ``CHAIN.PAIRFL.k``, the transitive closure of an acyclic pair fluent; its
+representation was reserved in stage d2 and its computation is stage d6's."""
 FORMS = (PARTNERS_RELATED, PARTNER_WITH, PARTNER_RELATED_TO, CHAIN)
 BUILT_FORMS = (PARTNERS_RELATED, PARTNER_WITH, PARTNER_RELATED_TO)
-"""The forms the runtime computes in stage d2."""
+"""The forms the generator draws computed literals from (stage d2). The chain (stage d6) is
+computed by the runtime but drawn into no precondition or condition: it comes from the compiled
+literals of the acyclic pair fluents and from event files (the stage d6 proposal, choice 1)."""
 FORWARD = "forward"
 BACKWARD = "backward"
 DIRECTIONS = (FORWARD, BACKWARD)
@@ -368,6 +373,25 @@ def via_label(pair_fluent: str, direction: str, relation: str) -> str:
     return f"{prefix}{pair_fluent}.{relation}"
 
 
+def chain_label(pair_fluent: str) -> str:
+    return f"{CHAIN_PREFIX}{pair_fluent}"
+
+
+def chain_fact(fluent: PairFluent) -> ComputedFact:
+    """The declaration of ``CHAIN.PAIRFL.k`` for an acyclic pair fluent (stage d6, WM.81): two
+    arguments of the pair fluent's sort, asymmetric (a chain each way would be a loop), neither
+    functional nor total."""
+    if not fluent.acyclic:
+        raise WorldError(
+            f"{chain_label(fluent.label)} needs an acyclic pair fluent, and {fluent.label} is not"
+        )
+    assert fluent.signature is not None
+    first = fluent.signature[0]
+    return ComputedFact(
+        chain_label(fluent.label), (first, first), "asymmetric", False, False, CHAIN, fluent.label
+    )
+
+
 def same_fact(fluent: PairFluent) -> ComputedFact:
     """The declaration of ``SAME.PAIRFL.k`` for a functional pair fluent: two arguments of the
     pair fluent's first sort, symmetric, neither functional nor total."""
@@ -488,20 +512,20 @@ def fact_from_label(
     the pair fluents' labels to them, ``scalar_sorts`` each scalar's label to its argument's
     sort, ``feature_sorts`` each static Boolean feature's label to its sort. Raises
     :class:`WorldError` for a label that is not a computed fact's, that reads an unknown pair
-    fluent, relation, or feature, or whose parts do not fit by the sorts; and for a chain,
-    whose computation is stage d6's."""
+    fluent, relation, or feature, or whose parts do not fit by the sorts; and for a chain on a
+    pair fluent that is not acyclic (stage d6)."""
     parsed = parse_label(label)
     if parsed is None:
         raise WorldError(
             f"{label} is not a computed fact: the labels are SAME.PAIRFL.k, "
             f"PARTNERS.PAIRFL.k.R, SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F, "
-            f"VIA.PAIRFL.k.R, and VIAOF.PAIRFL.k.R"
+            f"VIA.PAIRFL.k.R, VIAOF.PAIRFL.k.R, and CHAIN.PAIRFL.k"
         )
     if parsed.pair_fluent not in pair_fluents:
         raise WorldError(f"{label} reads {parsed.pair_fluent}, which is not a pair fluent")
     fluent = pair_fluents[parsed.pair_fluent]
     if parsed.form == CHAIN:
-        raise WorldError(f"{label} is a chain, which stage d6 computes; stage d2 reserves it")
+        return chain_fact(fluent)
     if parsed.form == PARTNERS_RELATED:
         if parsed.relation is None:
             return same_fact(fluent)
@@ -522,6 +546,11 @@ def fact_from_label(
 def same_facts(fluents: Iterable[PairFluent]) -> list[ComputedFact]:
     """``SAME`` on every functional pair fluent, in pair-fluent order."""
     return [same_fact(f) for f in fluents if f.functional]
+
+
+def chain_facts(fluents: Iterable[PairFluent]) -> list[ComputedFact]:
+    """``CHAIN`` on every acyclic pair fluent (stage d6), in pair-fluent order."""
+    return [chain_fact(f) for f in fluents if f.acyclic]
 
 
 FORM_ORDER = {form: i for i, form in enumerate(FORMS)}
@@ -548,11 +577,13 @@ def declared_facts(
     pair_fluents: Iterable[PairFluent], others: Iterable[ComputedFact]
 ) -> list[ComputedFact]:
     """The computed facts a definition declares, in symbol order: ``SAME`` on every functional
-    pair fluent (stage d1), then every other fact given (the facts the rules, the
-    preconditions, the conditions, and an event file's ``computed`` block read), each once."""
+    pair fluent (stage d1) and ``CHAIN`` on every acyclic one (stage d6), then every other fact
+    given (the facts the rules, the preconditions, the conditions, and an event file's
+    ``computed`` block read), each once."""
     fluents = list(pair_fluents)
     pair_order = {f.label: i for i, f in enumerate(fluents)}
     found: dict[str, ComputedFact] = {f.label: f for f in same_facts(fluents)}
+    found.update({f.label: f for f in chain_facts(fluents)})
     for fact in others:
         if fact.label in found:
             if found[fact.label] != fact:
@@ -580,6 +611,9 @@ __all__ = [
     "ComputedFact",
     "ParsedLabel",
     "StaticRelation",
+    "chain_fact",
+    "chain_facts",
+    "chain_label",
     "declared_facts",
     "fact_from_label",
     "fact_order",

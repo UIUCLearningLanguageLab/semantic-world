@@ -89,7 +89,7 @@ BrutePairs = dict[str, frozenset[tuple[str, str]]]
 labels; both directions of a symmetric pair; a place second for a location fluent (stage c3a)."""
 BrutePlaces = dict[str, dict[str, str]]
 """The initial places (stage c3a): for each entity, its place on each location fluent."""
-PAIR_KINDS = ("pair", "pair_some", "pair_someof", "pair_same", "partners", "with", "via")
+PAIR_KINDS = ("pair", "pair_some", "pair_someof", "pair_same", "partners", "with", "via", "chain")
 """The pair literal kinds the evaluator reads: the four of phase (c), and the computed kinds of
 stage d2 (``partners``, ``with``, ``via``), whose records name their fact."""
 
@@ -268,10 +268,13 @@ class BruteForce:
         the fact's feature; ``via``: some partner of ``first`` stands in the fact's relation to
         the second role's individual; ``partners``: some partner of ``first`` stands in the
         relation to some partner of the second role's individual (each read forward, the pair
-        fluent being functional)."""
+        fluent being functional); ``chain`` (stage d6): one or more pairs lead from ``first``
+        to the second role's individual, found by a walk over the pair set."""
         fact = self.computed_fact(literal["fact"])
         rule = fact["rule"]
         fluent = str(rule["pair_fluent"])
+        if literal["kind"] == "chain":
+            return self.chain_holds(fluent, first, roles[literal["second"]])
         forward = rule.get("direction") != "backward"
         partners = self.partners(fluent, first, forward)
         if literal["kind"] == "with":
@@ -282,6 +285,45 @@ class BruteForce:
             return any(self.relation_holds(relation, z, second) for z in partners)
         others = self.partners(fluent, second, True)
         return any(self.relation_holds(relation, z1, z2) for z1 in partners for z2 in others)
+
+    def chain_holds(self, fluent: str, start: str, goal: str) -> bool:
+        """Whether one or more pairs of the pair fluent lead from ``start`` to ``goal`` (stage
+        d6): a walk over the pair set from ``start``, each individual visited once."""
+        pairs = self._pair_set(fluent)
+        seen = {start}
+        frontier = [start]
+        while frontier:
+            current = frontier.pop()
+            for a, b in pairs:
+                if a != current:
+                    continue
+                if b == goal:
+                    return True
+                if b not in seen:
+                    seen.add(b)
+                    frontier.append(b)
+        return False
+
+    def chain_length(self, fluent: str) -> int:
+        """The length in pairs of the longest chain of the pair fluent's pair set (stage d6),
+        0 without a pair; the set is acyclic (a loop would make the walk endless, so a loop
+        raises)."""
+        pairs = self._pair_set(fluent)
+        longest: dict[str, int] = {}
+
+        def depth(node: str, path: tuple[str, ...]) -> int:
+            if node in longest:
+                return longest[node]
+            if node in path:
+                raise WorldError(f"{fluent} has a loop through {node}")
+            best = 0
+            for a, b in pairs:
+                if a == node:
+                    best = max(best, 1 + depth(b, path + (node,)))
+            longest[node] = best
+            return best
+
+        return max((depth(a, ()) for a, _ in pairs), default=0)
 
     def _pair_set(self, fluent: str) -> frozenset[tuple[str, str]]:
         if self._pairs is None:
@@ -792,7 +834,8 @@ class BruteForce:
     ) -> set[tuple[str, str, str]]:
         """The ordered pairs a pair literal reads, every pair of a row or a column counted: the
         pair (both directions of a symmetric one) for ``pair``, the row for ``pair_some``, the
-        column for ``pair_someof``, both rows for ``pair_same``."""
+        column for ``pair_someof``, both rows for ``pair_same``, every pair of the pair fluent
+        for ``chain`` (stage d6)."""
         fluent = lit["pair_fluent"]
         if lit["kind"] == "pair":
             first, second = binding[lit["first"]], binding[lit["second"]]
@@ -804,6 +847,10 @@ class BruteForce:
             return self._row_pairs(fluent, binding[lit["role"]])
         if lit["kind"] == "pair_someof":
             return self._column_pairs(fluent, binding[lit["role"]])
+        if lit["kind"] == "chain":
+            # a chain literal (stage d6) reads every pair of its pair fluent
+            labels = self.entity_labels
+            return {(fluent, a, b) for a in labels for b in labels if a != b}
         if lit["kind"] in ("with", "via"):
             # a computed literal of stage d2 reads the row (forward) or the column (backward)
             # of its first role; the static feature or relation is never written
@@ -916,6 +963,11 @@ class BruteForce:
                     return f"{fluent} is symmetric, but ({a}, {b}) holds without ({b}, {a})"
                 if profile["symmetry"] == "asymmetric" and (b, a) in held:
                     return f"{fluent} is asymmetric, but ({a}, {b}) and ({b}, {a}) both hold"
+            if profile.get("acyclic"):
+                # stage d6: no chain of pairs leads from an entity back to itself
+                for a, _ in held:
+                    if self.chain_holds(fluent, a, a):
+                        return f"{fluent} is acyclic, but a chain of pairs leads from {a} to itself"
             if profile["functional"]:
                 for entity in self.entity_labels:
                     if sum(1 for a, _ in held if a == entity) > 1:

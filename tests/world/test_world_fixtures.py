@@ -80,6 +80,10 @@ HAND_CASES = (
     "carried_entity_cannot_move_by_itself",
     "carrying_conditional_comes_along_or_stays",
     "interference_move_with_carried_entity_and_reader_of_its_place",
+    # stage d6: chains
+    "acyclic_add_blocked_by_closing_a_loop",
+    "chain_holds_through_two_links_and_fails_when_a_link_ends",
+    "interference_chain_reader_and_adder_of_the_same_pair_fluent",
 )
 
 

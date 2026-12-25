@@ -35,7 +35,9 @@ is drawn from ``world:carry`` as a condition of an effect is (the number of lite
 thresholds, its symbol uniformly and its value uniformly), once every effect of the world is
 known, and each drawn literal is replaced by a computed literal at
 ``event_types.effects.computed_share`` (WM.108) from the part ``world:computed_conditions:carry``.
-The initial pairs of a carrying pair fluent are drawn acyclic (``PairFluent.acyclic``).
+The initial pairs of a carrying pair fluent are drawn acyclic (``PairFluent.acyclic``), and since
+stage d6 every add on one carries the compiled literal ``NOT CHAIN.PAIRFL.k(second, first)``, so
+that no add closes a loop (WM.120).
 """
 
 from __future__ import annotations
@@ -155,8 +157,11 @@ def carry_group(
     from the mover over the carrying pair fluents in label order, each member's carried
     partners in the order ``partners`` gives them): each member to its direct carrier, the
     mover to None. A carried partner comes along under ``always``, and under ``conditional``
-    when ``condition_holds(fluent, carrier, carried)``; an entity reached twice (a cycle, which
-    the initial pairs avoid but a later add may close until stage d6) is counted once."""
+    when ``condition_holds(fluent, carrier, carried)``; an entity reached twice (two carrying
+    pair fluents may join two members both ways) is counted once. Since stage d6 the carrying
+    pair fluents are acyclic by their compiled literals too, so the walk over one of them is a
+    walk down its chain fact; the walk stays, because conditional carrying prunes it where the
+    condition fails."""
     group: dict[T, T | None] = {mover: None}
     queue = [mover]
     while queue:

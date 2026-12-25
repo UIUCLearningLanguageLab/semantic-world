@@ -55,7 +55,7 @@ _NUMERIC_EFFECT = re.compile(
 )
 _CONDITIONAL = re.compile(r"^\s*when\s+(.+?)\s+then\s+(.+)$", re.DOTALL)
 _PAIR_LITERAL = re.compile(
-    r"^\s*(?:(SOME|SOMEOF|SAME|PARTNERS|VIA|VIAOF)\.)?(PAIRFL\.\d+)"
+    r"^\s*(?:(SOME|SOMEOF|SAME|PARTNERS|VIA|VIAOF|CHAIN)\.)?(PAIRFL\.\d+)"
     r"((?:\.(?:[A-Z]+|\d+))*)\s*\(\s*" + _ROLE + r"\s*"
     r"(?:,\s*" + _ROLE + r"\s*)?\)\s*$"
 )
@@ -78,24 +78,27 @@ BASE_PAIR_KINDS = (PAIR_KIND, PAIR_SOME, PAIR_SOMEOF, PAIR_SAME)
 COMPUTED_PARTNERS = "partners"
 COMPUTED_WITH = "with"
 COMPUTED_VIA = "via"
-COMPUTED_KINDS = (COMPUTED_PARTNERS, COMPUTED_WITH, COMPUTED_VIA)
+COMPUTED_CHAIN = "chain"
+COMPUTED_KINDS = (COMPUTED_PARTNERS, COMPUTED_WITH, COMPUTED_VIA, COMPUTED_CHAIN)
 """The computed literal kinds of stage d2 (``docs/specs/WORLD_PHASE_D.md``, "Computed facts"):
 ``partners`` for ``PARTNERS.PAIRFL.k.R(x, y)`` (form 1 with a relation; ``SAME`` keeps its kind
 ``pair_same`` of phase (c)), ``with`` for ``SOME.PAIRFL.k.WITH.F(x)`` and
 ``SOMEOF.PAIRFL.k.WITH.F(x)`` (form 2), and ``via`` for ``VIA.PAIRFL.k.R(x, y)`` and
-``VIAOF.PAIRFL.k.R(x, y)`` (form 3). A computed literal names its fact (``fact``) and the pair
-fluent the fact reads."""
+``VIAOF.PAIRFL.k.R(x, y)`` (form 3); since stage d6 ``chain`` for ``CHAIN.PAIRFL.k(x, y)``
+(form 4, WM.81: one or more pairs of the acyclic pair fluent ``k`` lead from ``x`` to ``y``). A
+computed literal names its fact (``fact``) and the pair fluent the fact reads."""
 PAIR_KINDS = BASE_PAIR_KINDS + COMPUTED_KINDS
 """Every kind of pair literal, the computed kinds included."""
 """The kinds of pair literal (stage c2a), as the literal table, the precondition records, and
 the condition records name them."""
 PAIR_KIND_OF_PREFIX = {None: PAIR_KIND, "SOME": PAIR_SOME, "SOMEOF": PAIR_SOMEOF, "SAME": PAIR_SAME}
 PAIR_PREFIX_OF_KIND = {kind: prefix for prefix, kind in PAIR_KIND_OF_PREFIX.items()}
-TWO_ARGUMENT_KINDS = (PAIR_KIND, PAIR_SAME, COMPUTED_PARTNERS, COMPUTED_VIA)
+TWO_ARGUMENT_KINDS = (PAIR_KIND, PAIR_SAME, COMPUTED_PARTNERS, COMPUTED_VIA, COMPUTED_CHAIN)
 _COMPUTED_KIND_OF_PREFIX = {
     "PARTNERS": COMPUTED_PARTNERS,
     "VIA": COMPUTED_VIA,
     "VIAOF": COMPUTED_VIA,
+    "CHAIN": COMPUTED_CHAIN,
 }
 PROFILE_ORIGIN = "profile"
 MOVE_ORIGIN = "move"
@@ -128,6 +131,11 @@ patient)`` (up: the mover's place lower than the target on the place scalar ``S`
 ``VIA.PAIRFL.loc.HIGHER.S(agent, patient)`` (down), drawn at ``place_event_types.vertical_share``
 from ``world:coordinates``."""
 SPACE_ORIGINS = (ADJACENT_ORIGIN, VERTICAL_ORIGIN)
+ACYCLIC_ORIGIN = "acyclic"
+"""The origin of the compiled literal of an acyclic pair fluent (stage d6, WM.81): an add of
+``PAIRFL.k(x, y)`` gains ``NOT CHAIN.PAIRFL.k(y, x)``, no chain of pairs already leads from
+``y`` back to ``x``, so that no add closes a loop. On a carrying pair fluent it closes the gap
+stage d3b left (WM.120)."""
 ORIGINS = (
     PROFILE_ORIGIN,
     MOVE_ORIGIN,
@@ -137,6 +145,7 @@ ORIGINS = (
     CARRY_ORIGIN,
     ADJACENT_ORIGIN,
     VERTICAL_ORIGIN,
+    ACYCLIC_ORIGIN,
 )
 ENDING_KIND = "ending"
 """The kind of an automatic ending in an effect record (stage d3): an effect that ends pairs
@@ -463,7 +472,13 @@ class PairLiteral:
         prefix, pair_fluent, tail = match.group(1), match.group(2), match.group(3)
         first, second = match.group(4), match.group(5)
         fact: str | None = None
-        if prefix in _COMPUTED_KIND_OF_PREFIX:
+        if prefix == "CHAIN":
+            # CHAIN.PAIRFL.k (stage d6): the chain fact takes no tail
+            if tail:
+                raise ValueError(f"{text.strip()!r}: a CHAIN literal names a pair fluent alone")
+            kind = COMPUTED_CHAIN
+            fact = f"{prefix}.{pair_fluent}"
+        elif prefix in _COMPUTED_KIND_OF_PREFIX:
             # PARTNERS.PAIRFL.k.R, VIA.PAIRFL.k.R, VIAOF.PAIRFL.k.R (stage d2)
             if len(tail) < 2:
                 raise ValueError(f"{text.strip()!r}: a {prefix} literal names a relation")

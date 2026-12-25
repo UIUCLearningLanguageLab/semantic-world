@@ -163,6 +163,10 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
     # arrangement_preconditions), on in tiny_full and default_full alone until stage d7; with
     # the three quotas at 0 nothing is read from those parts
     "attachment_off": {"parts": ATTACHMENT_OFF},
+    # stage d6: the acyclic profiles (world:acyclic, the last of the phase (d) streams), on in
+    # tiny_full and default_full alone until stage d7; with the share at 0 nothing is drawn from
+    # it, and the acyclic pair fluents are the carrying ones alone
+    "acyclic_off": {"pair_fluents": {"acyclic_share": 0}},
     "phase_d_off": {
         "taxonomy": TAXONOMY_WITHOUT_PARTS_MARK,
         "parts": PARTS_OFF,
@@ -172,6 +176,7 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
             "with_share": 0,
             "links": {"scope_share": 0, "inclusions": 0, "exclusions": 0},
             "carry": {"conditional_share": 0},
+            "acyclic_share": 0,
         },
         "event_types": {
             "preconditions": {"computed_share": 0},
@@ -217,7 +222,12 @@ too. Stage d5a adds the parts (``parts_off``: the taxonomy without parts and the
 ``requirement_rules`` at 0), and stage d5b the attachment pair fluent and the arrangement quotas
 (``attachment_off``: the three quotas of ``parts`` at 0, under which nothing is read from their
 parts of ``world:part_quota``, so ``tiny_full`` and ``default_full`` are the worlds of the stage
-d5a follow-up); ``parts_off`` and ``phase_d_off`` turn those quotas off too."""
+d5a follow-up); ``parts_off`` and ``phase_d_off`` turn those quotas off too. Stage d6 adds the
+acyclic profiles (``acyclic_off``: with ``acyclic_share`` at 0 nothing is drawn from
+``world:acyclic``, and the acyclic pair fluents are the carrying ones alone; those keep their
+chain facts and their compiled ``NOT CHAIN`` literals, which no setting turns off, since they
+close the gap of WM.120, so the baselines of every world with a carrying pair fluent moved once
+at the stage) and puts it in ``phase_d_off`` too."""
 
 _MARKER = re.compile(
     r"<!--figure:(?P<key>[A-Za-z0-9_.]+)(?:\|(?P<format>[^>]*?))?-->(?P<text>.*?)<!--/figure-->",
@@ -454,6 +464,9 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
     # the counts the guide reads (the stage d5b follow-up): the event types never legal, and
     # the event types and features whose requirement or literal was drawn again, where any was
     figures["episodes"]["never_legal_count"] = len(episodes["never_legal"])
+    if "longest_chain" in episodes:
+        # stage d6: the longest chain of each acyclic pair fluent at any time point
+        figures["episodes"]["longest_chain"] = dict(episodes["longest_chain"])
     for key in ("requirement_redraws", "feature_redraws"):
         if key in episodes:
             figures["episodes"][f"{key}_count"] = len(episodes[key])
@@ -493,6 +506,13 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
                 f"{', carries ' + row['carry'] if row.get('carry') else ''}, "
                 f"rate {row['initial_rate']})"
                 for label, row in pair_block["fluents"].items()
+            ),
+            # the profile counts of stage d6 (``profiles`` in the stats; the key ``profiles``
+            # above is the prose list of the guides), only in a world that has the block
+            **(
+                {"profile_counts": json.loads(json.dumps(pair_block["profiles"]))}
+                if "profiles" in pair_block
+                else {}
             ),
         }
     if stats.get("computed"):

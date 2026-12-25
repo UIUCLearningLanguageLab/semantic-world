@@ -396,6 +396,15 @@ class PairFluentsConfig:
     patient)``, the two at neighboring places (stage d4, WM.98), drawn as ``same_rules`` is
     from the part ``world:coordinates:adjacent_rules``; nothing without ``places.space``. The
     specification's default is 1, the tiny world's 0."""
+    acyclic_share: float = 0.0
+    """The share of the asymmetric and general pair fluents between entities that are acyclic
+    (stage d6, WM.81, ``docs/specs/WORLD_PHASE_D.md``, "Chains"): one draw per pair fluent
+    between entities that is not symmetric, from ``world:acyclic``, the last of the phase (d)
+    streams. An acyclic pair fluent has its chain fact ``CHAIN.PAIRFL.k``, and every add on it
+    gains the compiled literal ``NOT CHAIN.PAIRFL.k(second, first)`` (origin ``acyclic``). A
+    carrying pair fluent is acyclic whatever the share. The specification's default is 0.5;
+    the code's default is 0 until stage d7 (WM.63's pattern); ``tiny_full.yaml`` and
+    ``default_full.yaml`` carry the specification's value."""
 
     @property
     def labels(self) -> tuple[str, ...]:
@@ -425,6 +434,7 @@ class PairFluentsConfig:
             "backward_functional_rate": self.backward_functional_rate,
             "with_share": self.with_share,
             "links": self.links.resolved(),
+            "acyclic_share": self.acyclic_share,
             "carry": self.carry.resolved(),
             "adjacent_rules": self.adjacent_rules,
         }
@@ -1059,6 +1069,7 @@ def _read_pair_fluents(
     carry = CarryConfig(carry_node.probability("conditional_share", 0.0))
     carry_node.finish()
     adjacent_rules = node.int("adjacent_rules", 1, min=0)
+    acyclic_share = node.probability("acyclic_share", 0.0)
     overrides: dict[str, PairFluentSetting] = {}
     entries = node.mapping("fluents")
     for label in list(entries.data):
@@ -1101,6 +1112,7 @@ def _read_pair_fluents(
         links,
         carry,
         adjacent_rules,
+        acyclic_share,
     )
 
 

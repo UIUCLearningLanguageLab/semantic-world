@@ -31,6 +31,7 @@ import numpy as np
 from semantic_world.world.computed import (
     ADJACENT,
     BUILT_FORMS,
+    CHAIN,
     HIGHER,
     LOWER,
     PARTNER_RELATED_TO,
@@ -47,6 +48,7 @@ from semantic_world.world.computed import (
 from semantic_world.world.computed import BACKWARD as BACKWARD_DIRECTION
 from semantic_world.world.computed import FORWARD as FORWARD_DIRECTION
 from semantic_world.world.dynamics import (
+    COMPUTED_CHAIN,
     COMPUTED_PARTNERS,
     COMPUTED_VIA,
     COMPUTED_WITH,
@@ -62,9 +64,11 @@ KIND_OF_FORM = {
     PARTNERS_RELATED: COMPUTED_PARTNERS,
     PARTNER_WITH: COMPUTED_WITH,
     PARTNER_RELATED_TO: COMPUTED_VIA,
+    CHAIN: COMPUTED_CHAIN,
 }
-"""The literal kind of each built form (``SAME``, form 1 with the relation ``null``, is drawn
-as a pair literal of the kind ``same`` and keeps its kind ``pair_same``)."""
+"""The literal kind of each form (``SAME``, form 1 with the relation ``null``, is drawn as a
+pair literal of the kind ``same`` and keeps its kind ``pair_same``). The chain (stage d6) is
+never drawn from the pool; its kind serves the compiled literals and the event files."""
 
 
 @dataclass(frozen=True)

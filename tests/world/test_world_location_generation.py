@@ -242,8 +242,8 @@ def test_the_place_dynamics_stream_comes_after_every_earlier_stream(tiny: WorldR
     # stage d2's three streams follow it (test_world_computed.py), then stage d3a's world:links
     # and stage d3b's world:carry and world:computed_conditions, then stage d4's
     # world:coordinates
-    assert STREAM_NAMES[-9] == "place_dynamics" and STREAM_NAMES[-10] == "habitats"
-    assert list(WorldStreams(1).seeds())[-9] == "world:place_dynamics"
+    assert STREAM_NAMES[-10] == "place_dynamics" and STREAM_NAMES[-11] == "habitats"
+    assert list(WorldStreams(1).seeds())[-10] == "world:place_dynamics"
     assert "world:place_dynamics" in tiny.stream_seeds
 
 

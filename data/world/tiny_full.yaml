@@ -20,7 +20,9 @@
 # (pair_fluents.adjacent_rules 0); the partners kind keeps its default weight. Stage d5 adds the
 # parts (WM.84, WM.88): the taxonomy file tiny_relations_full.yaml, which is tiny_relations.yaml
 # with two rich kinds of part, two part properties, and counts, drawn from the taxonomy's part
-# streams, and the quota parts.requirement_rules, drawn from world:part_quota.
+# streams, and the quota parts.requirement_rules, drawn from world:part_quota. Stage d6 adds the
+# acyclic profiles (pair_fluents.acyclic_share, WM.81), drawn from world:acyclic, the last of the
+# phase (d) streams, with the chain fact CHAIN.PAIRFL.k of every acyclic pair fluent.
 
 name: tiny_full
 seed: 1
@@ -58,6 +60,7 @@ pair_fluents:
   links: {scope_share: 0.5, inclusions: 1, exclusions: 0}   # the links between pair fluents (stage d3a, WM.82): each pair fluent between entities is scoped with probability scope_share, then one inclusion is drawn among them, from world:links
   carry: {conditional_share: 0.25}            # the carry modes (stage d3b, WM.85): each scoped pair fluent between entities that is not symmetric carries conditionally with this probability, from world:carry, else never
   adjacent_rules: 0                           # the quota of two-place event types that need PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT, the two at neighboring places (stage d4, WM.98); 1 by default, 0 in the tiny world, which has four places
+  acyclic_share: 0.5                          # the share of the asymmetric and general pair fluents between entities that are acyclic (stage d6, WM.81), drawn from world:acyclic; each has its chain fact CHAIN.PAIRFL.k, and every add on it gains NOT CHAIN.PAIRFL.k(second, first); a carrying pair fluent is acyclic whatever the share
 
 analysis:
   reachability: individual                    # the level of the reachability analysis (stage d2): symbol (the default) or individual, which also writes derived/reachability_individual.csv and the depth by individual (WM.111)
