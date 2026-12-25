@@ -30,17 +30,23 @@ from semantic_world.taxonomy.fixed import FIXED_NONE, fixed_by_rule
 from semantic_world.taxonomy.generate import TaxonomyResult
 from semantic_world.taxonomy.rules import (
     MAX_TRIES,
+    CountEntry,
+    CountThreshold,
     Input,
+    PoolEntry,
     Rule,
     RuleSet,
     Threshold,
     _draw,
     build_function,
     canonical_key,
+    count_entries,
+    entry_weight,
     expected_true_proportion,
     input_atom,
     input_key,
     model_quantile_threshold,
+    part_property_entries,
 )
 from semantic_world.world.config import UnaryConfig
 
@@ -112,6 +118,11 @@ def extended_features(taxonomy: TaxonomyResult, count: int) -> FeatureSet:
         max_chain_depth=base.max_chain_depth,
         warnings=(),
         scalar_count=base.scalar_count,
+        scalar_prefix=base.scalar_prefix,
+        rich_parts=base.rich_parts,
+        part_properties=base.part_properties,
+        count_values=base.count_values,
+        count_exception_rate=base.count_exception_rate,
     )
 
 
@@ -136,16 +147,38 @@ class _RequirementSampler:
         self.keys: dict[tuple, str] = {
             canonical_key(r.inputs, r.table): r.output.label for r in taxonomy.rules.rules
         }
+        # the pool: the binary features, then the part properties (stage d5), then the
+        # scalars, then the counts of the rich kinds of part; without rich kinds the pool is
+        # the one before stage d5
         types = sampling.input_types
-        self.pool: list[Feature | int] = [f for f in features.features if f.type in types]
+        self.pool: list[PoolEntry] = [f for f in features.features if f.type in types]
+        self.pool.extend(part_property_entries(features, sampling))
         if self.scalars.count and sampling.scalar_weight > 0:
             self.pool.extend(range(1, self.scalars.count + 1))
+        self.pool.extend(count_entries(features, sampling))
 
-    def sample(self, output: Feature) -> Rule:
+    @property
+    def can_read_parts(self) -> bool:
+        return any(
+            isinstance(e, CountEntry) or (isinstance(e, Feature) and e.gate is not None)
+            for e in self.pool
+        )
+
+    def sample(self, output: Feature, reading_part: bool = False) -> Rule:
+        """A requirement for ``output``. With ``reading_part`` (stage d5, the quota
+        ``parts.requirement_rules``), only a candidate that reads a part property or a count
+        threshold is accepted."""
+        if reading_part and not self.can_read_parts:
+            raise GenerationError(
+                f"no requirement can read a part for {output.label}: the pool holds no part "
+                f"property and no count"
+            )
         duplicates = 0
         closest: tuple[float, float] | None = None
         for _ in range(MAX_TRIES):
             rule = self._automatic(output)
+            if reading_part and not rule_reads_part(rule):
+                continue
             key = canonical_key(rule.inputs, rule.table)
             if key in self.keys and not self.allow_duplicates:
                 duplicates += 1
@@ -187,22 +220,20 @@ class _RequirementSampler:
                 f"{len(self.pool)} inputs are eligible; lower the arity in "
                 f"event_types.unary.rules or loosen its input_type_weights"
             )
-        p = np.array(
-            [
-                self.sampling.scalar_weight
-                if isinstance(c, int)
-                else self.sampling.input_type_weights[c.type]
-                for c in self.pool
-            ],
-            dtype=float,
-        )
+        p = np.array([entry_weight(c, self.sampling) for c in self.pool], dtype=float)
         picks = self.rng.choice(len(self.pool), size=arity, replace=False, p=p / p.sum())
         chosen = [self.pool[int(i)] for i in picks]
         binary = sorted((c for c in chosen if isinstance(c, Feature)), key=lambda f: f.position)
         thresholds = [
             self._draw_threshold(n) for n in sorted(c for c in chosen if isinstance(c, int))
         ]
-        inputs: tuple[Input, ...] = tuple(binary) + tuple(thresholds)
+        counts = [
+            self._draw_count(e)
+            for e in sorted(
+                (c for c in chosen if isinstance(c, CountEntry)), key=lambda e: e.column
+            )
+        ]
+        inputs: tuple[Input, ...] = tuple(binary) + tuple(thresholds) + tuple(counts)
         draw = build_function(
             self.rng,
             self.sampling,
@@ -224,6 +255,29 @@ class _RequirementSampler:
         low, high = self.scalars.threshold_quantiles
         quantile = float(self.rng.uniform(low, high))
         return Threshold(scalar, model_quantile_threshold(self.scalars, quantile), quantile)
+
+    def _draw_count(self, entry: CountEntry) -> CountThreshold:
+        """A count threshold on a rich kind of part: ``k`` uniformly among the thresholds
+        (stage d5)."""
+        thresholds = self.features.count_thresholds
+        k = thresholds[int(self.rng.integers(len(thresholds)))]
+        return CountThreshold(entry.part, entry.column, k)
+
+
+def rule_reads_part(rule: Rule) -> bool:
+    """Whether a rule reads a part property feature or a count threshold (stage d5)."""
+    return any(
+        isinstance(item, CountThreshold) or (isinstance(item, Feature) and item.gate is not None)
+        for item in rule.inputs
+    )
+
+
+def requirement_sampler(
+    taxonomy: TaxonomyResult, features: FeatureSet, settings: UnaryConfig, rng: np.random.Generator
+) -> _RequirementSampler:
+    """A requirement sampler over the extended features, drawing from ``rng`` (the quota of
+    stage d5 draws from ``world:part_quota``)."""
+    return _RequirementSampler(taxonomy, features, settings.rules, rng)
 
 
 def generate_unary(
@@ -252,10 +306,14 @@ def assemble_unary(
     rule_set = RuleSet(features, taxonomy.rules.rules + requirement_rules, ())
     instances = taxonomy.instances
     scalars = instances.scalars if features.scalar_count else None
-    values = rule_set.compute(instances.free_values(taxonomy.features), scalars)
+    # the counts (stage d5): the instances' gated counts, and the categories' typical counts,
+    # which the compute gates by the part
+    counts = instances.counts if features.has_parts else None
+    values = rule_set.compute(instances.free_values(taxonomy.features), scalars, counts)
     tree = taxonomy.tree
     category_scalars = tree.scalar_matrix() if features.scalar_count else None
-    category_values = rule_set.compute(tree.free_matrix(), category_scalars)
+    category_counts = tree.typical_matrix() if features.has_parts else None
+    category_values = rule_set.compute(tree.free_matrix(), category_scalars, category_counts)
     event_features = [f for f in features.features if f.type == EVENT_TYPE1_TYPE]
     fixed = np.zeros((len(tree.categories), len(event_features)), dtype=bool)
     fixed_test = np.full((len(tree.categories), len(event_features)), FIXED_NONE, dtype=np.int8)
@@ -275,4 +333,6 @@ __all__ = [
     "assemble_unary",
     "extended_features",
     "generate_unary",
+    "requirement_sampler",
+    "rule_reads_part",
 ]

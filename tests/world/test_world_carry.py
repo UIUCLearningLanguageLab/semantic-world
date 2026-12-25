@@ -302,9 +302,9 @@ def _brute_interferes(
 
 def test_the_two_streams_come_after_every_existing_stream(carry: WorldResult) -> None:
     # stage d4's world:coordinates follows them (test_world_space.py)
-    assert STREAM_NAMES[-4:-1] == ("links", "carry", "computed_conditions")
+    assert STREAM_NAMES[-5:-2] == ("links", "carry", "computed_conditions")
     seeds = list(WorldStreams(1).seeds())
-    assert seeds[-3:-1] == ["world:carry", "world:computed_conditions"]
+    assert seeds[-4:-2] == ["world:carry", "world:computed_conditions"]
     assert "world:carry" in carry.stream_seeds
     assert "world:computed_conditions" in carry.stream_seeds
 
@@ -1248,11 +1248,13 @@ def test_default_full_keeps_every_carried_entity_at_its_carriers_place(share: fl
         assert carrying, "default_full has a scoped pair fluent that is not symmetric"
         assert result.stats["carry"]["draws"]["conditional"] == len(carrying)
     check_carry(runtime.pair_fluents, runtime.links)
-    # carried changes are rare in this world (about 4 to 6 per 1,000 episodes: a carrier must
-    # hold a pair and move while the condition holds), so the sample grows by batches of 1,000
-    # episodes, up to three, until one is seen; every batch checks the invariants
+    # carried changes are rare in this world (a carrier must hold a pair and move while the
+    # condition holds: about 4 to 6 per 1,000 episodes in the world of stage d3b, about 1 per
+    # 1,500 in the world of stage d5a, whose pair fluent that carries rarely holds), so the
+    # sample grows by batches of 1,000 episodes, up to eight, until one is seen; every batch
+    # checks the invariants
     carried = 0
-    for seed in (7, 8, 9):
+    for seed in (7, 8, 9, 10, 11, 12, 13, 14):
         for history in _generator(result, size=(3, 8), steps=(4, 10)).run(
             seed, EPISODES, STATS_STREAM
         ):

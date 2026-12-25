@@ -17,11 +17,14 @@
 # at the distance that just connects the places, the neighbor literal on every drawn move
 # (place_event_types.adjacent_share) and a vertical literal on a share of them (vertical_share,
 # over the ordinary place scalar, since two dimensions have no height), and no adjacency quota
-# (pair_fluents.adjacent_rules 0); the partners kind keeps its default weight.
+# (pair_fluents.adjacent_rules 0); the partners kind keeps its default weight. Stage d5 adds the
+# parts (WM.84, WM.88): the taxonomy file tiny_relations_full.yaml, which is tiny_relations.yaml
+# with two rich kinds of part, two part properties, and counts, drawn from the taxonomy's part
+# streams, and the quota parts.requirement_rules, drawn from world:part_quota.
 
 name: tiny_full
 seed: 1
-taxonomy: {config: data/taxonomy/tiny_relations.yaml}
+taxonomy: {config: data/taxonomy/tiny_relations_full.yaml}   # tiny_relations.yaml with the parts block of stage d5
 places:
   taxonomy: {config: data/taxonomy/places_tiny.yaml}
   habitat_strength: 2
@@ -58,3 +61,6 @@ pair_fluents:
 
 analysis:
   reachability: individual                    # the level of the reachability analysis (stage d2): symbol (the default) or individual, which also writes derived/reachability_individual.csv and the depth by individual (WM.111)
+
+parts:
+  requirement_rules: 2                        # the quota of event types whose requirement reads a part property or a count threshold (stage d5, WM.88), drawn again from world:part_quota when fewer do; 0 by default

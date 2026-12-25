@@ -31,16 +31,22 @@ import numpy as np
 from semantic_world.common.boolean import TruthTable, dnf_literal_count
 from semantic_world.taxonomy.config import RuleSampling, ScalarsConfig
 from semantic_world.taxonomy.errors import GenerationError
-from semantic_world.taxonomy.expressions import Cmp, Expr, Gt, Op, Var, literal
+from semantic_world.taxonomy.expressions import Cmp, Expr, Ge, Gt, Op, Var, literal
 from semantic_world.taxonomy.features import Feature, FeatureSet
 from semantic_world.taxonomy.instances import Instances
 from semantic_world.taxonomy.rules import (
     MAX_TRIES,
+    CountEntry,
+    CountThreshold,
+    PoolEntry,
     RuleSet,
     Threshold,
     _draw,
     build_function,
+    count_entries,
+    entry_weight,
     model_quantile_threshold,
+    part_property_entries,
 )
 from semantic_world.taxonomy.tree import Category, Role, Tree
 from semantic_world.world.config import BinaryConfig
@@ -76,8 +82,15 @@ class RoleFeature:
     def atom(self) -> Expr:
         return Var(self.key)
 
-    def instance_values(self, values: np.ndarray, scalars: np.ndarray) -> np.ndarray:
+    def instance_values(
+        self, values: np.ndarray, scalars: np.ndarray, counts: np.ndarray | None = None
+    ) -> np.ndarray:
         return values[:, self.feature.position]
+
+    @property
+    def reads_part(self) -> bool:
+        """Whether the literal reads a part property (stage d5)."""
+        return self.feature.gate is not None
 
 
 @dataclass(frozen=True)
@@ -95,8 +108,39 @@ class RoleThreshold:
     def atom(self) -> Expr:
         return Gt(f"{self.role}.{self.threshold.label}", self.threshold.threshold)
 
-    def instance_values(self, values: np.ndarray, scalars: np.ndarray) -> np.ndarray:
+    def instance_values(
+        self, values: np.ndarray, scalars: np.ndarray, counts: np.ndarray | None = None
+    ) -> np.ndarray:
         return self.threshold.values(scalars)
+
+    reads_part = False
+
+
+@dataclass(frozen=True)
+class RoleCount:
+    """A count threshold on a rich kind of part of the agent or the patient (stage d5, WM.88):
+    ``agent.COUNT.PART.3 >= 2``, true when the entity has the part and its count is at least
+    the threshold. It reads the gated count column of the entity's taxonomy, which is 0 without
+    the part."""
+
+    role: str
+    count: CountThreshold
+
+    @property
+    def key(self) -> str:
+        return f"{self.role}.{self.count.key}"
+
+    def atom(self) -> Expr:
+        return Ge(f"{self.role}.{self.count.label}", self.count.threshold)
+
+    def instance_values(
+        self, values: np.ndarray, scalars: np.ndarray, counts: np.ndarray | None = None
+    ) -> np.ndarray:
+        if counts is None:
+            raise ValueError(f"the literal {self.key} needs the entities' counts")
+        return (np.asarray(counts)[:, self.count.column] >= self.count.threshold).astype(np.uint8)
+
+    reads_part = True
 
 
 @dataclass(frozen=True)
@@ -141,7 +185,12 @@ class ScalarComparison:
         return self.of_difference(difference)
 
 
-ConstraintLiteral = RoleFeature | RoleThreshold | ScalarComparison
+ConstraintLiteral = RoleFeature | RoleThreshold | RoleCount | ScalarComparison
+
+
+def reads_part(literals) -> bool:
+    """Whether any literal reads a part property or a count threshold (stage d5)."""
+    return any(getattr(item, "reads_part", False) for item in literals)
 
 
 def literal_role(item: ConstraintLiteral) -> str:
@@ -189,13 +238,31 @@ class Constraint:
         roles = {literal_role(self.literals[i]) for i in self.table.relevant_inputs()}
         return ("agent" in roles or "both" in roles) and ("patient" in roles or "both" in roles)
 
+    @property
+    def reads_part(self) -> bool:
+        """Whether the constraint reads a part property or a count threshold (stage d5)."""
+        return reads_part(self.literals)
+
     def pair_values(
-        self, values: np.ndarray, scalars: np.ndarray, agents: np.ndarray, patients: np.ndarray
+        self,
+        values: np.ndarray,
+        scalars: np.ndarray,
+        agents: np.ndarray,
+        patients: np.ndarray,
+        counts: np.ndarray | None = None,
     ) -> np.ndarray:
-        """The constraint for aligned pairs ``(agents[k], patients[k])``, as a bool array."""
+        """The constraint for aligned pairs ``(agents[k], patients[k])``, as a bool array.
+        ``counts`` (stage d5) is the entities' count matrix, needed when a literal reads one."""
         agents = np.asarray(agents, dtype=np.intp)
         patients = np.asarray(patients, dtype=np.intp)
-        return self.evaluate(values[agents], scalars[agents], values[patients], scalars[patients])
+        return self.evaluate(
+            values[agents],
+            scalars[agents],
+            values[patients],
+            scalars[patients],
+            None if counts is None else counts[agents],
+            None if counts is None else counts[patients],
+        )
 
     def evaluate(
         self,
@@ -203,16 +270,21 @@ class Constraint:
         agent_scalars: np.ndarray,
         patient_values: np.ndarray,
         patient_scalars: np.ndarray,
+        agent_counts: np.ndarray | None = None,
+        patient_counts: np.ndarray | None = None,
     ) -> np.ndarray:
-        """The constraint for aligned rows of agent and patient feature and scalar matrices."""
+        """The constraint for aligned rows of agent and patient feature and scalar matrices
+        (and count matrices, stage d5)."""
         columns = {}
         for item in self.literals:
             if isinstance(item, ScalarComparison):
                 columns[item.key] = item.pair_values(agent_scalars, patient_scalars)
             elif item.role == "agent":
-                columns[item.key] = item.instance_values(agent_values, agent_scalars)
+                columns[item.key] = item.instance_values(agent_values, agent_scalars, agent_counts)
             else:
-                columns[item.key] = item.instance_values(patient_values, patient_scalars)
+                columns[item.key] = item.instance_values(
+                    patient_values, patient_scalars, patient_counts
+                )
         return self.evaluate_columns(columns, agent_values.shape[0])
 
     def evaluate_columns(self, columns: Mapping[str, np.ndarray], rows: int) -> np.ndarray:
@@ -235,17 +307,24 @@ class Constraint:
         agents: np.ndarray,
         patient_values: np.ndarray | None = None,
         patient_scalars: np.ndarray | None = None,
+        counts: np.ndarray | None = None,
+        patient_counts: np.ndarray | None = None,
     ) -> np.ndarray:
         """The constraint for every pair of an agent in ``agents`` and any instance as patient:
         shape ``(len(agents), instances)``. Each literal is evaluated once per instance and the
         agent and patient columns are combined by broadcasting. The patients are the rows of
         ``patient_values`` and ``patient_scalars`` when given (the places, stage c1), and the
-        agents' own table otherwise."""
+        agents' own table otherwise; ``counts`` and ``patient_counts`` (stage d5) are the count
+        matrices of the two sides, the agents' for both when the patients' are not given and
+        the patients are the agents' table."""
         agents = np.asarray(agents, dtype=np.intp)
+        own_patients = patient_values is None
         if patient_values is None:
             patient_values = values
         if patient_scalars is None:
             patient_scalars = scalars
+        if patient_counts is None and own_patients:
+            patient_counts = counts
         n = patient_values.shape[0]
         index = np.zeros((len(agents), n), dtype=np.int64)
         for k, item in enumerate(self.literals):
@@ -257,10 +336,12 @@ class Constraint:
                 )
                 index += bit * item.of_difference(difference).astype(np.int64)
             elif item.role == "agent":
-                column = item.instance_values(values, scalars).astype(np.int64)
+                column = item.instance_values(values, scalars, counts).astype(np.int64)
                 index += bit * column[agents][:, None]
             else:
-                column = item.instance_values(patient_values, patient_scalars).astype(np.int64)
+                column = item.instance_values(
+                    patient_values, patient_scalars, patient_counts
+                ).astype(np.int64)
                 index += bit * column[None, :]
         return np.asarray(self.table.bits, dtype=np.uint8)[index].astype(bool)
 
@@ -289,6 +370,8 @@ class Constraint:
 def _literal_record(item: ConstraintLiteral) -> dict[str, Any]:
     if isinstance(item, RoleThreshold):
         return {"scalar": item.threshold.label, "threshold": item.threshold.threshold}
+    if isinstance(item, RoleCount):
+        return {"count": item.count.label, "threshold": item.count.threshold}
     assert isinstance(item, RoleFeature)
     return {"feature": item.feature.label}
 
@@ -325,7 +408,10 @@ class Relation:
 
 
 def relation_pair_matrix(
-    constraints: Sequence[Constraint], values: np.ndarray, scalars: np.ndarray
+    constraints: Sequence[Constraint],
+    values: np.ndarray,
+    scalars: np.ndarray,
+    counts: np.ndarray | None = None,
 ) -> np.ndarray:
     """A conjunction of constraints over every ordered pair of rows, including a row paired with
     itself: shape ``(rows, rows)``."""
@@ -333,18 +419,22 @@ def relation_pair_matrix(
     out = np.ones((n, n), dtype=bool)
     agents = np.arange(n)
     for constraint in constraints:
-        out &= constraint.matrix(values, scalars, agents)
+        out &= constraint.matrix(values, scalars, agents, counts=counts)
     return out
 
 
 def leaf_pair_density(
-    constraints: Sequence[Constraint], leaf_values: np.ndarray, leaf_scalars: np.ndarray
+    constraints: Sequence[Constraint],
+    leaf_values: np.ndarray,
+    leaf_scalars: np.ndarray,
+    leaf_counts: np.ndarray | None = None,
 ) -> float:
     """The proportion of ordered leaf pairs (a leaf paired with itself included) for which the
-    conjunction holds between the leaves' generative vectors, with their own scalars."""
+    conjunction holds between the leaves' generative vectors, with their own scalars (and their
+    counts, stage d5: the typical count where the leaf has the part)."""
     if leaf_values.shape[0] == 0:
         return math.nan
-    return float(relation_pair_matrix(constraints, leaf_values, leaf_scalars).mean())
+    return float(relation_pair_matrix(constraints, leaf_values, leaf_scalars, leaf_counts).mean())
 
 
 class Relations:
@@ -426,7 +516,9 @@ class Relations:
         result = agents != patients
         values, scalars = self.instances.values, self.instances.scalars
         for constraint in self.relation(event_type).constraints:
-            result &= constraint.pair_values(values, scalars, agents, patients)
+            result &= constraint.pair_values(
+                values, scalars, agents, patients, self.instances.counts
+            )
         return result
 
     def matrix(self, event_type: Category | str, chunk_rows: int = CHUNK_ROWS) -> np.ndarray:
@@ -440,7 +532,7 @@ class Relations:
             agents = np.arange(start, min(start + chunk_rows, n))
             block = np.ones((len(agents), n), dtype=bool)
             for constraint in constraints:
-                block &= constraint.matrix(values, scalars, agents)
+                block &= constraint.matrix(values, scalars, agents, counts=self.instances.counts)
             block[np.arange(len(agents)), agents] = False
             out[start : start + len(agents)] = block
         return out
@@ -510,13 +602,14 @@ def generate_relations(
     settings = binary
     leaf_values = np.stack([leaf.values for leaf in tree.leaves])
     leaf_scalars = np.stack([leaf.scalars for leaf in tree.leaves])
+    leaf_counts = np.stack([leaf.counts for leaf in tree.leaves])
     checks_on = settings.density is not None or settings.constraint_min_density is not None
     sampler = _ConstraintSampler(settings, scalars, rules.features, rng_constraints)
     warnings: list[str] = []
     constraint_density: dict[str, float] = {}
 
     def density(constraints: Sequence[Constraint]) -> float:
-        return leaf_pair_density(constraints, leaf_values, leaf_scalars)
+        return leaf_pair_density(constraints, leaf_values, leaf_scalars, leaf_counts)
 
     feature_constraints: list[Constraint] = []
     for label in settings.feature_labels:
@@ -738,15 +831,22 @@ class _ConstraintSampler:
             for f, w in binary.constraint_families.items()
             if w > 0 and (f != "comparison" or comparison_possible)
         }
+        # the pools: the binary features, then the part properties (stage d5), then the
+        # scalars, then the counts of the rich kinds of part; without rich kinds the pools are
+        # those before stage d5
         types = self.sampling.input_types
-        self.pool: list[Feature | int] = [f for f in features.features if f.type in types]
+        self.pool: list[PoolEntry] = [f for f in features.features if f.type in types]
+        self.pool.extend(part_property_entries(features, self.sampling))
         if scalars.count and self.sampling.scalar_weight > 0:
             self.pool.extend(range(1, scalars.count + 1))
-        self.patient_pool: list[Feature | int] = [
+        self.pool.extend(count_entries(features, self.sampling))
+        self.patient_pool: list[PoolEntry] = [
             f for f in self.patient_features.features if f.type in types
         ]
+        self.patient_pool.extend(part_property_entries(self.patient_features, self.sampling))
         if self.patient_scalars.count and self.sampling.scalar_weight > 0:
             self.patient_pool.extend(range(1, self.patient_scalars.count + 1))
+        self.patient_pool.extend(count_entries(self.patient_features, self.sampling))
         self.difference = NormalDist(
             0.0, math.sqrt(scalars.model_std**2 + self.patient_scalars.model_std**2)
         )
@@ -781,16 +881,8 @@ class _ConstraintSampler:
 
     # Literal pools -----------------------------------------------------------------------------
 
-    def _weights(self, entries: Sequence[Feature | int]) -> np.ndarray:
-        return np.array(
-            [
-                self.sampling.scalar_weight
-                if isinstance(e, int)
-                else self.sampling.input_type_weights[e.type]
-                for e in entries
-            ],
-            dtype=float,
-        )
+    def _weights(self, entries: Sequence[PoolEntry]) -> np.ndarray:
+        return np.array([entry_weight(e, self.sampling) for e in entries], dtype=float)
 
     def _pick(self, entries: Sequence[Any], count: int) -> list[Any]:
         if count == 0:
@@ -804,15 +896,47 @@ class _ConstraintSampler:
         picks = self.rng.choice(len(entries), size=count, replace=False, p=p / p.sum())
         return [entries[int(i)] for i in picks]
 
-    def _literals(self, role: str, entries: Sequence[Feature | int]) -> list[ConstraintLiteral]:
+    def _literals(self, role: str, entries: Sequence[PoolEntry]) -> list[ConstraintLiteral]:
         """Literals of one role from pool entries: features by position, then thresholds by
-        scalar, with the thresholds drawn in that order."""
+        scalar, then count thresholds by rich kind (stage d5), with the thresholds drawn in that
+        order."""
         binary = sorted((e for e in entries if isinstance(e, Feature)), key=lambda f: f.position)
         scalars = sorted(e for e in entries if isinstance(e, int))
+        counts = sorted((e for e in entries if isinstance(e, CountEntry)), key=lambda e: e.column)
         result: list[ConstraintLiteral] = [RoleFeature(role, f) for f in binary]
         for scalar in scalars:
             result.append(RoleThreshold(role, self._draw_threshold(scalar, role)))
+        for entry in counts:
+            result.append(RoleCount(role, self._draw_count(entry, role)))
         return result
+
+    def _draw_count(self, entry: CountEntry, role: str = "agent") -> CountThreshold:
+        """A count threshold on a rich kind of part: ``k`` uniformly among the thresholds of the
+        side's taxonomy (stage d5)."""
+        features = self.patient_features if role == "patient" else self.features
+        thresholds = features.count_thresholds
+        k = thresholds[int(self.rng.integers(len(thresholds)))]
+        return CountThreshold(entry.part, entry.column, k)
+
+    def sample_reading_part(self, label: str) -> Constraint:
+        """A constraint that reads a part property or a count threshold (stage d5, the quota
+        ``parts.requirement_rules``): sampled as any constraint is, from this sampler's stream,
+        until one reads a part."""
+        if not any(
+            isinstance(e, CountEntry) or (isinstance(e, Feature) and e.gate is not None)
+            for e in self.pool + self.patient_pool
+        ):
+            raise GenerationError(
+                f"no constraint can read a part for {label}: the pools hold no part property "
+                f"and no count"
+            )
+        for _ in range(MAX_TRIES):
+            constraint = self.sample(label)
+            if constraint.reads_part:
+                return constraint
+        raise GenerationError(
+            f"could not sample a constraint that reads a part for {label} in {MAX_TRIES} tries"
+        )
 
     def _draw_threshold(self, scalar: int, role: str = "agent") -> Threshold:
         settings = self.patient_scalars if role == "patient" else self.scalars
@@ -823,7 +947,7 @@ class _ConstraintSampler:
             scalar, model_quantile_threshold(settings, quantile), quantile, features.scalar_prefix
         )
 
-    def _pool_of(self, role: str) -> list[Feature | int]:
+    def _pool_of(self, role: str) -> list[PoolEntry]:
         return self.patient_pool if role == "patient" else self.pool
 
     def _function(self, family: str, literals: Sequence[ConstraintLiteral]) -> Constraint:

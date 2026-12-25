@@ -16,7 +16,14 @@ import numpy as np
 
 from semantic_world.taxonomy.features import Feature
 from semantic_world.taxonomy.instances import Instances
-from semantic_world.taxonomy.rules import Input, RuleSet, Threshold, input_key, input_sort_key
+from semantic_world.taxonomy.rules import (
+    CountThreshold,
+    Input,
+    RuleSet,
+    Threshold,
+    input_key,
+    input_sort_key,
+)
 from semantic_world.world.identity import DEFINITION_VERSION, rule_set_id
 from semantic_world.world.matrices import (
     AgreementReport,
@@ -33,7 +40,8 @@ class TaxonomyMatrices:
     """The rule set of one taxonomy in the definition's forms."""
 
     symbols: tuple[dict[str, Any], ...]
-    """One entry per non-ISA feature and per scalar: label, kind, derived, fluent, arity."""
+    """One entry per non-ISA feature, per scalar, and (stage d5) per count: label, kind,
+    derived, fluent, arity."""
     literals: tuple[LiteralSpec, ...]
     """The literal table: every input that some rule reads, features by matrix position, then
     threshold literals by scalar and threshold."""
@@ -60,6 +68,13 @@ def _symbol(label: str, kind: str, derived: bool) -> dict[str, Any]:
     return {"label": label, "kind": kind, "derived": derived, "fluent": False, "arity": 1}
 
 
+COUNT_THRESHOLD_KIND = "count_threshold"
+"""The literal kind of a count threshold (stage d5): ``{"kind": "count_threshold", "role":
+None, "count": "COUNT.PART.3", "operator": ">=", "threshold": 2}``."""
+COUNT_KIND = "count"
+"""The symbol kind of a count of parts."""
+
+
 def _literal(item: Input) -> LiteralSpec:
     if isinstance(item, Threshold):
         reads = {
@@ -68,6 +83,14 @@ def _literal(item: Input) -> LiteralSpec:
             "scalar": item.label,
             "operator": ">",
             "threshold": float(item.threshold),
+        }
+    elif isinstance(item, CountThreshold):
+        reads = {
+            "kind": COUNT_THRESHOLD_KIND,
+            "role": None,
+            "count": item.label,
+            "operator": ">=",
+            "threshold": int(item.threshold),
         }
     else:
         reads = {"kind": "feature", "role": None, "feature": item.label}
@@ -80,6 +103,7 @@ def build_rule_matrices(rules: RuleSet) -> TaxonomyMatrices:
     symbols = tuple(
         [_symbol(f.label, f.type, not f.free) for f in features.features]
         + [_symbol(label, "scalar", False) for label in features.scalar_labels]
+        + [_symbol(label, COUNT_KIND, False) for label in features.count_labels]
     )
     read: dict[str, Input] = {}
     for rule in rules.rules:
@@ -109,10 +133,12 @@ def literal_values(
     rules: RuleSet,
     values: np.ndarray,
     scalars: np.ndarray | None = None,
+    counts: np.ndarray | None = None,
 ) -> np.ndarray:
     """The base literal matrix of a set of objects: free features from ``values`` (the non-ISA
-    feature matrix, by position), threshold literals from ``scalars``, and 0 for every literal
-    that a rule computes."""
+    feature matrix, by position, the part properties gated), threshold literals from
+    ``scalars``, count thresholds from ``counts`` (the gated counts, stage d5), and 0 for every
+    literal that a rule computes."""
     features = rules.features
     matrix = taxonomy_matrices.matrices.literal_matrix(values.shape[0])
     for i, literal in enumerate(taxonomy_matrices.literals):
@@ -124,6 +150,11 @@ def literal_values(
             matrix[:, i] = (np.asarray(scalars)[:, scalar - 1] > reads["threshold"]).astype(
                 np.uint8
             )
+        elif reads["kind"] == COUNT_THRESHOLD_KIND:
+            if counts is None:
+                raise ValueError(f"the literal {literal.key} needs count values")
+            column = features.count_labels.index(str(reads["count"]))
+            matrix[:, i] = (np.asarray(counts)[:, column] >= reads["threshold"]).astype(np.uint8)
         else:
             feature: Feature = features[reads["feature"]]
             if feature.free:
@@ -138,7 +169,8 @@ def check_rule_agreement(
     feature that the truth tables gave the instances, and every rule with few inputs must agree
     on every input setting. Raises :class:`AgreementError` otherwise."""
     scalars = instances.scalars if rules.features.scalar_count else None
-    base = literal_values(taxonomy_matrices, rules, instances.values, scalars)
+    counts = instances.counts if rules.features.has_parts else None
+    base = literal_values(taxonomy_matrices, rules, instances.values, scalars, counts)
     expected = {
         rule.output.label: instances.values[:, rule.output.position] for rule in rules.rules
     }

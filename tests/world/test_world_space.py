@@ -181,8 +181,9 @@ def _space_literals(result: WorldResult) -> dict[str, list[PairLiteral]]:
 
 
 def test_the_coordinates_stream_comes_after_every_existing_stream(tiny_full: WorldResult) -> None:
-    assert STREAM_NAMES[-1] == "coordinates"
-    assert list(WorldStreams(1).seeds())[-1] == "world:coordinates"
+    # stage d5 added world:part_quota after it (WM.94's build order)
+    assert STREAM_NAMES.index("coordinates") == len(STREAM_NAMES) - 2
+    assert list(WorldStreams(1).seeds())[-2] == "world:coordinates"
     assert "world:coordinates" in tiny_full.stream_seeds
 
 

@@ -103,6 +103,7 @@ SEARCH_STATES = 3000
 """The breadth-first search of tiny_full's reachable states: every single legal event from
 every state of a layer, for this many layers or until this many states are known."""
 PHASE_D_OFF = {
+    "taxonomy": {"config": "data/taxonomy/tiny_relations.yaml"},
     "event_types": {"preconditions": {"computed_share": 0}, "effects": {"computed_share": 0}},
     "pair_fluents": {
         "backward_functional_rate": 0,
@@ -111,9 +112,11 @@ PHASE_D_OFF = {
         "carry": {"conditional_share": 0},
     },
     "places": {"space": None},
+    "parts": {"requirement_rules": 0},
 }
-"""The three settings of stage d2 off, stage d3a's links, stage d3b's carrying, and stage d4's
-space: the world of stage d1."""
+"""The three settings of stage d2 off, stage d3a's links, stage d3b's carrying, stage d4's
+space, and stage d5's parts (the taxonomy without rich kinds of part, and the quota at 0): the
+world of stage d1."""
 HEAVY_SETTINGS: dict[str, Any] = {
     "event_types": {"preconditions": {"computed_share": 1.0}},
     "pair_fluents": {
@@ -262,8 +265,8 @@ def _brute_pairs(definition: RuntimeDefinition, state: State) -> dict[str, froze
 def test_the_two_streams_come_after_every_existing_stream(tiny_full: WorldResult) -> None:
     # stage d3a added world:links after them, stage d3b world:carry and
     # world:computed_conditions, and stage d4 world:coordinates
-    assert STREAM_NAMES[-7:-4] == ("pair_fluents_d", "computed", "with_rules")
-    assert list(WorldStreams(1).seeds())[-7:-4] == [
+    assert STREAM_NAMES[-8:-5] == ("pair_fluents_d", "computed", "with_rules")
+    assert list(WorldStreams(1).seeds())[-8:-5] == [
         "world:pair_fluents_d",
         "world:computed",
         "world:with_rules",

@@ -17,11 +17,14 @@
 # and a vertical literal on a share of them (vertical_share: up or down on height or an ordinary
 # place scalar), the partners kind among the pair literal kinds (PARTNERS.PAIRFL.loc.PLACERELATION
 # .ADJACENT, WM.98) with the quota pair_fluents.adjacent_rules, and the direction kind among the
-# condition kinds, which the carry conditions alone read (WM.85).
+# condition kinds, which the carry conditions alone read (WM.85). Stage d5 adds the parts (WM.84,
+# WM.88): the taxonomy file relations_full.yaml, which is relations.yaml with ten rich kinds of
+# part, four part properties, and counts, drawn from the taxonomy's part streams, and the quota
+# parts.requirement_rules, drawn from world:part_quota.
 
 name: default_full
 seed: 1
-taxonomy: {config: data/taxonomy/relations.yaml, seed: null}
+taxonomy: {config: data/taxonomy/relations_full.yaml, seed: null}   # relations.yaml with the parts block of stage d5
 
 fluents:
   count: 8
@@ -103,3 +106,6 @@ pair_fluents:
 
 analysis:
   reachability: individual                    # the level of the reachability analysis (stage d2): symbol (the default) or individual, which also writes derived/reachability_individual.csv and the depth by individual (WM.111)
+
+parts:
+  requirement_rules: 2                        # the quota of event types whose requirement reads a part property or a count threshold (stage d5, WM.88), drawn again from world:part_quota when fewer do; the specification's default, 0 in the code until stage d7

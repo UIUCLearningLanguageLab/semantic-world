@@ -27,8 +27,18 @@ STREAM_NAMES = (
     "analysis",
     "scalars",
     "scalar_instances",
+    "parts",
+    "part_rules",
+    "part_tree",
+    "part_instances",
 )
-"""The short names of the generator's streams. The full name is ``taxonomy:<short name>``."""
+"""The short names of the generator's streams. The full name is ``taxonomy:<short name>``. The
+last four are the part streams of stage d5 of ``docs/specs/WORLD_PHASE_D.md``, created after
+every existing stream: ``parts`` draws the rich kinds of part, the determined combinations and
+their layers, and the base rates of the free part properties; ``part_rules`` the rules of the
+determined part properties; ``part_tree`` the part properties' roles and values down the tree
+and the typical counts; ``part_instances`` the instances' part property values and the count
+exceptions. With ``parts.rich_kinds`` 0 nothing is drawn from them."""
 
 
 def stream_seed(master_seed: int, name: str) -> int:
@@ -61,6 +71,10 @@ class Streams:
     analysis: np.random.Generator
     scalars: np.random.Generator
     scalar_instances: np.random.Generator
+    parts: np.random.Generator
+    part_rules: np.random.Generator
+    part_tree: np.random.Generator
+    part_instances: np.random.Generator
 
     def __init__(self, master_seed: int) -> None:
         self.master_seed = master_seed

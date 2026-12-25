@@ -35,6 +35,7 @@ from semantic_world.taxonomy.rules import CONE_ENUMERATION_LIMIT, RuleSet, evalu
 from semantic_world.world.constraints import (
     Constraint,
     Relations,
+    RoleCount,
     RoleFeature,
     RoleThreshold,
     ScalarComparison,
@@ -189,6 +190,12 @@ class _UnknownSide:
             for item in c.literals
             if isinstance(item, RoleThreshold) and item.role == unknown
         )
+        self.counts = _unique(
+            item
+            for c in constraints
+            for item in c.literals
+            if isinstance(item, RoleCount) and item.role == unknown
+        )
         self.comparisons = _unique(
             item for c in constraints for item in c.literals if isinstance(item, ScalarComparison)
         )
@@ -203,6 +210,25 @@ class _UnknownSide:
             cuts.setdefault(self.unknown_scalar(item), set())
         self.scalars = sorted(cuts)
         self.cuts = {s: sorted(cuts[s]) for s in self.scalars}
+        # The counts of parts the unknown side reads (stage d5): the count columns read by the
+        # count literals and by the cones of the binary literals. Each is enumerated over the
+        # taxonomy's count values, gated by the part, which joins the cone.
+        count_columns: set[int] = set()
+        for item in self.binary:
+            for t in rules.count_thresholds_of(item.feature):
+                count_columns.add(t.column)
+        for item in self.counts:
+            count_columns.add(item.count.column)
+        # a count's gate may be a determined part whose rule reads counts of its own (a rich
+        # kind may be a determined part), so the gates' counts join until nothing is added
+        pending = list(count_columns)
+        while pending:
+            part = rules.features.rich_parts[pending.pop()]
+            for t in rules.count_thresholds_of(part):
+                if t.column not in count_columns:
+                    count_columns.add(t.column)
+                    pending.append(t.column)
+        self.count_columns = sorted(count_columns)
         self.patterns, self.intervals, self.approximate = self._enumerate(rules, cone_limit, rng)
 
     def unknown_scalar(self, item: ScalarComparison) -> int:
@@ -213,25 +239,38 @@ class _UnknownSide:
 
     @property
     def literals(self) -> list:
-        return self.binary + self.thresholds
+        return self.binary + self.thresholds + self.counts
 
     def _enumerate(
         self, rules: RuleSet, cone_limit: int, rng: np.random.Generator
     ) -> tuple[np.ndarray, np.ndarray, bool]:
-        """Rows of (binary literal values, threshold literal values) with the interval index of
-        every unknown scalar: exact when small enough, otherwise independent combinations."""
+        """Rows of (binary literal values, threshold literal values, count literal values) with
+        the interval index of every unknown scalar: exact when small enough, otherwise
+        independent combinations. The counts the side reads (stage d5) are enumerated over the
+        taxonomy's count values, each gated by its part, and are not kept in the rows: a count
+        literal's truth is."""
         features = rules.features
         cone: dict[int, Any] = {}
         for item in self.binary:
             for f in rules.cone(item.feature):
                 cone[f.position] = f
+        for column in self.count_columns:
+            # the part that gates a count joins the cone through the free features it depends
+            # on: itself when free, its rule's cone when a rule computes it (a rich kind may be
+            # a determined part)
+            for f in rules.cone(features.rich_parts[column]):
+                cone[f.position] = f
         cone_features = [cone[p] for p in sorted(cone)]
         interval_counts = [len(self.cuts[s]) + 1 for s in self.scalars]
+        count_options = [len(features.count_values) for _ in self.count_columns]
         combos = _rows(
-            itertools.product(*[range(c) for c in interval_counts]), len(self.scalars), np.intp
+            itertools.product(*[range(c) for c in interval_counts + count_options]),
+            len(self.scalars) + len(self.count_columns),
+            np.intp,
         )
         rows = 2 ** len(cone_features) * combos.shape[0]
         n_literals = len(self.literals)
+        n_scalars = len(self.scalars)
         if rows <= 2**cone_limit:
             grid = _rows(
                 itertools.product((0, 1), repeat=len(cone_features)), len(cone_features), np.uint8
@@ -241,21 +280,53 @@ class _UnknownSide:
             free_values = np.zeros((rows, len(features.free)), dtype=np.uint8)
             free_index = {f.label: i for i, f in enumerate(features.free)}
             free_values[:, [free_index[f.label] for f in cone_features]] = grid[g_index]
-            intervals = combos[c_index]
+            intervals = combos[c_index][:, :n_scalars]
             scalar_values = np.zeros((rows, features.scalar_count), dtype=float)
             for k, s in enumerate(self.scalars):
                 representatives = _interval_representatives(self.cuts[s])
                 scalar_values[:, s - 1] = representatives[intervals[:, k]]
             by_output = {r.output.label: r for r in rules.rules}
+            counts = None
+            if features.has_parts:
+                # each count is gated by its part: a free part's column, or a determined
+                # part's rule over the grid; the columns are gated in the parts' layer order,
+                # since a determined part's rule reads only counts of parts below its layer
+                counts = np.zeros((rows, len(features.rich_parts)), dtype=np.int64)
+                count_values = np.array(features.count_values, dtype=np.int64)
+                order = sorted(
+                    range(len(self.count_columns)),
+                    key=lambda k: features.rich_parts[self.count_columns[k]].layer,
+                )
+                for k in order:
+                    column = self.count_columns[k]
+                    part = features.rich_parts[column]
+                    chosen = count_values[combos[c_index][:, n_scalars + k]]
+                    if part.free:
+                        gate = free_values[:, free_index[part.label]]
+                    else:
+                        gate = evaluate_feature(
+                            part, free_values, features, by_output, {}, None, scalar_values, counts
+                        )
+                    counts[:, column] = chosen * gate.astype(np.int64)
             cache: dict[str, np.ndarray] = {}
             columns = [
                 evaluate_feature(
-                    item.feature, free_values, features, by_output, cache, None, scalar_values
+                    item.feature,
+                    free_values,
+                    features,
+                    by_output,
+                    cache,
+                    None,
+                    scalar_values,
+                    counts,
                 )
                 for item in self.binary
             ]
             columns += [
                 item.instance_values(free_values, scalar_values) for item in self.thresholds
+            ]
+            columns += [
+                item.instance_values(free_values, scalar_values, counts) for item in self.counts
             ]
             literal_rows = (
                 np.stack(columns, axis=1).astype(np.intp)
@@ -264,6 +335,12 @@ class _UnknownSide:
             )
             unique = np.unique(np.hstack([literal_rows, intervals]), axis=0)
             return unique[:, :n_literals].astype(np.uint8), unique[:, n_literals:], False
+        # The local test: every literal independent, every interval combination possible.
+        combos = combos[:, :n_scalars]
+        if n_scalars == 0:
+            combos = np.zeros((1, 0), dtype=np.intp)
+        else:
+            combos = np.unique(combos, axis=0)
         # The local test: every literal independent, every interval combination possible.
         if n_literals <= cone_limit:
             literal_rows = _rows(itertools.product((0, 1), repeat=n_literals), n_literals, np.uint8)
@@ -305,8 +382,9 @@ def project(
         item
         for c in constraints
         for item in c.literals
-        if isinstance(item, RoleFeature | RoleThreshold) and item.role == side.known
+        if isinstance(item, RoleFeature | RoleThreshold | RoleCount) and item.role == side.known
     )
+    counts = instances.counts
     comparison_scalars = sorted({side.unknown_scalar(item) for item in side.comparisons})
     by_scalar = {
         s: [item for item in side.comparisons if side.unknown_scalar(item) == s]
@@ -346,7 +424,9 @@ def project(
         m = rows.stop - rows.start
         columns = dict(fixed_columns)
         for item in known_literals:
-            columns[item.key] = shaped(item.instance_values(values[rows], scalars[rows]), 0)
+            columns[item.key] = shaped(
+                item.instance_values(values[rows], scalars[rows], counts[rows]), 0
+            )
         consistent = np.ones((m,) + (1,) * (n_axes - 1), dtype=bool)
         for s in comparison_scalars:
             points = candidate_points[s][rows]

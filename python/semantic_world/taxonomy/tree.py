@@ -6,6 +6,15 @@ Categories are visited depth first, in category order (``CATEGORY.1``, ``CATEGOR
 ``CATEGORY.1.1.1``, ...): a
 category's roles are assigned, its children's free features are generated from its generative
 vector according to those roles, and then each child is visited in turn.
+
+With rich kinds of part (stage d5 of ``docs/specs/WORLD_PHASE_D.md``), the free part properties
+ride along: their roles and their bits are drawn beside the PROPERTY and PART features', with the
+same proportions and probabilities, but from the ``taxonomy:part_tree`` stream, so that the
+existing streams draw exactly what they drew before. Each category also carries a typical count
+for every rich kind of part (WM.89): a category whose parent has the part inherits the parent's,
+and every other category draws its own, from ``parts.counts`` with equal weights; the count the
+category's members have with the part. The similarity bound is judged on the PROPERTY and PART
+features alone.
 """
 
 from __future__ import annotations
@@ -54,6 +63,12 @@ class Category:
     children: list[Category] = field(default_factory=list)
     scalars: np.ndarray = field(default_factory=lambda: np.zeros(0))
     """The category's value on every scalar dimension."""
+    typical: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
+    """The typical count of every rich kind of part (stage d5), in rich-kind order: the count a
+    member has with the part."""
+    counts: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
+    """The category's counts: the typical count where its generative vector has the part, 0
+    elsewhere."""
 
     @property
     def is_leaf(self) -> bool:
@@ -138,6 +153,14 @@ class Tree:
         """One row per category: its scalar values, shape ``(categories, scalars)``."""
         return np.stack([c.scalars for c in self.categories])
 
+    def typical_matrix(self) -> np.ndarray:
+        """One row per category: its typical counts (stage d5), ``(categories, rich kinds)``."""
+        return np.stack([c.typical for c in self.categories])
+
+    def counts_matrix(self) -> np.ndarray:
+        """One row per category: its gated counts (stage d5), ``(categories, rich kinds)``."""
+        return np.stack([c.counts for c in self.categories])
+
     def isa_vector(self, category: Category) -> np.ndarray:
         """The ISA features of a category, in category order: 1 for the category and its
         ancestors, 0 otherwise."""
@@ -156,7 +179,12 @@ class Tree:
 def generate_tree(config: Config, rules: RuleSet, streams: Streams) -> Tree:
     """Generate the noun categories: superordinates, roles, children, and leaves."""
     return build_tree(
-        config.tree_settings(), rules, streams.superordinates, streams.tree, streams.scalars
+        config.tree_settings(),
+        rules,
+        streams.superordinates,
+        streams.tree,
+        streams.scalars,
+        streams.part_tree,
     )
 
 
@@ -166,11 +194,15 @@ def build_tree(
     rng_superordinates: np.random.Generator,
     rng_tree: np.random.Generator,
     rng_scalars: np.random.Generator | None = None,
+    rng_parts: np.random.Generator | None = None,
 ) -> Tree:
     """Generate a tree from explicit settings and streams. The world's event-type tree uses this
     with its own settings, an empty rule set over the event-type features, and the
-    ``world:event_tree`` stream."""
-    return _TreeBuilder(settings, rules, rng_superordinates, rng_tree, rng_scalars).build()
+    ``world:event_tree`` stream. ``rng_parts`` (``taxonomy:part_tree``) is needed when the
+    features have rich kinds of part (stage d5)."""
+    return _TreeBuilder(
+        settings, rules, rng_superordinates, rng_tree, rng_scalars, rng_parts
+    ).build()
 
 
 def stochastic_round(x: float, rng: np.random.Generator) -> int:
@@ -187,6 +219,7 @@ class _TreeBuilder:
         rng_superordinates: np.random.Generator,
         rng_tree: np.random.Generator,
         rng_scalars: np.random.Generator | None,
+        rng_parts: np.random.Generator | None = None,
     ) -> None:
         self.settings = settings
         self.rules = rules
@@ -194,8 +227,18 @@ class _TreeBuilder:
         self.rng_superordinates = rng_superordinates
         self.rng_tree = rng_tree
         self.rng_scalars = rng_scalars
+        self.rng_parts = rng_parts
         self.base_rates = self.features.base_rates
         self.n_free = len(self.base_rates)
+        # the part properties (stage d5) come after the PROPERTY and PART features among the
+        # free features and draw from the part stream
+        self.n_base = len(self.features.base_free)
+        self.n_part = self.n_free - self.n_base
+        self.n_rich = len(self.features.rich_parts)
+        self.rich_positions = self.features.rich_positions
+        self.count_values = np.array(self.features.count_values, dtype=np.int64)
+        if (self.n_part or self.n_rich) and rng_parts is None:
+            raise GenerationError("the tree of a taxonomy with rich kinds of part needs rng_parts")
         self.n_scalars = 0 if settings.scalars is None else settings.scalars.count
         self.depth = settings.taxonomy.depth
         self.warnings: list[str] = []
@@ -207,10 +250,15 @@ class _TreeBuilder:
         self.scope_columns = self._scope_columns(bound.scope) if bound is not None else None
 
     def _scope_columns(self, scope: str) -> np.ndarray:
+        """The columns the similarity bound is judged on: the free PROPERTY and PART features,
+        or all PROPERTY and PART features; never the part properties (stage d5), which the
+        bound's settings do not describe."""
         if scope == "free":
-            return self.features.free_positions
+            return np.array([f.position for f in self.features.base_free], dtype=np.intp)
         # ``is_has`` and ``all`` are the same scope now that the taxonomy has no CAN features.
-        return np.arange(len(self.features), dtype=np.intp)
+        return np.array(
+            [f.position for f in self.features.features if f.gate is None], dtype=np.intp
+        )
 
     def build(self) -> Tree:
         superordinates = self._superordinates()
@@ -224,9 +272,60 @@ class _TreeBuilder:
             tuple(self.warnings),
         )
 
-    def _compute(self, free_values: np.ndarray, scalars: np.ndarray | None = None) -> np.ndarray:
+    def _compute(
+        self,
+        free_values: np.ndarray,
+        scalars: np.ndarray | None = None,
+        typical: np.ndarray | None = None,
+    ) -> np.ndarray:
         scalar_rows = None if scalars is None or self.n_scalars == 0 else scalars[None, :]
-        return self.rules.compute(free_values[None, :], scalar_rows)[0]
+        count_rows = None if typical is None or self.n_rich == 0 else typical[None, :]
+        return self.rules.compute(free_values[None, :], scalar_rows, count_rows)[0]
+
+    def _counts(self, values: np.ndarray, typical: np.ndarray) -> np.ndarray:
+        """A category's gated counts: the typical count where it has the part, 0 elsewhere."""
+        if self.n_rich == 0:
+            return np.zeros(0, dtype=np.int64)
+        return typical * values[self.rich_positions].astype(np.int64)
+
+    # Parts (stage d5) ---------------------------------------------------------------------------
+
+    def _random_free(self, rng: np.random.Generator) -> np.ndarray:
+        """Free values at the base rates: the PROPERTY and PART features from ``rng``, the part
+        properties' bits from the part stream."""
+        u = rng.random(self.n_base)
+        if self.n_part:
+            assert self.rng_parts is not None
+            u = np.concatenate([u, self.rng_parts.random(self.n_part)])
+        return (u < self.base_rates).astype(np.uint8)
+
+    def _uniform_free(self, rng: np.random.Generator) -> np.ndarray:
+        """One uniform draw per free feature: the base features' from ``rng``, the part
+        properties' from the part stream."""
+        u = rng.random(self.n_base)
+        if self.n_part:
+            assert self.rng_parts is not None
+            u = np.concatenate([u, self.rng_parts.random(self.n_part)])
+        return u
+
+    def _typical_draw(self) -> np.ndarray:
+        """A typical count for every rich kind of part, from ``parts.counts`` with equal
+        weights, from the part stream."""
+        if self.n_rich == 0:
+            return np.zeros(0, dtype=np.int64)
+        assert self.rng_parts is not None
+        picks = self.rng_parts.integers(len(self.count_values), size=self.n_rich)
+        return self.count_values[picks]
+
+    def _child_typical(self, parent: Category) -> np.ndarray:
+        """A child's typical counts: the parent's where the parent has the part, and a fresh
+        draw elsewhere (WM.89: a category at which the part appears draws; its subcategories
+        inherit; a leaf whose chain never had the part draws its own)."""
+        drawn = self._typical_draw()
+        if self.n_rich == 0:
+            return drawn
+        parent_has = parent.values[self.rich_positions] == 1
+        return np.where(parent_has, parent.typical, drawn)
 
     # Superordinates ------------------------------------------------------------------------------
 
@@ -238,17 +337,28 @@ class _TreeBuilder:
         for index in range(1, self.settings.taxonomy.superordinates + 1):
             label = f"{self.settings.prefix}{index}"
             scalars = self._superordinate_scalars()
+            typical = self._typical_draw()
             if bound is None:
-                free_values = (rng.random(self.n_free) < self.base_rates).astype(np.uint8)
-                values = self._compute(free_values, scalars)
+                free_values = self._random_free(rng)
+                values = self._compute(free_values, scalars, typical)
                 self.tries += 1
             else:
                 free_values, values = self._bounded_superordinate(
-                    label, bound, accepted_scope, rng, scalars
+                    label, bound, accepted_scope, rng, scalars, typical
                 )
                 accepted_scope.append(values[self.scope_columns])
             accepted.append(
-                Category(label, (index,), 1, None, free_values, values, scalars=scalars)
+                Category(
+                    label,
+                    (index,),
+                    1,
+                    None,
+                    free_values,
+                    values,
+                    scalars=scalars,
+                    typical=typical,
+                    counts=self._counts(values, typical),
+                )
             )
         if bound is not None and len(accepted_scope) >= 2:
             sims = cross_similarity(
@@ -283,14 +393,15 @@ class _TreeBuilder:
         accepted_scope: list[np.ndarray],
         rng: np.random.Generator,
         scalars: np.ndarray | None = None,
+        typical: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         assert self.scope_columns is not None
         closest: tuple[float, float] = (float("inf"), float("nan"))
         best_candidate: np.ndarray | None = None
         for _ in range(bound.max_tries):
             self.tries += 1
-            free_values = (rng.random(self.n_free) < self.base_rates).astype(np.uint8)
-            values = self._compute(free_values, scalars)
+            free_values = self._random_free(rng)
+            values = self._compute(free_values, scalars, typical)
             violation, similarity = self._violation(
                 values[self.scope_columns], accepted_scope, bound
             )
@@ -301,7 +412,7 @@ class _TreeBuilder:
                 best_candidate = free_values
         if bound.local_search and best_candidate is not None:
             free_values, values, closest = self._local_search(
-                best_candidate, closest, accepted_scope, bound, scalars
+                best_candidate, closest, accepted_scope, bound, scalars, typical
             )
             if closest[0] == 0.0:
                 return free_values, values
@@ -321,23 +432,25 @@ class _TreeBuilder:
         accepted_scope: list[np.ndarray],
         bound: SimilarityBound,
         scalars: np.ndarray | None = None,
+        typical: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray, tuple[float, float]]:
-        """Flip one free feature at a time, always the flip that most reduces the largest
-        violation, until the bound holds or no flip helps."""
+        """Flip one free feature at a time (a PROPERTY or PART feature, never a part property),
+        always the flip that most reduces the largest violation, until the bound holds or no
+        flip helps."""
         assert self.scope_columns is not None
         current = start.copy()
-        current_values = self._compute(current, scalars)
+        current_values = self._compute(current, scalars, typical)
         current_violation = closest
-        for _ in range(10 * max(self.n_free, 1)):
+        for _ in range(10 * max(self.n_base, 1)):
             if current_violation[0] == 0.0:
                 break
             best: tuple[float, float] | None = None
             best_index = -1
             best_values: np.ndarray | None = None
-            for i in range(self.n_free):
+            for i in range(self.n_base):
                 candidate = current.copy()
                 candidate[i] ^= 1
-                values = self._compute(candidate, scalars)
+                values = self._compute(candidate, scalars, typical)
                 violation = self._violation(values[self.scope_columns], accepted_scope, bound)
                 if best is None or violation[0] < best[0]:
                     best, best_index, best_values = violation, i, values
@@ -366,14 +479,18 @@ class _TreeBuilder:
         for j in range(1, count + 1):
             free_values = self._child_free_values(category, copy_probability, rng)
             scalars = self._child_scalars(category)
+            typical = self._child_typical(category)
+            values = self._compute(free_values, scalars, typical)
             child = Category(
                 f"{category.label}.{j}",
                 category.indices + (j,),
                 level + 1,
                 category,
                 free_values,
-                self._compute(free_values, scalars),
+                values,
                 scalars=scalars,
+                typical=typical,
+                counts=self._counts(values, typical),
             )
             children.append(child)
         category.children = children
@@ -381,11 +498,23 @@ class _TreeBuilder:
             self._visit(child)
 
     def _assign_roles(self, category: Category, level: int, rng: np.random.Generator) -> np.ndarray:
-        inheritance = self.settings.inheritance
+        """The roles of the free features at a category: the PROPERTY and PART features' from
+        ``rng``, and the free part properties' (stage d5) from the part stream, with the same
+        proportions."""
         roles = np.full(self.n_free, Role.UNDIAGNOSTIC, dtype=np.int8)
         if category.parent is not None:
             roles[category.parent.defining_mask()] = Role.DEFINING_INHERITED
-        available = np.flatnonzero(roles == Role.UNDIAGNOSTIC)
+        self._draw_roles(roles, level, rng, 0, self.n_base)
+        if self.n_part:
+            assert self.rng_parts is not None
+            self._draw_roles(roles, level, self.rng_parts, self.n_base, self.n_free)
+        return roles
+
+    def _draw_roles(
+        self, roles: np.ndarray, level: int, rng: np.random.Generator, start: int, stop: int
+    ) -> None:
+        inheritance = self.settings.inheritance
+        available = start + np.flatnonzero(roles[start:stop] == Role.UNDIAGNOSTIC)
         size = len(available)
         n_defining = stochastic_round(inheritance.proportion_defining[level - 1] * size, rng)
         n_characteristic = stochastic_round(
@@ -396,15 +525,14 @@ class _TreeBuilder:
             chosen = rng.choice(available, size=n_defining + n_characteristic, replace=False)
             roles[chosen[:n_defining]] = Role.DEFINING_NEW
             roles[chosen[n_defining:]] = Role.CHARACTERISTIC
-        return roles
 
     def _child_free_values(
         self, parent: Category, copy_probability: float, rng: np.random.Generator
     ) -> np.ndarray:
         """A child's free features from the parent's generative vector and roles. One uniform
         draw per free feature decides the flip of a characteristic feature or the value of an
-        undiagnostic one."""
-        u = rng.random(self.n_free)
+        undiagnostic one (the part properties' draws from the part stream)."""
+        u = self._uniform_free(rng)
         values = parent.free_values.copy()
         characteristic = parent.roles == Role.CHARACTERISTIC
         values[characteristic] ^= (u[characteristic] >= copy_probability).astype(np.uint8)
@@ -441,7 +569,8 @@ class _TreeBuilder:
                 break
             copy_probability = inheritance.characteristic_probability[parent.level - 1]
             leaf.free_values = self._child_free_values(parent, copy_probability, rng)
-            leaf.values = self._compute(leaf.free_values, leaf.scalars)
+            leaf.values = self._compute(leaf.free_values, leaf.scalars, leaf.typical)
+            leaf.counts = self._counts(leaf.values, leaf.typical)
         other = self.leaf_vectors[leaf.values.tobytes()]
         raise GenerationError(
             f"leaf {leaf.label} duplicates leaf {other} on every feature after "

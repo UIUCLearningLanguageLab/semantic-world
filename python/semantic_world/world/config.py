@@ -727,6 +727,21 @@ class EventTypesConfig:
 
 
 @dataclass(frozen=True)
+class PartsConfig:
+    """The ``parts`` block of a world configuration (stage d5 of ``docs/specs/WORLD_PHASE_D.md``,
+    "Parts", WM.88): the quota of event types whose requirement reads a part property or a
+    count threshold, drawn from ``world:part_quota``. The specification's default is 2; the
+    code's default is 0 until stage d7 (WM.63's pattern), and ``tiny_full.yaml`` and
+    ``default_full.yaml`` carry the specification's value. The quota needs a taxonomy with rich
+    kinds of part; without them it is an error when positive."""
+
+    requirement_rules: int = 0
+
+    def resolved(self) -> dict[str, Any]:
+        return {"requirement_rules": self.requirement_rules}
+
+
+@dataclass(frozen=True)
 class Config:
     """A validated world configuration."""
 
@@ -749,6 +764,8 @@ class Config:
     block."""
     analysis: AnalysisConfig = AnalysisConfig()
     """The analyses' settings (stage d2): the reachability level."""
+    parts: PartsConfig = PartsConfig()
+    """The parts block (stage d5): the quota ``requirement_rules``."""
 
     def __post_init__(self) -> None:
         if self.numeric_fluents is None:
@@ -807,6 +824,7 @@ class Config:
             ),
             "pair_fluents": self.pair_fluents.resolved(),
             "analysis": self.analysis.resolved(),
+            "parts": self.parts.resolved(),
         }
 
 
@@ -1042,6 +1060,20 @@ def _read_analysis(node: _Node) -> AnalysisConfig:
     level = node.choice("reachability", "symbol", REACHABILITY_LEVELS)
     node.finish()
     return AnalysisConfig(level)
+
+
+def _read_parts(node: _Node, taxonomy_run: TaxonomyRunConfig) -> PartsConfig:
+    """The ``parts`` block (stage d5): the quota ``requirement_rules``, which needs rich kinds
+    of part in the taxonomy."""
+    quota = node.int("requirement_rules", 0, min=0)
+    node.finish()
+    if quota > 0 and not taxonomy_run.parts.on:
+        raise node.error(
+            "requirement_rules",
+            f"is {quota}, but the taxonomy configuration has no rich kind of part "
+            f"(parts.rich_kinds); the quota needs part properties or counts to read",
+        )
+    return PartsConfig(quota)
 
 
 def _read_roles(node: _Node, key: str, default: dict[str, float]) -> dict[str, float]:
@@ -1413,6 +1445,7 @@ def config_from_mapping(data: Any, *, source: str = "<mapping>", seed: int | Non
     place_event_types = _read_place_event_types(root, places, taxonomy_run)
     pair_fluents = _read_pair_fluents(root.mapping("pair_fluents"), fluents, places is not None)
     analysis = _read_analysis(root.mapping("analysis"))
+    parts = _read_parts(root.mapping("parts"), taxonomy_run)
     root.finish()
     return Config(
         name,
@@ -1427,6 +1460,7 @@ def config_from_mapping(data: Any, *, source: str = "<mapping>", seed: int | Non
         place_event_types,
         pair_fluents,
         analysis,
+        parts,
     )
 
 

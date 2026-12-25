@@ -15,7 +15,7 @@ from semantic_world.common.boolean import TruthTable
 from semantic_world.taxonomy.config import Config, ConfigError, config_from_mapping, load_config
 from semantic_world.taxonomy.errors import GenerationError
 from semantic_world.taxonomy.expressions import Expr, ExpressionError, parse_expression
-from semantic_world.taxonomy.features import Feature, FeatureSet, build_features
+from semantic_world.taxonomy.features import Feature, FeatureSet, build_features, with_parts
 from semantic_world.taxonomy.fixed import NodeVectors, compute_node_vectors
 from semantic_world.taxonomy.generate import TaxonomyResult, generate
 from semantic_world.taxonomy.instances import Instances, generate_instances
@@ -52,4 +52,5 @@ __all__ = [
     "load_config",
     "parse_expression",
     "stream_seed",
+    "with_parts",
 ]

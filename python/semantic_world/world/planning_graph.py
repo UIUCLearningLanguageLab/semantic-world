@@ -30,7 +30,18 @@ PAIR_FACT = "pair"
 SOME_FACT = "some"
 SOMEOF_FACT = "someof"
 COMPUTED_FACT = "computed"
-FACT_KINDS = (FLUENT_FACT, NUMERIC_FACT, PAIR_FACT, SOME_FACT, SOMEOF_FACT, COMPUTED_FACT)
+COUNT_FACT = "count"
+"""A count threshold a requirement or a rule reads (stage d5): ``COUNT.PART.<n>>=k``, static,
+true for the entities with at least k of the part, at depth 0 or never."""
+FACT_KINDS = (
+    FLUENT_FACT,
+    NUMERIC_FACT,
+    PAIR_FACT,
+    SOME_FACT,
+    SOMEOF_FACT,
+    COMPUTED_FACT,
+    COUNT_FACT,
+)
 
 
 def numeric_fact(fluent: str, threshold: float) -> str:
@@ -493,6 +504,7 @@ def effect_text(effect: Effect) -> str:
 __all__ = [
     "COMPUTED_FACT",
     "DEPENDENCIES_FILE",
+    "COUNT_FACT",
     "FACT_KINDS",
     "FLUENT_FACT",
     "LEVELS",

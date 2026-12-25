@@ -1,0 +1,33 @@
+# The tiny taxonomy with 1 scalar dimension and the parts of stage d5 of
+# docs/specs/WORLD_PHASE_D.md: tiny_relations.yaml with a parts block, held apart until stage d7
+# (the pattern of Jon's ruling WM.63), so that the tiny world and corpus keep running on their
+# own taxonomy. The tiny full world (data/world/tiny_full.yaml) builds on it. With the parts block
+# removed the run is byte-identical to tiny_relations.yaml's: the parts draw from streams of their
+# own, created after the taxonomy's existing streams.
+
+name: tiny_relations_full
+seed: 1
+
+features:
+  property:  {count: 8, proportion_determined: 0.25, expected_true_free: 2}
+  part: {count: 8, proportion_determined: 0.25, expected_true_free: 2}
+  base_rate_heterogeneity: null  # equal base rates: with 6 free features of a type, heterogeneous rates can leave a
+                                 # superordinate with no true feature, which the similarity bound cannot place
+
+taxonomy:
+  superordinates: 2
+  depth: 2
+  branching: 2
+
+instances:
+  per_leaf: 3
+
+scalars:
+  count: 1
+
+parts:
+  rich_kinds: 2                  # the kinds of part (PART.<n>) that get part properties and a count, drawn uniformly from taxonomy:parts (the specification's tiny value: 2 of 8)
+  properties: 2                  # the shared part properties PARTPROPERTY.1 and 2; each combination with a rich kind is a feature of the whole, PART.<n>.PARTPROPERTY.<m>
+  proportion_determined: 0.25    # the share of the combinations determined by rules, drawn from taxonomy:part_rules
+  counts: [1, 2, 4]              # the typical counts a category draws from, with equal weights, from taxonomy:part_tree
+  count_exception_rate: 0.05     # the rate at which an instance with the part has one fewer than its category's typical count, never below 1, from taxonomy:part_instances

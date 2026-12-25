@@ -939,8 +939,47 @@ def world_stats(
             is not None
             else {}
         ),
+        **(
+            {"parts": parts_block}
+            if statics is not None and (parts_block := parts_stats(statics)) is not None
+            else {}
+        ),
         "episodes": episodes,
     }
+
+
+def parts_stats(statics: StaticWorld) -> dict[str, Any] | None:
+    """The ``parts`` block of ``world_stats.yaml`` (stage d5), or None when the taxonomy has no
+    rich kind of part: the taxonomy's parts summary (the rich kinds, the part properties, the
+    typical counts, and the exceptions), the requirements that read a part property or a count
+    threshold (by kind of event type, with the labels), the taxonomy's rules that read one, and
+    the counts of the quota ``parts.requirement_rules``."""
+    from semantic_world.world.statics import requirements_reading_parts
+    from semantic_world.world.unary import rule_reads_part
+
+    taxonomy = statics.taxonomy
+    if not taxonomy.features.has_parts:
+        return None
+    reading = requirements_reading_parts(statics.unary, statics.relations)
+    one_place = sorted(
+        label for label, reads in reading.items() if reads and label.startswith("EVENTTYPE1.")
+    )
+    two_place = sorted(
+        label for label, reads in reading.items() if reads and not label.startswith("EVENTTYPE1.")
+    )
+    rules = [r.output.label for r in taxonomy.rules.rules if rule_reads_part(r)]
+    block: dict[str, Any] = {
+        **taxonomy.summary["parts"],
+        "requirements_reading_parts": {
+            "one_place": len(one_place),
+            "two_place": len(two_place),
+            "labels": one_place + two_place,
+        },
+        "rules_reading_parts": {"count": len(rules), "labels": rules},
+    }
+    if statics.part_quota is not None:
+        block["quota"] = dict(statics.part_quota)
+    return block
 
 
 def link_stats(

@@ -63,6 +63,23 @@
   "summary.yaml": "a7f3c68634a76d50bc0994096b7eb4ca505f7b2403b8c613e2f64cf2d2a02811",
   "tree.csv": "650da2315cee21a8e1c34e3f3cc55e280de6ed38d2d5b95809dd3213f135c007"
  },
+ "relations_full": {
+  "base.csv": "cef6a574273137760e409185f4b7706a486a6357a42ce262b52ed6d6c51c87de",
+  "categories_defining.csv": "7569b0534bf4f85a170c5f9ad47504af13526b101eb5c6c203f5d23a801f1ce2",
+  "categories_generative.csv": "a3deaa1eef31fea036a670d609b66eed27ff382f25ec242d95f8729d3b5bfe03",
+  "categories_mean.csv": "aa15e0f0ffad27ab6c38cb9855e2e7918e81b371f6b80f82bd798661079e8401",
+  "derived/manifest.yaml": "f494f335bfcff74768df5e3c6bc30e55bc1ed341f93201eefcad2bc733b7606a",
+  "derived/static_features.csv": "396e8105588d1fbbc6903332145ad0e4a3d6988436b952b92289248da67493b7",
+  "feature_stats.csv": "2e7dafeacf8372560baece92a6285cd3b51db39b34e891cf29bfbe8e8f92a5e3",
+  "features.csv": "acfa4efae2d79aa2130e36f5b0ea0b12f1cc07c5240c7e6569b7e1289e433cc0",
+  "parts.csv": "723492cd55de09da06e91beee231aa96fbf32878c1a8891d7916d7ef8321c419",
+  "roles.csv": "b163a7b7e42278ae2c6082f7eb7567b25511c5631d81f624f46fde9bec5bc177",
+  "rule_matrices.json": "be4ffd37f61284a42a9321bb1ea7de77845f7e41ebba98ac5018c91bc1919c02",
+  "rules.yaml": "ff08ab6d2bb0ed581e7d635440812d807a26d128d956f26c2c3146f5dc4caa60",
+  "similarity.csv": "5fd9664701e9981a70e3cf26de2aa1a6b3d44921831a3a9a5646abc4000492fb",
+  "summary.yaml": "17a3005d0ca6eb39b547548484f0abf27e5a631d14b7e7474eea478ce2786add",
+  "tree.csv": "650da2315cee21a8e1c34e3f3cc55e280de6ed38d2d5b95809dd3213f135c007"
+ },
  "rule_file": {
   "base.csv": "c940ee26fe4cd42c1bb0911bef04fb9534b567cfe380211e3e554130bcd5c08e",
   "categories_defining.csv": "15fdd5d06a10a97b6bdf68635b484ed958a6208a3c84a6311ca278b1992529d5",
@@ -109,6 +126,23 @@
   "rules.yaml": "d432300f120e89f5ea473cb0de4dab6e03f399c83735e86bd5ecdbdbe8baa9f3",
   "similarity.csv": "e5341a391b9e015f6bbdcf2caa9283c9e6331b608e53cbf27ed14fd621f9bce8",
   "summary.yaml": "2d1e22f4bd9fced3fdfc1642aaea8f456e38ac761c84859477eac8cba6ef9805",
+  "tree.csv": "026c1ced1a73307f14625e706675f7f422f37fe708dcc04c727842a211c3c5c9"
+ },
+ "tiny_relations_full": {
+  "base.csv": "38f2ebf6114b18bbbe1d0a13416da30745938900288035aa01e8711ffa9dc7d3",
+  "categories_defining.csv": "8280afc79abde7dd35e76730a275c280af9069b31aa138bc8ae4188c5f5c01a5",
+  "categories_generative.csv": "3bf3b8b6f5ec2202cba3fc5bfe937a38ed795ecc0bce9b0f03e93f33c31b6c67",
+  "categories_mean.csv": "646b1e35dbb67a352cd4b99c282a331a23e2b7ff805ca42be69901d65735d04f",
+  "derived/manifest.yaml": "7948cc718ec96819e6089f2ad8bed58500edd144785e4080668a71651b21250b",
+  "derived/static_features.csv": "e4a9333c03c02ea9e3c4ffbd3440384a28653dbf7feca6ba23fdb2ef62d37a51",
+  "feature_stats.csv": "aaf0be5e40579f36dd818be0ad89e09561d617bc398ecfbc10e1f7ac718e5db4",
+  "features.csv": "66c08670c34d5fce64c9f8b06fe84b4a66bfdda0c9c9ea181a38fd3c7e14c524",
+  "parts.csv": "adf215e88a00fbb9ebcf00866f7e2ccf8e14c3ddc84b8db40fee3c71aa823e64",
+  "roles.csv": "0bb244407a77761f9186213b05fd227ec1ee94bf5a07160f01f3f883c6cf63b4",
+  "rule_matrices.json": "e1602f52731c5a08d77e9dea48150eb55939148a68a6e35ed715a58d5f4f801d",
+  "rules.yaml": "20728420e510e87ec49011657fd4671678f15a086f27dfced857e1bb1a832368",
+  "similarity.csv": "21e90e10a4c92927c333f62f857c937203b3ea2d3fe32ba47449fd49ceec80a4",
+  "summary.yaml": "996a5ccfafdbe207bf7913c22252fbbc5fdf4a8975d6139efac0f3e5a4fc6b88",
   "tree.csv": "026c1ced1a73307f14625e706675f7f422f37fe708dcc04c727842a211c3c5c9"
  }
 }

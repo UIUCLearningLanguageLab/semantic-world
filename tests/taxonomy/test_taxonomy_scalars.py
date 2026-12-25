@@ -46,7 +46,13 @@ def test_scalar_defaults_keep_scalars_off() -> None:
     assert config.scalars.threshold_quantiles == (0.2, 0.8)
     assert config.scalars.thermometer_bins == 0
     assert config.scalars.labels == ()
-    assert config.rules.sampling.input_type_weights == {"property": 1, "part": 1, "scalar": 1}
+    assert config.rules.sampling.input_type_weights == {
+        "property": 1,
+        "part": 1,
+        "part_property": 1,
+        "count": 1,
+        "scalar": 1,
+    }
     assert config.rules.sampling.input_types == ("property", "part")
     assert config.rules.sampling.scalar_weight == 1
     resolved = config.resolved()
@@ -85,7 +91,13 @@ def test_scalar_settings_load_and_resolve() -> None:
 
 def test_scalar_input_type_weight_defaults_to_one() -> None:
     config = config_from_mapping({"rules": {"input_type_weights": {"property": 1, "part": 0}}})
-    assert config.rules.sampling.input_type_weights == {"property": 1, "part": 0, "scalar": 1}
+    assert config.rules.sampling.input_type_weights == {
+        "property": 1,
+        "part": 0,
+        "part_property": 1,
+        "count": 1,
+        "scalar": 1,
+    }
     config = config_from_mapping(
         {"rules": {"input_type_weights": {"property": 2, "part": 1, "scalar": 0}}}
     )

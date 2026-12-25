@@ -4,7 +4,7 @@ The taxonomy generator builds an artificial world of categories and objects. The
 
 This guide covers running the generator, the ideas behind it, the configuration file, the output files, and the Python interface. The design is specified in `docs/specs/TAXONOMY_GENERATOR.md` and `docs/specs/TAXONOMY_RELATIONS.md`, with the changes of the world-and-language refactor (`docs/specs/WORLD_AND_LANGUAGE.md`, "Labels" and "Taxonomy outputs").
 
-**Status.** Complete: the base generator and scalar dimensions. Since stage a5b of the world-and-language refactor, the generator writes the labels of that specification (`CATEGORY.1.2`, `INSTANCE.1.2.3`, `PROPERTY.4`, `PART.5`, `SCALARDIM.1`), writes the base vector and the derived values apart (`base.csv` and `derived/`), and makes categories, instances, features, and scalars only. The actions (the old CAN features) and the verbs with their relations are made by the world package; see "Where CAN features and verbs went" below, and `WORLD.md` for the world package itself. Since stage c1 of phase (c), a run can be a taxonomy of places (`labels.kind: place`): the same generator, writing the place labels, which the world package runs as its second taxonomy; see "Place taxonomies" below.
+**Status.** Complete: the base generator and scalar dimensions. Since stage a5b of the world-and-language refactor, the generator writes the labels of that specification (`CATEGORY.1.2`, `INSTANCE.1.2.3`, `PROPERTY.4`, `PART.5`, `SCALARDIM.1`), writes the base vector and the derived values apart (`base.csv` and `derived/`), and makes categories, instances, features, and scalars only. The actions (the old CAN features) and the verbs with their relations are made by the world package; see "Where CAN features and verbs went" below, and `WORLD.md` for the world package itself. Since stage d5a of phase (d) (`docs/specs/WORLD_PHASE_D.md`, "Parts"), a run can have **parts worth talking about**: a set number of its kinds of part are rich, every rich kind has the shared part properties as gated features of the whole, and every instance has a count of each rich kind; see "Parts" below. The settings are off by default and on in `tiny_relations_full.yaml` and `relations_full.yaml`, the taxonomies of the world package's full configurations. Since stage c1 of phase (c), a run can be a taxonomy of places (`labels.kind: place`): the same generator, writing the place labels, which the world package runs as its second taxonomy; see "Place taxonomies" below.
 
 ## Quick start
 
@@ -36,6 +36,8 @@ The example configurations in `data/taxonomy/` are:
 | `rule_file.yaml` | The default world with rules drawn from a rule file (`rules/example.yaml`) instead of the automatic settings. |
 | `tiny_relations.yaml` | The tiny world with 1 scalar dimension. The tiny world of the world package (`data/world/tiny.yaml`) builds on it. |
 | `relations.yaml` | The default world with 2 scalar dimensions. The default world of the world package (`data/world/default.yaml`) builds on it. |
+| `tiny_relations_full.yaml` | `tiny_relations.yaml` with the parts of stage d5a: 2 rich kinds of part among its 8, 2 part properties, and counts from `[1, 2, 4]`. The world package's `data/world/tiny_full.yaml` builds on it. |
+| `relations_full.yaml` | `relations.yaml` with the parts of stage d5a: 10 rich kinds among its 40, 4 part properties, and counts from `[1, 2, 4]`. `data/world/default_full.yaml` builds on it. |
 | `places_default.yaml` | The default place taxonomy (`labels.kind: place`): 2 superordinates, depth 2, branching 3, 2 places per kind (12 places), 12 place properties, no place parts, 2 place scalars. The default world runs it as its second taxonomy (stage c1). |
 | `places_tiny.yaml` | The tiny place taxonomy: 2 superordinates at depth 1 with 2 places each (4 places), 4 place properties, 1 place scalar. The tiny world runs it. |
 
@@ -74,6 +76,8 @@ The `type` column of `features.csv` keeps `property`, `part`, and `scalar`, and 
 - **ISA** features record membership. An instance has `ISA.CATEGORY.1 = 1` and `ISA.CATEGORY.1.2 = 1` when it belongs to leaf `CATEGORY.1.2`. ISA features come from the tree alone. No rule reads them.
 - **PROPERTY** features are properties, and **PART** features are parts. The type names follow the labels since stage a6 of the world-and-language refactor: `features.property` configures the PROPERTY features and `features.part` the PART features, and the `type` column of `features.csv` says `property` or `part`. The old keys and type names (`is`, `has`) fail with an error that names the new ones.
 - **Scalar** dimensions (`SCALARDIM.<n>`) are continuous values, such as size. Scalars are off unless the configuration turns them on.
+- **Part property** features (`PART.<n>.PARTPROPERTY.<m>`, type `part_property`; stage d5a) are features of the whole about one of its parts: "has `PART.<n>`, and the part has `PARTPROPERTY.<m>`". They exist for the rich kinds of part alone, are free or determined as the other features are, and are 0 whenever the whole lacks the part.
+- **Counts** (`COUNT.PART.<n>`, type `count`; stage d5a) are integers, one per rich kind of part: how many of that part the instance has, 0 without the part. Rules read them through thresholds, `COUNT.PART.<n> >= k`.
 
 PROPERTY and PART features are either **free** or **determined**. A free feature's value comes from sampling and inheritance. A determined feature's value is computed by a rule from other features. A configured proportion of each type is determined.
 
@@ -118,6 +122,14 @@ A superordinate's scalar values are drawn from a standard normal distribution. E
 
 Rules can read scalars through threshold literals, such as `SCALARDIM.1 > -0.5822`. Inside a rule, a threshold literal acts like a binary input. Thresholds come from the configuration alone, never from the realized data. With `scalars.count: 0`, the world is purely binary.
 
+### Parts
+
+Since stage d5a of phase (d) (`docs/specs/WORLD_PHASE_D.md`, "Parts"; Jon's decisions WM.86 to WM.89), a `parts` block makes some kinds of part rich. `parts.rich_kinds` of the PART features are drawn uniformly, free or determined (default 0: the block is off). Each rich kind gets the shared part properties, `parts.properties` of them (default 4): the combination `PART.<n>.PARTPROPERTY.<m>` is a feature of the whole, drawn by the tree's own machinery (roles, inheritance, base rates from the PROPERTY settings) with its part as its **gate**: it is set to 0 wherever the whole lacks the part, and a determined combination's rule is `PART.<n> AND <drawn rule>`. `parts.proportion_determined` of the combinations are determined (default 0.25, rounded half up). Owl wings and bat wings can then differ, and a rule may say that a thing with a sharp PART.2 has PROPERTY.7.
+
+Every rich kind also has a **count**, `COUNT.PART.<n>`. A superordinate draws a typical count for every rich kind from `parts.counts` (default `[1, 2, 4]`, equal weights); a child inherits its parent's typical count where the parent has the part, and draws its own where the parent lacks it, so that the count is fixed from the category at which the part appears down to the leaves below. An instance with the part takes its leaf's typical count, except at `parts.count_exception_rate` (default 0.05), where it has one fewer, never below 1; an instance without the part has 0. Rules read a count through a threshold, `COUNT.PART.<n> >= k`, with `k` among the count values above the smallest (so `>= 2` and `>= 4` by default; `>= 1` is the part itself), and the threshold's negation prints as `< k`.
+
+The parts are drawn from four streams of their own, created after every existing stream (`parts`, `part_rules`, `part_tree`, `part_instances`), so that a run with `rich_kinds: 0` is byte-identical to the run without the block; the golden hashes of the tests check it. The world package reads the part properties and the counts in its requirements (`WORLD.md`, "Parts").
+
 ### Three vectors for every category
 
 Every category, leaves included, gets three vectors:
@@ -143,7 +155,7 @@ CATEGORY.1.2,CATEGORY.1,2,0,3
 
 ### `features.csv`
 
-One row per feature: `label`, `type` (`isa`, `property`, `part`, or `scalar`), `kind` (`free` or `determined`), `layer`, and `base_rate` (free binary features only).
+One row per feature: `label`, `type` (`isa`, `property`, `part`, `scalar`, and since stage d5a `part_property` and `count`), `kind` (`free` or `determined`), `layer`, and `base_rate` (free binary features only). The part property rows follow the PART rows, and the count rows follow the scalars.
 
 ### `rules.yaml`
 
@@ -163,11 +175,11 @@ One entry per determined feature. For example:
   min_dnf_literals: 4
 ```
 
-`PROPERTY.7` is true unless `PART.2` is the only one of its four inputs that is true, so every input is relevant. The truth table gives the output for input settings 0000 to 1111, with the first input as the most significant bit. A rule with three inputs is usually an SHJ type, named in `shj_type`; a type that depends on only two of its inputs lists two `relevant_inputs`. Rules that read scalars also list their `thresholds`.
+`PROPERTY.7` is true unless `PART.2` is the only one of its four inputs that is true, so every input is relevant. The truth table gives the output for input settings 0000 to 1111, with the first input as the most significant bit. A rule with three inputs is usually an SHJ type, named in `shj_type`; a type that depends on only two of its inputs lists two `relevant_inputs`. Rules that read scalars also list their `thresholds`, and rules that read counts (stage d5a) their `count_thresholds`, such as `{COUNT.PART.2: 4}` for an input `COUNT.PART.2 >= 4`; every entry has both keys, empty when the rule reads neither.
 
 ### `base.csv`
 
-The base vector: one row per instance, with its label, its leaf, every free PROPERTY and PART feature, and every scalar. These are the inputs of the world; nothing in the file is computed by a rule.
+The base vector: one row per instance, with its label, its leaf, every free PROPERTY and PART feature, since stage d5a every free part property (after the PART features), every scalar, and since stage d5a every count (`COUNT.PART.<n>`, an integer, after the scalars). These are the inputs of the world; nothing in the file is computed by a rule.
 
 ```
 label,leaf,PROPERTY.1,PROPERTY.2,PROPERTY.3,PROPERTY.4,PROPERTY.5,PROPERTY.6,PART.1,PART.2,...
@@ -175,6 +187,10 @@ INSTANCE.1.1.1,CATEGORY.1.1,0,1,0,0,0,1,0,0,...
 ```
 
 `base.csv` replaced the old `instances.csv`, which held the ISA columns, the determined features, and the CAN features as well. The determined features are in `derived/static_features.csv`. A table with the old columns comes from the world package: `python -m semantic_world.world view RUN --preset classic` writes the ISA, PROPERTY, PART, one-place capacity, and scalar columns of a world run (`docs/specs/WORLD_AND_LANGUAGE.md`, "Views").
+
+### `parts.csv`
+
+Only in a run with rich kinds of part (stage d5a): one row per category, with its label and its typical count of each rich kind (`COUNT.PART.<n>`), whether or not the category has the part. An instance's count is its leaf's typical count, one fewer at the exception rate, or 0 without the part.
 
 ### `categories_generative.csv`, `categories_defining.csv`, `categories_mean.csv`
 
@@ -200,7 +216,7 @@ One row per feature: the proportion of instances with the feature, its entropy, 
 
 ### `summary.yaml` and `config.yaml`
 
-`summary.yaml` gives counts, the mean number of true features per instance, constant features, duplicate leaves and instances, the superordinates' similarity range (`similarity_min` and `similarity_max`, written at 6 decimals since stage c2a of the world-and-language refactor, as the CSVs are, because the range comes from a matrix product that differs between machines in the 14th digit; Jon's ruling WM.61), and any warnings. `config.yaml` records the complete resolved configuration and every random seed. Running the generator on an output folder's `config.yaml` reproduces the run exactly.
+`summary.yaml` gives counts, the mean number of true features per instance, constant features, duplicate leaves and instances, since stage d5a a `parts` block in a run with rich kinds (the rich kinds, the properties, the part properties free and determined and their mean per instance, the count values, the exception rate and the exceptions, the instances with a part, and by kind the typical counts, the instances with the part, the exceptions, and the mean count), the superordinates' similarity range (`similarity_min` and `similarity_max`, written at 6 decimals since stage c2a of the world-and-language refactor, as the CSVs are, because the range comes from a matrix product that differs between machines in the 14th digit; Jon's ruling WM.61), and any warnings. `config.yaml` records the complete resolved configuration and every random seed. Running the generator on an output folder's `config.yaml` reproduces the run exactly.
 
 ### `rule_matrices.json`
 
@@ -208,8 +224,8 @@ The same rules as `rules.yaml`, in the form the world runtime computes: two-laye
 
 - `version`: the definition format's version, 1.
 - `rule_set_id`: the rule-set identity, the SHA-256 hash of the canonical JSON of `symbols`, `literals`, `rules`, and (for a taxonomy, an empty) `event_types`. The same configuration and seed always give the same identity. Changing any one rule, or any threshold, changes it.
-- `symbols`: one entry per PROPERTY and PART feature and per scalar: its label, kind (`property`, `part`, or `scalar`), whether it is derived (computed by a rule) or base, whether it is a fluent (never, in a taxonomy), and its arity.
-- `literals`: the literal table: everything the rules read. Each literal has an `index`, its `key` (the variable name in expressions, such as `PROPERTY.3` or `SCALARDIM.2>0.4127`), its `kind` (`feature` or `threshold`), and what it reads.
+- `symbols`: one entry per PROPERTY and PART feature, per scalar, and since stage d5a per part property and per count: its label, kind (`property`, `part`, `scalar`, `part_property`, or `count`), whether it is derived (computed by a rule) or base (a count is never derived), whether it is a fluent (never, in a taxonomy), and its arity.
+- `literals`: the literal table: everything the rules read. Each literal has an `index`, its `key` (the variable name in expressions, such as `PROPERTY.3` or `SCALARDIM.2>0.4127`), its `kind` (`feature`, `threshold`, or since stage d5a `count_threshold`, with its `count`, the operator `>=`, and an integer `threshold`), and what it reads.
 - `rules`: every rule's `output`, `inputs` (indices into the literal table), `truth_table`, and `expression`.
 - `layers`: the matrices, written sparsely. Rules are grouped in dependency layers: a rule that reads only free features and threshold literals is in layer 1, a rule that reads a layer-1 output is in layer 2, and so on. Each layer lists its `terms` (the rows of the first matrix: the literal indices of one term of the rule's minimal DNF, whether each is complemented, and the threshold, which is the number of literals) and its `outputs` (the rows of the second matrix: the output and the indices of its terms within the layer, with threshold 1). A rule that is always true has one term with no literals and threshold 0; a rule that is always false has no terms.
 
@@ -226,7 +242,7 @@ The first line is a term that is true when `PROPERTY.1` is true and `PROPERTY.2`
 
 Derived values: columns computed from the base vector by the rules, written apart from the inputs (REL.16). A taxonomy run holds one table.
 
-- `static_features.csv`: one row per instance, with its label and every determined PROPERTY and PART feature.
+- `static_features.csv`: one row per instance, with its label and every determined PROPERTY and PART feature, and since stage d5a every determined part property.
 - `manifest.yaml`: for each file in the folder, the rule-set identity that produced it.
 
 ```yaml
@@ -268,7 +284,7 @@ A configuration file is YAML. Any parameter left out takes its default. An unkno
 | `rules.negation_probability` | 0.2 | Probability that a rule input is negated. |
 | `rules.arity_3_families` | equal | Weights over SHJ types I–VI and `compositional` for 3-input rules. |
 | `rules.nesting_depth` | `{1: 0.5, 2: 0.5}` | Weights over nesting depth, for rules with 4 or more inputs. |
-| `rules.input_type_weights` | `{property: 1, part: 1, scalar: 1}` | Weights over input types. The scalar weight matters only when scalars are on. |
+| `rules.input_type_weights` | `{property: 1, part: 1, scalar: 1, part_property: 1, count: 1}` | Weights over input types. The scalar weight matters only when scalars are on, and the `part_property` and `count` weights (stage d5a) only with rich kinds of part. |
 | `rules.overrides` | `{}` | Different rule settings for PROPERTY (`property`) or PART (`part`) outputs, for example `{part: {arity: {2: 1, 3: 1}}}`. |
 | `rules.allow_duplicate_rules` | false | Whether two determined features can have identical rules. |
 | `rules.variance_bound` | null | `[low, high]`: resample rules whose expected proportion of true outputs falls outside the range. |
@@ -289,6 +305,11 @@ A configuration file is YAML. Any parameter left out takes its default. An unkno
 | `scalars.instance_drift` | 0.2 | Standard deviation of an instance's change from its leaf. |
 | `scalars.threshold_quantiles` | `[0.2, 0.8]` | Range of quantiles for rule thresholds on scalars. |
 | `scalars.thermometer_bins` | 0 | A number above 0 writes binary thermometer codes for the scalars. |
+| `parts.rich_kinds` | 0 | The number of rich kinds of part (stage d5a, WM.86), drawn uniformly among the PART features; at most their count. 0 turns the parts off, and then nothing below is read. |
+| `parts.properties` | 4 | The number of shared part properties, `PARTPROPERTY.1` and on (WM.87); each rich kind combines with every one of them. |
+| `parts.proportion_determined` | 0.25 | The share of the combinations `PART.<n>.PARTPROPERTY.<m>` computed by rules, rounded half up. |
+| `parts.counts` | `[1, 2, 4]` | The typical counts a category draws from, with equal weights (WM.89): positive integers, distinct, at least one. Rules and requirements read a count at the thresholds above the smallest value. |
+| `parts.count_exception_rate` | 0.05 | The probability that an instance with a part has one fewer than its leaf's typical count, never below 1. |
 
 The keys that configured CAN features and verbs are no longer taxonomy keys. `features.can` and `rules.overrides.can` fail with an error that names `event_types.unary` of the world configuration, and `verbs` with one that names `event_types.binary`.
 
@@ -388,7 +409,7 @@ result.write("runs/taxonomy/tiny_seed7")
 `result` holds everything the run produced:
 
 - `result.tree`: the categories, with `result.tree.leaves` and `result.tree.superordinates`;
-- `result.instances`: the instances, with `result.instances.values` (the PROPERTY and PART features as a NumPy array, without the ISA columns) and `result.instances.labels`;
+- `result.instances`: the instances, with `result.instances.values` (the PROPERTY and PART features as a NumPy array, without the ISA columns), `result.instances.scalars`, `result.instances.counts` (the counts of the rich kinds of part, an integer array with no columns in a run without them; stage d5a), and `result.instances.labels`;
 - `result.rules`: the rules, with `result.rules.rule_for("PROPERTY.7")` for one rule;
 - `result.matrices`: the rules in matrix form (`result.matrices.matrices.evaluate(...)`), and `result.rule_set_id`, the rule-set identity;
 - `result.features`: the feature layout;
