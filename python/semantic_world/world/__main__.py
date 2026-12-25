@@ -128,6 +128,12 @@ def _define(args: argparse.Namespace) -> int:
     episodes = result.stats.get("episodes") or {}
     for label, count in (episodes.get("precondition_redraws") or {}).items():
         print(f"note: the preconditions of {label} were drawn again {count} time(s)")
+    for label, count in (episodes.get("requirement_redraws") or {}).items():
+        print(f"note: the requirement of {label} was drawn again {count} time(s)")
+    for label, count in (episodes.get("feature_redraws") or {}).items():
+        print(
+            f"note: the literal of the event-type feature {label} was drawn again {count} time(s)"
+        )
     for warning in result.warnings:
         print(f"warning: {warning}")
     for warning in episodes.get("warnings") or ():

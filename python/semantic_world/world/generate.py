@@ -62,9 +62,11 @@ from semantic_world.world.event_types import (
     RuleReplacement,
     check_dynamics,
     constraint_from_rule,
+    dead_features,
     generate_event_types,
     link_facts,
     produced_numeric,
+    redraw_feature_literals,
     redraw_preconditions,
 )
 from semantic_world.world.fluents import (
@@ -626,28 +628,126 @@ def define(config: Config) -> WorldResult:
             links,
         )
         episodes = statistics_episodes(definition, statics, config, redraws, requirement_redraws)
-    # a one-place event type still never legal after the planner's rounds has its requirement
-    # drawn again (Jon's ruling WM.141, stage d5b), as WM.135 does for a dead category of
-    # two-place event types, from the part world:requirements:<label>, keeping whether it reads
-    # a part (the quota's promise); the event file's requirements are never drawn again
+    # The second stage of the redraws (the stage d5b follow-up): after the planner's rounds,
+    # the redraw reads the reason (Jon's ruling WM.146). A one-place event type that no
+    # binding is able to perform has its requirement drawn again (WM.141), from the part
+    # world:requirements:<label>, keeping whether it reads a part (the quota's promise); an
+    # event type that some binding can perform but whose precondition never held has its own
+    # precondition literals drawn again, as the planner's rounds do, while it has rounds left;
+    # and an event-type feature whose literal every inheritor carries into a precondition that
+    # stays never legal has that literal drawn again (WM.145 (2)), from parts named after the
+    # feature. Up to MAX_REDRAW_ROUNDS rounds, each with 1,000 statistics episodes more; the
+    # event file's requirements and preconditions are never drawn again.
     explicit_requirements = (
         {label for label, entry in event_file.event_types.items() if entry.requirement is not None}
         if event_file is not None
         else set()
     )
+    feature_redraws: dict[str, int] = {}
     for _ in range(MAX_REDRAW_ROUNDS):
+        never_legal = episodes["never_legal"]
         never_unary = [
             label
-            for label in episodes["never_legal"]
-            if label.startswith(f"{ONE_PLACE}.") and label not in explicit_requirements
+            for label, reason in never_legal.items()
+            if reason == "never_able"
+            and label.startswith(f"{ONE_PLACE}.")
+            and label not in explicit_requirements
+            and requirement_redraws.get(label, 0) < MAX_REDRAW_ROUNDS
         ]
-        if not never_unary:
+        dead = [
+            feature
+            for feature in dead_features(event_types, never_legal, fixed)
+            if feature_redraws.get(feature, 0) < MAX_REDRAW_ROUNDS
+        ]
+        never = [
+            label
+            for label, reason in never_legal.items()
+            if reason == "preconditions"
+            and label not in fixed
+            and redraws.get(label, 0) < MAX_REDRAW_ROUNDS
+        ]
+        if not never_unary and not dead and not never:
             break
-        statics, event_types = redraw_requirements(
-            statics, event_types, never_unary, config, streams
-        )
-        for label in never_unary:
-            requirement_redraws[label] = requirement_redraws.get(label, 0) + 1
+        if never_unary:
+            statics, event_types = redraw_requirements(
+                statics, event_types, never_unary, config, streams
+            )
+            for label in never_unary:
+                requirement_redraws[label] = requirement_redraws.get(label, 0) + 1
+        if dead:
+            for feature in dead:
+                parts.setdefault(feature, streams.part("preconditions", feature))
+                numeric_parts.setdefault(feature, streams.part("numeric_preconditions", feature))
+                if len(pair_fluents):
+                    pair_parts.setdefault(feature, streams.part("pair_preconditions", feature))
+                    if config.event_types.preconditions.computed_share > 0:
+                        computed_parts.setdefault(feature, streams.part("computed", feature))
+                feature_redraws[feature] = feature_redraws.get(feature, 0) + 1
+            event_types = redraw_feature_literals(
+                event_types,
+                dead,
+                fluents,
+                config,
+                parts,
+                derived_initial,
+                numeric,
+                numeric_parts,
+                pair_fluents,
+                pair_parts,
+                _place_effects(places),
+                computed_parts,
+                pool,
+                links,
+                fixed,
+            )
+        never_entities = [label for label in never if label not in place_labels]
+        never_places = [label for label in never if label in place_labels]
+        for label in never_entities:
+            parts.setdefault(label, streams.part("preconditions", label))
+            numeric_parts.setdefault(label, streams.part("numeric_preconditions", label))
+            if len(pair_fluents):
+                pair_parts.setdefault(label, streams.part("pair_preconditions", label))
+                if config.event_types.preconditions.computed_share > 0:
+                    computed_parts.setdefault(label, streams.part("computed", label))
+        for label in never_places:
+            place_parts.setdefault(label, streams.part("place_dynamics", label))
+        for label in never:
+            redraws[label] = redraws.get(label, 0) + 1
+        if never_entities:
+            event_types = redraw_preconditions(
+                event_types,
+                never_entities,
+                fluents,
+                config,
+                parts,
+                derived_initial,
+                numeric,
+                numeric_parts,
+                pair_fluents,
+                pair_parts,
+                _place_effects(places),
+                computed_parts,
+                pool,
+                links,
+            )
+        if never_places:
+            assert places is not None
+            places = redraw_place_preconditions(
+                places,
+                never_places,
+                config,
+                place_parts,
+                fluents,
+                numeric,
+                pair_fluents,
+                taxonomy.features,
+                taxonomy.instances.values,
+                initial_present,
+                [e for et in event_types.event_types for e in et.effects],
+                pool,
+                links=links,
+            )
+            places = with_carries(places, pair_fluents, links)
         _check(
             event_types,
             fluents,
@@ -658,6 +758,9 @@ def define(config: Config) -> WorldResult:
             _place_effects(places),
             pool,
             links,
+        )
+        _check_places(
+            places, event_types, fluents, initial_present, numeric, pair_fluents, pool, links
         )
         definition = build_definition(
             statics,
@@ -670,7 +773,9 @@ def define(config: Config) -> WorldResult:
             explicit_facts,
             links,
         )
-        episodes = statistics_episodes(definition, statics, config, redraws, requirement_redraws)
+        episodes = statistics_episodes(
+            definition, statics, config, redraws, requirement_redraws, feature_redraws
+        )
     report = check_definition(definition)
     # the reachability analysis and the role analysis (stage d2), over the definition as the
     # runtime reads it
@@ -928,6 +1033,7 @@ def statistics_episodes(
     config: Config,
     redraws: dict[str, int] | None = None,
     requirement_redraws: dict[str, int] | None = None,
+    feature_redraws: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """The episode statistics of ``world_stats.yaml``: 1,000 episodes of the default policy with
     the default scene settings, on the ``world:stats`` stream, each from its own part."""
@@ -977,6 +1083,7 @@ def statistics_episodes(
         any(f.carries for f in runtime.pair_fluents),
         move_space,
         requirement_redraws,
+        feature_redraws,
     )
 
 

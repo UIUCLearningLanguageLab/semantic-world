@@ -112,10 +112,15 @@ PHASE_D_OFF = {
         "carry": {"conditional_share": 0},
     },
     "places": {"space": None},
-    "parts": {"requirement_rules": 0},
+    "parts": {
+        "requirement_rules": 0,
+        "attachment": 0,
+        "arrangement_rules": 0,
+        "arrangement_preconditions": 0,
+    },
 }
 """The three settings of stage d2 off, stage d3a's links, stage d3b's carrying, stage d4's
-space, and stage d5's parts (the taxonomy without rich kinds of part, and the quota at 0): the
+space, and stage d5's parts (the taxonomy without rich kinds of part, and the quotas at 0): the
 world of stage d1."""
 HEAVY_SETTINGS: dict[str, Any] = {
     "event_types": {"preconditions": {"computed_share": 1.0}},
@@ -152,8 +157,21 @@ def _deep_update(data: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any
     return data
 
 
+ATTACHMENT_OFF = {
+    "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0}
+}
+"""Since the stage d5b follow-up (WM.144) the attachment quota takes one of ``tiny_full``'s two
+symmetric pair fluents between entities and makes it asymmetric, functional, and carrying always,
+which changes the draws these tests of an earlier stage were written against (its moves carry,
+and the arrangement quotas read it). The module's tiny full worlds are the world with the
+attachment off; ``test_world_attachment.py`` tests ``tiny_full`` itself, and the tests of the
+committed fixtures below read the real world."""
+
+
 def _world(name: str, *settings: dict[str, Any]) -> WorldResult:
     data = _mapping(name)
+    if name == "tiny_full":
+        _deep_update(data, json.loads(json.dumps(ATTACHMENT_OFF)))
     for setting in settings:
         _deep_update(data, json.loads(json.dumps(setting)))
     return define(config_from_mapping(data, source=str(DATA / f"{name}.yaml")))
@@ -161,7 +179,7 @@ def _world(name: str, *settings: dict[str, Any]) -> WorldResult:
 
 @pytest.fixture(scope="module")
 def tiny_full() -> WorldResult:
-    return define(load_config(DATA / "tiny_full.yaml"))
+    return _world("tiny_full")
 
 
 @pytest.fixture(scope="module")
@@ -319,7 +337,7 @@ def test_with_the_features_off_tiny_full_is_the_tiny_world(tiny: WorldResult) ->
 
 
 def test_two_definitions_of_tiny_full_are_the_same(tiny_full: WorldResult) -> None:
-    again = define(load_config(DATA / "tiny_full.yaml"))
+    again = _world("tiny_full")
     assert again.rule_set_id == tiny_full.rule_set_id
     assert again.definition.record() == tiny_full.definition.record()
     assert again.stats == tiny_full.stats
@@ -707,9 +725,8 @@ def test_legal_and_derive_agree_with_brute_force_in_random_states(
     assert any(seen[label] for label in reads_computed)
 
 
-def test_the_tiny_full_fixtures_are_reproducible_and_carry_computed_literals(
-    tiny_full: WorldResult,
-) -> None:
+def test_the_tiny_full_fixtures_are_reproducible_and_carry_computed_literals() -> None:
+    tiny_full = define(load_config(DATA / "tiny_full.yaml"))  # the real world, attachment on
     fixtures = world_fixtures(tiny_full.definition, "tiny_full")
     assert len(fixtures) == 6
     for fixture in fixtures:

@@ -137,13 +137,16 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
     "computed_literals_off": {"event_types": {"preconditions": {"computed_share": 0}}},
     "with_rules_off": {"pair_fluents": {"with_share": 0}},
     # stage d3a: the links between pair fluents, on in tiny_full and default_full alone until
-    # stage d7; they draw from world:links, created after every existing stream
+    # stage d7; they draw from world:links, created after every existing stream; the attachment
+    # pair fluent of stage d5b needs a scope link and carries always, so the worlds without links
+    # and without carrying are also without it (the stage d5b follow-up, as places_off above)
     "links_off": {
         "pair_fluents": {"links": {"scope_share": 0, "inclusions": 0, "exclusions": 0}},
+        "parts": ATTACHMENT_OFF,
     },
     # stage d3b: the carry modes (world:carry) and the computed literals in drawn conditions
     # (world:computed_conditions, WM.108), on in tiny_full and default_full alone until stage d7
-    "carry_off": {"pair_fluents": {"carry": {"conditional_share": 0}}},
+    "carry_off": {"pair_fluents": {"carry": {"conditional_share": 0}}, "parts": ATTACHMENT_OFF},
     "computed_conditions_off": {"event_types": {"effects": {"computed_share": 0}}},
     # stage d4: the places in space (world:coordinates), on in tiny_full and default_full alone
     # until stage d7; with places.space null no coordinate is drawn, no move gets a space
@@ -424,6 +427,8 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
                 "quiescent_share",
                 "precondition_redraws",
                 "never_legal",
+                # the redraws of stage d5b and its follow-up, only where any ran
+                *(key for key in ("requirement_redraws", "feature_redraws") if key in episodes),
                 # the shares of stage c3b, only with location fluents
                 *(
                     ("move_share", "act_share", "two_place_share_entities")
@@ -446,6 +451,12 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
             )
         },
     }
+    # the counts the guide reads (the stage d5b follow-up): the event types never legal, and
+    # the event types and features whose requirement or literal was drawn again, where any was
+    figures["episodes"]["never_legal_count"] = len(episodes["never_legal"])
+    for key in ("requirement_redraws", "feature_redraws"):
+        if key in episodes:
+            figures["episodes"][f"{key}_count"] = len(episodes[key])
     if pair_block:
         # the pair figures (stage c2b), only in a world with pair fluents, so that the figures
         # of every other world do not move
@@ -548,8 +559,18 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
         f"{figures['constraints']} constraints{place_text}; rule set {figures['rule_set_short']}"
     )
     figures["redraw_notes"] = "\n".join(
-        f"note: the preconditions of {label} were drawn again {count} time(s)"
-        for label, count in episodes["precondition_redraws"].items()
+        [
+            f"note: the preconditions of {label} were drawn again {count} time(s)"
+            for label, count in episodes["precondition_redraws"].items()
+        ]
+        + [
+            f"note: the requirement of {label} was drawn again {count} time(s)"
+            for label, count in episodes.get("requirement_redraws", {}).items()
+        ]
+        + [
+            f"note: the literal of the event-type feature {label} was drawn again {count} time(s)"
+            for label, count in episodes.get("feature_redraws", {}).items()
+        ]
     )
     output = f"runs/world/{config['name']}_seed{config['seed']}"
     lines = [f"wrote {output}: {figures['wrote_line']}"]

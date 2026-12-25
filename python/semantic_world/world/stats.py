@@ -158,6 +158,7 @@ def episode_stats(
     carrying_present: bool = False,
     move_space: Mapping[str, tuple[str, ...]] | None = None,
     requirement_redraws: Mapping[str, int] | None = None,
+    feature_redraws: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     """The statistics of a set of histories with legal counts recorded: per event type, the share
     of steps with a legal binding and the share at which it occurred; the mean number of changes
@@ -276,6 +277,7 @@ def episode_stats(
         **pairs,
         "precondition_redraws": dict(redraws or {}),
         **({"requirement_redraws": dict(requirement_redraws)} if requirement_redraws else {}),
+        **({"feature_redraws": dict(feature_redraws)} if feature_redraws else {}),
         "never_legal": reasons,
         "warnings": [
             f"{label} was never legal in any episode ({reason})"

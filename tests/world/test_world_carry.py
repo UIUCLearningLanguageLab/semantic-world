@@ -94,7 +94,11 @@ DATA = Path("data/world")
 RANDOM_STATES = 1000
 RANDOM_SETS = 1000
 EPISODES = 1000
-CARRY_OFF = {"pair_fluents": {"carry": {"conditional_share": 0}}}
+CARRY_OFF = {
+    "pair_fluents": {"carry": {"conditional_share": 0}},
+    # the attachment pair fluent (stage d5b) carries always: off with the carry modes
+    "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0},
+}
 COMPUTED_CONDITIONS_OFF = {"event_types": {"effects": {"computed_share": 0}}}
 ALWAYS, CONDITIONAL, LOCATION = "PAIRFL.1", "PAIRFL.2", "PAIRFL.3"
 """The carry example's pair fluents: ``PAIRFL.1`` carries always (the first argument holds up
@@ -345,13 +349,14 @@ def test_with_the_features_off_tiny_full_writes_none_of_the_new_keys(
     tiny_full: WorldResult,
 ) -> None:
     """The two features draw from streams created after every other stream, so with them off
-    every record is the one of stage d3a: no carry entry, no carry literal or effect, no
-    ``carry`` block, no condition replacement figures, and no carried-change figures in the
-    episode statistics. The identities of those worlds are kept in the snapshot as
-    ``baselines.carry_off`` and ``baselines.computed_conditions_off`` and checked by
-    ``test_world_off_settings.py``. ``tiny_full`` itself has no pair fluent that could carry
-    (its one scoped pair fluent is symmetric), so the carry draw touches nothing there and
-    the world with the carry share at 0 is the same world."""
+    (and with the attachment pair fluent of stage d5b off, which carries always) every record
+    is the one of stage d3a: no carry entry, no carry literal or effect, no ``carry`` block, no
+    condition replacement figures, and no carried-change figures in the episode statistics.
+    The identities of those worlds are kept in the snapshot as ``baselines.carry_off`` and
+    ``baselines.computed_conditions_off`` and checked by ``test_world_off_settings.py``.
+    ``tiny_full`` has no pair fluent that the carry draw could take (its two pair fluents
+    between entities are symmetric, and since WM.144 one of them is the attachment, which
+    carries by the quota), so the carry share alone touches nothing there."""
     off = _world("tiny_full", CARRY_OFF, COMPUTED_CONDITIONS_OFF)
     assert off.rule_set_id != tiny_full.rule_set_id
     record = off.definition.record()
@@ -365,12 +370,12 @@ def test_with_the_features_off_tiny_full_writes_none_of_the_new_keys(
     assert "condition_replacement_draws" not in off.stats["computed"]["replacements"]
     assert "place_condition_replacements" not in off.stats["computed"]
     # the carry share alone changes nothing in tiny_full: no candidate, so nothing is drawn
-    carry_off = _world("tiny_full", CARRY_OFF)
+    carry_off = _world("tiny_full", {"pair_fluents": {"carry": {"conditional_share": 0}}})
     assert carry_off.rule_set_id == tiny_full.rule_set_id
     assert carry_off.definition.record() == tiny_full.definition.record()
-    assert "carry" not in tiny_full.stats
-    # the computed conditions alone move the identity
-    conditions_off = _world("tiny_full", COMPUTED_CONDITIONS_OFF)
+    assert tiny_full.stats["carry"]["draws"]["candidates"] == 0
+    # the computed conditions alone move the identity (with the attachment off, as CARRY_OFF)
+    conditions_off = _world("tiny_full", COMPUTED_CONDITIONS_OFF, {"parts": CARRY_OFF["parts"]})
     assert conditions_off.rule_set_id == off.rule_set_id
     assert tiny_full.stats["computed"]["replacements"]["condition_replacement_draws"] > 0
     assert "place_condition_replacements" in tiny_full.stats["computed"]

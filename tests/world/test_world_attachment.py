@@ -16,13 +16,16 @@ one-place event type that is never legal after the planner's redraws again, from
 The world of the acceptance checks is ``data/world/tiny_assembly.yaml`` with
 ``events/assembly_example.yaml``: ``PAIRFL.1`` is the attachment (``attached to``), ``PAIRFL.2``
 the location fluent, ``BOOLFL.4`` the arrangement fact (``assembled``), and the file's event
-types attach, detach, and use. ``tiny_full`` has no pair fluent that could be the attachment
-(both its pair fluents between entities are symmetric), so its quotas record a shortfall and its
-world is the world of stage d5a; ``default_full`` draws one. With the three quotas at 0 the
-tiny, default, and tiny full worlds are byte-identical to the worlds of the stage d5a follow-up,
-and the default full world differs from main's by WM.141's requirement redraw alone (it revived
-two never-able one-place event types): the baseline ``attachment_off`` of
-``tests/figures/snapshot.yaml``, checked by ``test_world_off_settings.py``.
+types attach, detach, and use. ``tiny_full`` has no pair fluent between entities that is not
+symmetric, so since the stage's follow-up (Jon's ruling WM.144) the quota takes a symmetric one
+and sets its symmetry with the rest of the profile; ``default_full`` draws one among those that
+are not symmetric. The follow-up also draws the feature literals' ``SAME`` on the location
+fluents alone and draws again the literal of a feature whose every inheritor stays never legal
+(WM.145), and makes the redraws after the planner's rounds read the reason (WM.146). With the
+three quotas at 0 the tiny, default, and tiny full worlds are byte-identical to the worlds of
+the stage d5a follow-up, and the default full world differs from main's by WM.141's requirement
+redraw alone (it revived two never-able one-place event types): the baseline ``attachment_off``
+of ``tests/figures/snapshot.yaml``, checked by ``test_world_off_settings.py``.
 """
 
 from __future__ import annotations
@@ -60,6 +63,16 @@ from semantic_world.world.episodes import (
     Relatedness,
 )
 from semantic_world.world.errors import DefinitionError, WorldError
+from semantic_world.world.event_types import (
+    PAIR_SAME,
+    ROLES,
+    EventTypes,
+    PairLiteral,
+    dead_features,
+    inheritors_of,
+    random_pair_literal,
+    redraw_feature_literals,
+)
 from semantic_world.world.fixtures import check_fixture, check_fixture_brute, world_fixtures
 from semantic_world.world.generate import (
     MAX_REDRAW_ROUNDS,
@@ -254,27 +267,74 @@ def test_the_quotas_need_a_pair_fluent_a_location_fluent_and_an_attachment(
         config_from_mapping(data)
 
 
-def test_tiny_full_has_no_candidate_and_the_quotas_change_nothing_there(
+def test_tiny_full_takes_a_symmetric_pair_fluent_for_the_attachment(
     tiny_full: WorldResult,
 ) -> None:
-    """Both pair fluents between entities of ``tiny_full`` are symmetric, so the attachment
-    quota finds no candidate and records its shortfall, the arrangement quotas have nothing to
-    read, and the world with the quotas off is the same world (the baseline ``attachment_off``
-    of the snapshot equals ``tiny_full``'s own identity)."""
-    assert tiny_full.pair_fluents.attachment is None
-    assert all(f.symmetric for f in tiny_full.pair_fluents.fluents if not f.location)
-    block = tiny_full.stats["parts"]["attachment"]
-    assert block["label"] is None and block["draws"]["short"] == 1
-    assert block["draws"]["candidates"] == 0
-    arrangement = tiny_full.stats["parts"]["arrangement"]
-    assert arrangement["facts"] == [] and arrangement["count"] == 0
-    assert "rules_quota" not in arrangement  # no attachment: the rule quota does not run
-    assert arrangement["preconditions_quota"]["short"] == 1  # no fact to read
+    """Both pair fluents between entities of ``tiny_full`` are symmetric, so no pair fluent
+    that is not symmetric qualifies, and the quota takes a symmetric one and sets its symmetry
+    with the rest of the profile (Jon's ruling WM.144, the stage d5b follow-up): the world has
+    an attachment, scoped and carrying always, the draws record the symmetric candidates and
+    the profile set, and the world with the quotas off is the world without them (the baseline
+    ``attachment_off`` of the snapshot)."""
+    attachment = tiny_full.pair_fluents.attachment
+    assert attachment is not None
+    assert attachment_problem(attachment) is None
+    assert attachment.symmetry == "asymmetric" and attachment.functional
     off = _world("tiny_full", QUOTAS_OFF)
-    assert off.rule_set_id == tiny_full.rule_set_id
-    assert off.definition.record() == tiny_full.definition.record()
+    before = off.pair_fluents[attachment.label]
+    assert before.symmetric and not before.attachment
+    block = tiny_full.stats["parts"]["attachment"]
+    assert block["label"] == attachment.label
+    assert block["draws"]["candidates"] == 0 and block["draws"]["short"] == 0
+    assert block["draws"]["symmetric_candidates"] >= 1
+    assert block["draws"]["drawn"] == 1 and block["draws"]["profile_set"] == 1
+    runtime = tiny_full.definition.runtime()
+    assert runtime.pair_fluent(attachment.label).attachment
+    assert scope_of(attachment.label, runtime.links) is not None
+    check_carry(runtime.pair_fluents, runtime.links)
+    assert tiny_full.stats["carry"]["count"] >= 1  # WM.126: the tiny full world carries
+    assert off.pair_fluents.attachment is None
+    assert off.rule_set_id != tiny_full.rule_set_id
     assert "attachment" not in off.stats["parts"]
-    assert not any(ATTACHMENT_KEY in s for s in tiny_full.definition.record()["symbols"])
+    assert not any(ATTACHMENT_KEY in s for s in off.definition.record()["symbols"])
+    # the attachment's initial pairs obey the new profile, and the invariant holds in episodes
+    k = runtime.pair_index(attachment.label)
+    for history in _generator(tiny_full, size=(3, 6), steps=(3, 8)).run(3, 200, STATS_STREAM):
+        for state in replay(runtime, history):
+            pairs = state.pairs[k]
+            assert (pairs.sum(axis=1) <= 1).all(), "a component with two hosts"
+            assert not (pairs & pairs.T).any(), "a symmetric attachment pair"
+            assert link_violations_of(runtime, state.pairs) == []
+            assert _carried_violations(runtime, state) == []
+
+
+def test_a_symmetric_candidate_is_taken_only_when_no_other_qualifies() -> None:
+    """The draw prefers a pair fluent that is not symmetric: with one such candidate among
+    symmetric ones the symmetric ones are never counted, and with none they are."""
+    fluents = _fluents(
+        _between("PAIRFL.1", "symmetric", False),
+        _between("PAIRFL.2", "general", False),
+        _between("PAIRFL.3", "symmetric", True),
+        _location("PAIRFL.4"),
+    )
+    rng = np.random.default_rng(3)
+    drawn, _, stats = draw_attachment(fluents, Links([]), {}, 1, rng)
+    assert stats["candidates"] == 1 and stats["symmetric_candidates"] == 0
+    assert drawn.attachment is not None and drawn.attachment.label == "PAIRFL.2"
+    symmetric_only = _fluents(
+        _between("PAIRFL.1", "symmetric", False),
+        _between("PAIRFL.2", "symmetric", True),
+        _location("PAIRFL.3"),
+    )
+    drawn, _, stats = draw_attachment(symmetric_only, Links([]), {}, 1, np.random.default_rng(3))
+    assert stats["candidates"] == 0 and stats["symmetric_candidates"] == 2
+    assert stats["drawn"] == 1 and stats["profile_set"] == 1 and stats["short"] == 0
+    assert drawn.attachment is not None
+    assert drawn.attachment.symmetry == "asymmetric" and drawn.attachment.functional
+    assert attachment_problem(drawn.attachment) is None
+    # with the quota at 0 nothing is drawn, whatever qualifies
+    same, _, stats = draw_attachment(symmetric_only, Links([]), {}, 0, np.random.default_rng(3))
+    assert same is symmetric_only and stats["drawn"] == 0 and stats["symmetric_candidates"] == 0
 
 
 def test_tiny_has_no_attachment_and_writes_none_of_the_new_keys() -> None:
@@ -595,17 +655,26 @@ def test_draw_attachment_sets_the_profile_of_a_non_symmetric_candidate() -> None
         again, added = scope_attachment(result, scoped, rng)
         assert added == 0 and again is scoped
     assert len(drawn) == 2, "twenty seeds never drew one of the two candidates"
-    # a world of symmetric pair fluents alone has no candidate: the shortfall is recorded
+    # a world of symmetric pair fluents alone has no candidate that is not symmetric: the
+    # symmetric one is taken (WM.144); only a world with no pair fluent between entities that
+    # could be the attachment records the shortfall
     symmetric = _fluents(_between("PAIRFL.1", "symmetric", False), _location("PAIRFL.2"))
     rng = WorldStreams(1).part(PART_QUOTA_STREAM, ATTACHMENT_PART)
-    same, _, stats = draw_attachment(symmetric, Links(()), {}, 1, rng)
-    assert same is symmetric and stats == {
+    taken, _, stats = draw_attachment(symmetric, Links(()), {}, 1, rng)
+    assert taken.attachment is not None and taken.attachment.label == "PAIRFL.1"
+    assert stats["candidates"] == 0 and stats["symmetric_candidates"] == 1
+    assert stats["drawn"] == 1 and stats["profile_set"] == 1 and stats["short"] == 0
+    carrying = _fluents(_between("PAIRFL.1", "asymmetric", True, carry=CARRY_ALWAYS, carrier=HOST))
+    rng = WorldStreams(1).part(PART_QUOTA_STREAM, ATTACHMENT_PART)
+    same, _, stats = draw_attachment(carrying, Links(()), {}, 1, rng)
+    assert same is carrying and stats == {
         "explicit": 0,
         "candidates": 0,
         "drawn": 0,
         "short": 1,
         "profile_set": 0,
         "scope_added": 0,
+        "symmetric_candidates": 0,
         "label": None,
     }
 
@@ -837,14 +906,191 @@ def test_redraw_requirements_replaces_the_named_requirements_alone(tiny_full: Wo
 @pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
 def test_no_one_place_event_type_of_tiny_full_stays_never_legal(seed: int) -> None:
     """On seeds 1 to 5 of ``tiny_full`` the requirement redraw of WM.141 leaves no one-place
-    event type never legal (at the stage's build, seed 2 redrew one requirement once, seed 5
-    another), and only one-place event types are ever redrawn."""
+    event type never legal, only one-place event types are ever redrawn, the world has an
+    attachment (WM.144), and no event-type feature's literal is carried by inheritors that
+    are all never legal (WM.145 (2))."""
     result = _world("tiny_full", seed=seed)
     never = result.stats["episodes"]["never_legal"]
     assert not [label for label in never if label.startswith("EVENTTYPE1.")], (seed, never)
     redraws = result.stats["episodes"].get("requirement_redraws", {})
     assert all(label.startswith("EVENTTYPE1.") for label in redraws)
     assert all(1 <= n <= MAX_REDRAW_ROUNDS for n in redraws.values())
+    assert result.pair_fluents.attachment is not None, seed
+    assert dead_features(result.event_types, never) == [], (seed, never)
+    for feature, n in result.stats["episodes"].get("feature_redraws", {}).items():
+        assert feature in result.event_types.features and 1 <= n <= MAX_REDRAW_ROUNDS
+
+
+# ---------------------------------------------------------------------------------------------
+# The stage d5b follow-up: SAME on the location fluents alone for the feature literals, the
+# redraw of a dead feature literal, and the redraw that reads the reason
+# ---------------------------------------------------------------------------------------------
+
+
+SAME_HEAVY = {
+    "pair_fluents": {
+        "symmetry": {"symmetric": 0, "asymmetric": 1, "general": 0},
+        "functional_rate": 1.0,
+        "literal_kinds": {"pair": 0, "same": 1, "some": 0},
+    },
+    "event_types": {"preconditions": {"feature_rate": 1.0, "pair_share": 1.0}},
+}
+"""tiny_full with every pair fluent between entities asymmetric and functional, every drawn
+pair literal ``SAME``, every Boolean literal replaced by a pair literal, and a literal on every
+event-type feature: the draws that could put ``SAME`` on a pair fluent between entities."""
+
+
+def test_feature_literals_draw_same_on_the_location_fluents_alone() -> None:
+    """Jon's ruling WM.145 (1): a ``SAME`` literal drawn on an event-type feature, which every
+    event type with the feature inherits, is on a location fluent; an event type's own
+    literals may still read ``SAME`` on a pair fluent between entities (some do, over the
+    three seeds)."""
+    own_between_entities = 0
+    for seed in (1, 2, 3):
+        result = _world("tiny_full", SAME_HEAVY, QUOTAS_OFF, seed=seed)
+        pair_fluents = result.pair_fluents
+        feature_literals = [
+            lit for lit in result.event_types.feature_preconditions.values() if lit is not None
+        ]
+        same_features = [
+            lit
+            for lit in feature_literals
+            if isinstance(lit, PairLiteral) and lit.kind == PAIR_SAME
+        ]
+        assert same_features, (seed, "no feature drew a SAME literal; the settings force them")
+        assert all(pair_fluents[lit.pair_fluent].location for lit in same_features), seed
+        own_between_entities += sum(
+            1
+            for et in result.event_types.event_types
+            if not et.category
+            for lit in et.precondition
+            if isinstance(lit, PairLiteral)
+            and lit.kind == PAIR_SAME
+            and not pair_fluents[lit.pair_fluent].location
+            and lit not in feature_literals
+        )
+    assert own_between_entities > 0
+
+
+def test_random_pair_literal_for_a_feature_never_draws_same_between_entities() -> None:
+    """The draw itself, over many calls: with ``feature`` the ``same`` kind falls on a
+    location fluent, or is not offered without one; without the flag it may fall on a
+    functional pair fluent between entities that is not symmetric."""
+    fluents = _fluents(
+        _between("PAIRFL.1", "asymmetric", True), _between("PAIRFL.2", "general", True)
+    )
+    with_location = _fluents(_between("PAIRFL.1", "asymmetric", True), _location("PAIRFL.2"))
+    kinds = {"pair": 0, "same": 1, "some": 0}
+    rng = np.random.default_rng(1)
+    for _ in range(50):
+        assert random_pair_literal(ROLES, rng, fluents, kinds, None, feature=True) is None
+        lit = random_pair_literal(ROLES, rng, with_location, kinds, rng, feature=True)
+        assert lit is not None and lit.kind == PAIR_SAME and lit.pair_fluent == "PAIRFL.2"
+    seen = {
+        lit.pair_fluent
+        for lit in (random_pair_literal(ROLES, rng, with_location, kinds, rng) for _ in range(50))
+        if lit is not None
+    }
+    assert seen == {"PAIRFL.1", "PAIRFL.2"}
+
+
+def test_dead_features_are_those_whose_inheritors_are_all_never_legal(
+    tiny_full: WorldResult,
+) -> None:
+    event_types = tiny_full.event_types
+    carried = [f for f in event_types.features if inheritors_of(event_types, f)]
+    assert carried, "tiny_full has a feature literal some leaf carries"
+    feature = carried[0]
+    labels = [et.label for et in inheritors_of(event_types, feature)]
+    assert all(not et.category for et in inheritors_of(event_types, feature))
+    assert dead_features(event_types, {}) == []
+    assert dead_features(event_types, dict.fromkeys(labels, "preconditions")) == [feature]
+    assert dead_features(event_types, dict.fromkeys(labels, "never_able")) == []
+    assert dead_features(event_types, dict.fromkeys(labels[:-1], "preconditions")) == []
+    mixed = {**dict.fromkeys(labels, "never_able"), labels[0]: "preconditions"}
+    assert dead_features(event_types, mixed) == [feature]
+    # an explicit precondition is left out of the count
+    assert dead_features(event_types, dict.fromkeys(labels[1:], "preconditions"), {labels[0]}) == (
+        [feature] if len(labels) > 1 else []
+    )
+
+
+def test_redraw_feature_literals_replaces_the_inherited_literal_alone(
+    tiny_full: WorldResult,
+) -> None:
+    """The named feature's literal is drawn again from parts named after the feature; every
+    inheritor loses the old literal and gets the new one where it fits; no other event type
+    and no other literal changes; the dynamics still pass their checks; the same seed draws
+    the same literal."""
+    from semantic_world.world.event_types import check_dynamics
+    from semantic_world.world.fluents import derived_initial_values
+
+    event_types = tiny_full.event_types
+    feature = next(f for f in event_types.features if inheritors_of(event_types, f))
+    old = event_types.feature_preconditions[feature]
+    inheritors = {et.label for et in inheritors_of(event_types, feature)}
+    streams = WorldStreams(tiny_full.config.seed)
+    derived_initial = derived_initial_values(
+        tiny_full.fluents,
+        tiny_full.taxonomy,
+        tiny_full.numeric,
+        tiny_full.pair_fluents,
+        tiny_full.places,
+    )
+
+    def redraw() -> EventTypes:
+        return redraw_feature_literals(
+            event_types,
+            [feature],
+            tiny_full.fluents,
+            tiny_full.config,
+            {feature: streams.part("preconditions", feature)},
+            derived_initial,
+            tiny_full.numeric,
+            {feature: streams.part("numeric_preconditions", feature)},
+            tiny_full.pair_fluents,
+            {feature: streams.part("pair_preconditions", feature)},
+            [e for et in tiny_full.places.event_types for e in et.effects],
+            {feature: streams.part("computed", feature)},
+            None,
+            tiny_full.definition.runtime().links,
+        )
+
+    new_types = redraw()
+    new = new_types.feature_preconditions[feature]
+    assert new is not None and new != old
+    others = {f: lit for f, lit in event_types.feature_preconditions.items() if f != feature}
+    assert {f: lit for f, lit in new_types.feature_preconditions.items() if f != feature} == others
+    for et, before in zip(new_types.event_types, event_types.event_types, strict=True):
+        assert et.label == before.label
+        if et.label not in inheritors:
+            assert et == before
+            continue
+        assert old not in et.precondition
+        kept = [lit for lit in et.precondition if lit != new]
+        assert kept == [lit for lit in before.precondition if lit != old]
+        if isinstance(new, PairLiteral) and new.kind == PAIR_SAME:
+            assert tiny_full.pair_fluents[new.pair_fluent].location  # WM.145 (1)
+    assert any(new in et.precondition for et in new_types.event_types if et.label in inheritors)
+    initial_present = {
+        (f.label, bool(v))
+        for i, f in enumerate(tiny_full.fluents.base)
+        for v in np.unique(tiny_full.fluents.initial_values[:, i])
+    } | {(label, bool(v)) for label, col in derived_initial.items() for v in np.unique(col)}
+    check_dynamics(
+        new_types,
+        tiny_full.fluents,
+        initial_present,
+        tuple(f.label for f in tiny_full.taxonomy.features.features),
+        tiny_full.numeric,
+        tiny_full.pair_fluents,
+        [e for et in tiny_full.places.event_types for e in et.effects],
+        None,
+        tiny_full.definition.runtime().links,
+    )
+    again = redraw()
+    assert again.feature_preconditions[feature] == new
+    assert again.event_types == new_types.event_types
 
 
 # ---------------------------------------------------------------------------------------------
@@ -879,14 +1125,20 @@ def test_default_full_attaches_detaches_and_keeps_components_at_their_hosts_plac
         assert any(key.startswith(f"SOMEOF.{attachment.label}.WITH.") for key in rule.inputs)
     never = result.stats["episodes"]["never_legal"]
     redraws = result.stats["episodes"].get("requirement_redraws", {})
+    own = result.stats["episodes"].get("precondition_redraws", {})
     for label, reason in never.items():
-        if not label.startswith("EVENTTYPE1."):
-            continue
-        # a one-place event type still never legal had its requirement drawn again, and stays
-        # so for its precondition, which the requirement cannot mend (reported in the stage's
-        # proposal: seeds 2, 3, and 4 at the stage's build)
-        assert reason == "preconditions", (seed, label, reason)
-        assert 1 <= redraws.get(label, 0) <= MAX_REDRAW_ROUNDS, (seed, label, redraws)
+        # the redraw read the reason (WM.146): a one-place event type never able had its
+        # requirement drawn again every round; one never legal for its preconditions had its
+        # own literals drawn again
+        if reason == "never_able" and label.startswith("EVENTTYPE1."):
+            assert redraws.get(label) == MAX_REDRAW_ROUNDS, (seed, label, redraws)
+        if reason == "preconditions":
+            assert own.get(label, 0) >= 1, (seed, label, own)
+    # no event-type feature's literal is carried by inheritors that are all never legal, unless
+    # its redraws are spent (WM.145 (2))
+    feature_redraws = result.stats["episodes"].get("feature_redraws", {})
+    for feature in dead_features(result.event_types, never):
+        assert feature_redraws.get(feature) == MAX_REDRAW_ROUNDS, (seed, feature, never)
     if seed == 1:
         k_att = runtime.pair_index(attachment.label)
         carried = attached = 0

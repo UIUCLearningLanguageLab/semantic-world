@@ -15,8 +15,11 @@ several). Its initial pairs are drawn again under the links by ``constrain_initi
 every linked pair fluent's are, so that they obey the new profile and have no cycle. An event
 file marks the attachment pair fluent instead with ``attachment: true`` in its entry, which must
 then say ``symmetry: asymmetric``, ``functional: true``, and ``carry: {mode: always, carrier:
-second}`` and be scoped by the file's links. When no candidate exists (``tiny_full``, whose two
-pair fluents between entities are symmetric) the shortfall is reported and nothing is drawn.
+second}`` and be scoped by the file's links. When no pair fluent that is not symmetric qualifies
+(``tiny_full``, whose two pair fluents between entities are symmetric), a symmetric one is taken
+and its symmetry set to asymmetric with the rest of the profile (Jon's ruling WM.144, the stage
+d5b follow-up): symmetry is a draw, not a fact of the world's design. The shortfall is reported,
+and nothing drawn, only when no pair fluent between entities qualifies at all.
 
 With the quota on, the world also has an event type that attaches and one that detaches: when
 the drawn effects give the attachment pair fluent no add, or no delete, a two-place leaf event
@@ -108,6 +111,7 @@ def draw_attachment(
         "short": 0,
         "profile_set": 0,
         "scope_added": 0,
+        "symmetric_candidates": 0,
         "label": None,
     }
     explicit = dict(explicit or {})
@@ -159,27 +163,38 @@ def draw_attachment(
     if not any(f.location for f in fluents):
         stats["short"] = quota
         return pair_fluents, links, stats
-    candidates: list[tuple[int, PairFluent]] = []
-    for k, fluent in enumerate(fluents):
-        if fluent.location or fluent.symmetric or fluent.carries:
-            continue
-        if fluent.label in explicit:
-            continue  # the file gives its profile: the file decides, and marks or does not
-        new = dataclasses.replace(
-            fluent,
-            symmetry="asymmetric",
-            functional=True,
-            carry=CARRY_ALWAYS,
-            carrier=HOST,
-            attachment=True,
-        )
-        trial = {**by_label, fluent.label: new}
-        try:
-            check_links(links, trial, facts)
-        except WorldError:
-            continue
-        candidates.append((k, new))
+
+    def qualifying(symmetric: bool) -> list[tuple[int, PairFluent]]:
+        found: list[tuple[int, PairFluent]] = []
+        for k, fluent in enumerate(fluents):
+            if fluent.location or fluent.symmetric != symmetric or fluent.carries:
+                continue
+            if fluent.label in explicit:
+                continue  # the file gives its profile: the file decides, and marks or does not
+            new = dataclasses.replace(
+                fluent,
+                symmetry="asymmetric",
+                functional=True,
+                carry=CARRY_ALWAYS,
+                carrier=HOST,
+                attachment=True,
+            )
+            trial = {**by_label, fluent.label: new}
+            try:
+                check_links(links, trial, facts)
+            except WorldError:
+                continue
+            found.append((k, new))
+        return found
+
+    candidates = qualifying(symmetric=False)
     stats["candidates"] = len(candidates)
+    if not candidates:
+        # Jon's ruling WM.144 (the stage d5b follow-up): when no pair fluent between entities
+        # that is not symmetric qualifies, a symmetric one is taken and its symmetry set too,
+        # since symmetry is a draw, not a fact of the world's design
+        candidates = qualifying(symmetric=True)
+        stats["symmetric_candidates"] = len(candidates)
     if not candidates:
         stats["short"] = quota
         return pair_fluents, links, stats
