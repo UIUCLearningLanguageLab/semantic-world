@@ -46,7 +46,7 @@ streams, and the Boolean draws are those of the world without pair fluents.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -56,6 +56,12 @@ from semantic_world.common.boolean import TruthTable, dnf_literal_count
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.taxonomy.expressions import Cmp, Const, Expr, Ge, Gt, Not, Op, Var
 from semantic_world.taxonomy.rules import MAX_TRIES, Rule, _draw, input_key
+from semantic_world.world.attachment import (
+    ARRANGEMENT_PRECONDITIONS_PART,
+    ATTACHMENT_EFFECTS_PART,
+    PART_QUOTA_STREAM,
+    arrangement_facts,
+)
 from semantic_world.world.computed import (
     ADJACENT,
     ComputedFact,
@@ -74,6 +80,7 @@ from semantic_world.world.config import (
     Config,
     EffectsConfig,
     PairFluentsConfig,
+    PartsConfig,
     PreconditionsConfig,
 )
 from semantic_world.world.constraints import Constraint
@@ -301,6 +308,15 @@ class EventTypes:
     """The ``PARTNERS.PAIRFL.loc.ADJACENT`` literals the quota ``pair_fluents.adjacent_rules``
     gave (stage d4, WM.98), by event type; kept, as the ``same_rules`` literals are, when a
     precondition is drawn again."""
+    arrangement_quota: dict[str, Literal] = field(default_factory=dict)
+    """The literals on an arrangement fact the quota ``parts.arrangement_preconditions`` gave
+    (stage d5b, WM.99), by event type; kept, as the other quotas' literals are, when a
+    never-legal event type's own literals are drawn again."""
+    parts_stats: dict[str, int] = field(default_factory=dict)
+    """Counts of stage d5b's quotas in the dynamics (``parts.attachment`` and
+    ``parts.arrangement`` of ``world_stats.yaml``): the event types that could take an attach
+    or a detach effect and those given one, and the event types that could read an
+    arrangement fact and those given a literal; empty when the quotas are off."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "_constraints", {c.label: c for c in self.constraints})
@@ -828,6 +844,7 @@ def random_pair_literal(
     pair_fluents: PairFluents,
     literal_kinds: Mapping[str, float],
     location_rng: np.random.Generator | None = None,
+    feature: bool = False,
 ) -> PairLiteral | None:
     """One drawn pair literal over the roles (stage c2b), unchecked: its kind from
     ``literal_kinds`` (``pair``, ``same``, or ``some``, the last covering ``SOME`` and
@@ -844,12 +861,17 @@ def random_pair_literal(
     on a location fluent the literal is ``SAME.PAIRFL.k(agent, patient)`` on it, its polarity
     from ``location_rng``; otherwise the pair fluent and the polarity come from ``rng`` as
     before. A world without location fluents never reads ``location_rng``, so its draws are
-    those of stage c2b."""
+    those of stage c2b. With ``feature`` (the literal of an event-type feature, inherited by
+    every event type with the feature; Jon's ruling WM.145, the stage d5b follow-up) ``SAME``
+    is drawn on the location fluents alone, never on a pair fluent between entities, since
+    two entities sharing a partner in a sparse pair fluent is too rare a thing to ask of a
+    whole category of event types; ``SAME`` on other pair fluents stays a computed fact that
+    rules, own precondition literals, and conditions may read."""
     fluents = list(pair_fluents.between_entities)
     locations = list(pair_fluents.locations) if location_rng is not None else []
     if not fluents and not locations:
         return None
-    same_pool = [f for f in fluents if f.functional and not f.symmetric]
+    same_pool = [] if feature else [f for f in fluents if f.functional and not f.symmetric]
     # the ``partners`` kind (stage d4) is never drawn here: it replaces a drawn literal from a
     # stream of its own, so that its weight leaves these draws as they were
     drawn = {k: w for k, w in literal_kinds.items() if k in DRAWN_PAIR_LITERAL_KINDS}
@@ -962,6 +984,9 @@ class _Draft:
     quota_literal_keys: set[tuple] = field(default_factory=set)
     """The slots of the ``SAME`` literals the quota ``same_rules`` gave (stage c3b): never
     redrawn or dropped, as the compiled literals are not."""
+    quota_effect_keys: set[tuple] = field(default_factory=set)
+    """The slots of the attach and detach effects the quota ``parts.attachment`` gave (stage
+    d5b): never redrawn or dropped by the fix-ups, as the quota literals are not."""
 
     @property
     def roles(self) -> tuple[str, ...]:
@@ -1013,6 +1038,7 @@ class _Dynamics:
         self.effects_config: EffectsConfig = config.event_types.effects
         self.preconditions_config: PreconditionsConfig = config.event_types.preconditions
         self.pair_config: PairFluentsConfig = config.pair_fluents
+        self.parts_config: PartsConfig = config.parts
         self.rng_effects = streams.effects
         self.rng_preconditions = streams.preconditions
         self.rng_conditions = streams.conditions
@@ -1049,6 +1075,20 @@ class _Dynamics:
             streams.part("coordinates", "adjacent_rules") if self.space_on else None
         )
         self.adjacent_quota: dict[str, PairLiteral] = {}
+        # stage d5b: the attach and detach effects and the arrangement preconditions, from
+        # parts of ``world:part_quota``, created only when a quota is on
+        self.rng_attachment_effects = (
+            streams.part(PART_QUOTA_STREAM, ATTACHMENT_EFFECTS_PART)
+            if self.parts_config.attachment > 0
+            else None
+        )
+        self.rng_arrangement_preconditions = (
+            streams.part(PART_QUOTA_STREAM, ARRANGEMENT_PRECONDITIONS_PART)
+            if self.parts_config.arrangement_preconditions > 0
+            else None
+        )
+        self.arrangement_quota: dict[str, Literal] = {}
+        self.parts_stats: dict[str, int] = {}
         self.event_file = event_file
         self.base_labels = fluents.base_labels
         self.all_labels = fluents.labels
@@ -1322,6 +1362,7 @@ class _Dynamics:
         effects: Sequence[Effect],
         kept: Sequence[AnyLiteral] = (),
         location_rng: np.random.Generator | None = None,
+        feature: bool = False,
     ) -> PairLiteral | None:
         """A pair literal of a precondition (stage c2b), drawn from ``rng`` by
         ``random_pair_literal`` and drawn again while it is not achievable, fills a slot the
@@ -1332,7 +1373,9 @@ class _Dynamics:
         adds, deletes = self.pair_adds_and_deletes()
         kinds = self.pair_config.literal_kinds
         for _ in range(MAX_TRIES):
-            literal = random_pair_literal(roles, rng, self.pair_fluents, kinds, location_rng)
+            literal = random_pair_literal(
+                roles, rng, self.pair_fluents, kinds, location_rng, feature
+            )
             if literal is None:
                 return None
             fluent = self.pair_fluents[literal.pair_fluent]
@@ -1362,6 +1405,7 @@ class _Dynamics:
         rng: np.random.Generator,
         effects: Sequence[Effect],
         kept: Sequence[AnyLiteral] = (),
+        feature: bool = False,
     ) -> AnyLiteral:
         """The literal, or a pair literal over the roles at ``pair_share`` (the literal again
         when no achievable pair literal was found); nothing is drawn with the share at 0 or
@@ -1373,7 +1417,7 @@ class _Dynamics:
         if rng.random() < share:
             self.pair_stats["precondition_replacements"] += 1
             candidate = self._pair_literal(
-                roles, rng, forbidden, effects, kept, self.rng_location_same
+                roles, rng, forbidden, effects, kept, self.rng_location_same, feature
             )
             if candidate is not None:
                 return candidate
@@ -1443,6 +1487,7 @@ class _Dynamics:
         pair_rng: np.random.Generator | None = None,
         effects: Sequence[Effect] = (),
         kept: Sequence[AnyLiteral] = (),
+        feature: bool = False,
     ) -> AnyLiteral | None:
         """A precondition literal over the roles: a Boolean literal from ``world:preconditions``
         (an enabling one at ``enabled_share``), replaced by a numeric literal at
@@ -1451,7 +1496,8 @@ class _Dynamics:
         effects whose conditions a pair literal must leave as conditions, and ``kept`` the
         literals a pair literal must neither imply nor be implied by. The ``partners`` and the
         computed replacements come later, after the quotas (``apply_replacements``, Jon's
-        ruling WM.132)."""
+        ruling WM.132). ``feature`` marks the literal of an event-type feature, whose ``SAME``
+        is drawn on the location fluents alone (WM.145)."""
         rng = self.rng_preconditions
         numeric_rng = self.rng_numeric_preconditions if numeric_rng is None else numeric_rng
         pair_rng = self.rng_pair_preconditions if pair_rng is None else pair_rng
@@ -1466,7 +1512,7 @@ class _Dynamics:
                 if numeric is None:
                     return None
                 return self._maybe_pair_literal(
-                    numeric, roles, set(forbidden), pair_rng, effects, kept
+                    numeric, roles, set(forbidden), pair_rng, effects, kept, feature
                 )
             if produced and rng.random() < self.preconditions_config.enabled_share:
                 fluent, value = produced[int(rng.integers(len(produced)))]
@@ -1478,7 +1524,7 @@ class _Dynamics:
                     Literal(role, fluent, value), set(forbidden), numeric_rng
                 )
                 return self._maybe_pair_literal(
-                    literal, roles, set(forbidden), pair_rng, effects, kept
+                    literal, roles, set(forbidden), pair_rng, effects, kept, feature
                 )
         return None
 
@@ -1651,7 +1697,7 @@ class _Dynamics:
         for feature in self.static.features:
             drawn = self.rng_preconditions.random() < cfg.feature_rate
             self.feature_literals[feature] = (
-                self._draw_literal(ROLES, achievable, produced) if drawn else None
+                self._draw_literal(ROLES, achievable, produced, feature=True) if drawn else None
             )
         for et in self.static.binary:
             n = _draw(self.rng_preconditions, cfg.literals)
@@ -1744,6 +1790,8 @@ class _Dynamics:
             key = _effect_slot(effect, self.pair_fluents)
             if effect.numeric or required.get(key) != effect.value:
                 continue  # a numeric effect is never empty: it can always add or subtract
+            if key in draft.quota_effect_keys:
+                continue  # the quota's attach and detach effects stay (stage d5b)
             changed = True
             del kept[key]
             if key not in draft.own_effect_keys:
@@ -1780,7 +1828,12 @@ class _Dynamics:
         anything changed. Since stage d3a an add whose link literal names a pair one of the
         draft's own pair effects writes (an add of ``A`` with a delete of its including ``B``,
         or with an add of its excluded ``B``, which the compiled literal would make a no-op or
-        a contradiction) is treated the same way."""
+        a contradiction) is treated the same way. Since stage d5b an add whose compiled literal
+        contradicts a compiled literal of an earlier add of the draft, or of a quota's add, is
+        too (an add of ``A`` with ``A`` included in the asymmetric ``B`` and an add of the
+        reverse pair of ``B``: the attachment pair fluent's profile makes such pairs of adds
+        possible); before, the second's literal was never added, and the check refused the
+        event type."""
         if not any(e.pair for e in draft.effects):
             return False
         present = {
@@ -1791,12 +1844,31 @@ class _Dynamics:
         written = link_written_keys(draft.effects, self.pair_fluents)
         changed = False
         kept: dict[tuple, Effect] = {_effect_slot(e, self.pair_fluents): e for e in draft.effects}
-        for effect in list(draft.effects):
+        for index, effect in enumerate(list(draft.effects)):
             if not effect.pair or not effect.value:
                 continue
+            if _effect_slot(effect, self.pair_fluents) in draft.quota_effect_keys:
+                continue  # the quota's attach effect stays (stage d5b)
             fluent = self.pair_fluents[effect.fluent]
+            # the compiled literals of the adds this one must agree with: the earlier adds
+            # still kept, and the quota's adds
+            others: dict[tuple, bool] = {}
+            for j, other in enumerate(draft.effects):
+                slot = _effect_slot(other, self.pair_fluents)
+                if (
+                    other is effect
+                    or not other.pair
+                    or not other.value
+                    or slot not in kept
+                    or (j > index and slot not in draft.quota_effect_keys)
+                ):
+                    continue
+                for lit in self.compiled(other, self.pair_fluents[other.fluent]):
+                    others[pair_literal_key(lit, self.pair_fluents[lit.pair_fluent])] = lit.value
             contradicted = any(
                 present.get(pair_literal_key(lit, self.pair_fluents[lit.pair_fluent]))
+                == (not lit.value)
+                or others.get(pair_literal_key(lit, self.pair_fluents[lit.pair_fluent]))
                 == (not lit.value)
                 or (
                     lit.origin in (LINK_ORIGIN, SCOPE_ORIGIN)
@@ -1964,8 +2036,10 @@ class _Dynamics:
         for effect in list(draft.effects):
             if not effect.pair or effect.value or effect.fluent not in dead:
                 continue
-            changed = True
             key = _effect_slot(effect, self.pair_fluents)
+            if key in draft.quota_effect_keys:
+                continue  # the quota's detach effect stays: its attach keeps the fluent alive
+            changed = True
             del kept[key]
             if key not in draft.own_effect_keys:
                 self.pair_stats["pair_deletes_dropped_dead"] += 1
@@ -2842,6 +2916,183 @@ class _Dynamics:
 
     # The quota same_rules (stage c3b) --------------------------------------------------------
 
+    def apply_attachment_effects(self) -> None:
+        """Make sure the world has an event type that attaches and one that detaches (stage
+        d5b, WM.84 and WM.110) when the quota ``parts.attachment`` is on and the world has an
+        attachment pair fluent: when no event type adds a pair of it, or none deletes one, a
+        two-place leaf event type without explicit effects, without an effect on the attachment
+        pair fluent, and with an able binding is drawn uniformly from the part
+        ``world:part_quota:attachment_effects`` among those with a free slot, and gets the
+        effect, the component's side drawn uniformly among the sides that fit (the slot free,
+        and no add of the reverse pair); the detach's event type differs
+        from the attach's when another qualifies. The effects stay through the fix-ups, as the
+        quota literals do. The counts go to ``parts_stats``; a shortfall is recorded when no
+        event type qualifies."""
+        attachment = self.pair_fluents.attachment
+        rng = self.rng_attachment_effects
+        if rng is None or attachment is None:
+            return
+        effects = self.all_effects()
+        has_add = any(e.pair and e.fluent == attachment.label and e.value for e in effects)
+        has_delete = any(e.pair and e.fluent == attachment.label and not e.value for e in effects)
+        given: str | None = None
+        for value, name, present in ((True, "attach", has_add), (False, "detach", has_delete)):
+            self.parts_stats[f"{name}_present"] = int(present)
+            self.parts_stats[f"{name}_candidates"] = 0
+            self.parts_stats[f"{name}_added"] = 0
+            self.parts_stats[f"{name}_short"] = 0
+            if present:
+                continue
+            candidates: list[tuple[_Draft, list[tuple[str, str]]]] = []
+            for draft in self.drafts.values():
+                et = draft.event_type
+                if et.arity != 2 or et.category:
+                    continue
+                if draft.explicit is not None and draft.explicit.effects is not None:
+                    continue
+                if any(e.pair and e.fluent == attachment.label for e in draft.effects):
+                    # an event type that writes the attachment already (an add or a delete of
+                    # either order) is left alone: a second effect on it could contradict the
+                    # first's compiled literals
+                    continue
+                if not self.able_bindings(et).any():
+                    continue
+                sides = [
+                    (first, second)
+                    for first, second in ((et.roles[0], et.roles[1]), (et.roles[1], et.roles[0]))
+                    if self._effect_fits(
+                        Effect(first, attachment.label, value, (), second), draft.effects
+                    )
+                ]
+                if sides:
+                    candidates.append((draft, sides))
+            self.parts_stats[f"{name}_candidates"] = len(candidates)
+            if given is not None and len(candidates) > 1:
+                candidates = [c for c in candidates if c[0].event_type.label != given]
+            if not candidates:
+                self.parts_stats[f"{name}_short"] = 1
+                continue
+            draft, sides = candidates[int(rng.integers(len(candidates)))]
+            first, second = sides[int(rng.integers(len(sides)))]
+            effect = Effect(first, attachment.label, value, (), second)
+            draft.effects = draft.effects + (effect,)
+            draft.quota_effect_keys.add(_effect_slot(effect, self.pair_fluents))
+            self.parts_stats[f"{name}_added"] = 1
+            given = draft.event_type.label
+
+    def _effect_fits(self, effect: Effect, kept: Sequence[Effect]) -> bool:
+        """Whether a quota's attach or detach fits an event type's kept effects and
+        precondition: its slot is free, it adds no reverse pair of a kept add on an asymmetric
+        pair fluent, no compiled literal of it or of a kept add names a pair the event type
+        would then write (an add of ``A`` included in ``B`` beside an add or a delete of that
+        ``B`` pair), its compiled literals contradict no compiled literal of a kept add and no
+        literal of the precondition, and no literal requires what it writes already. The
+        fix-ups skip the quota's effects, so the quota checks what they would check."""
+        fluents = self.pair_fluents
+        slots = {_effect_slot(e, fluents) for e in kept}
+        if _effect_slot(effect, fluents) in slots:
+            return False
+        if reverse_add_conflict(effect, kept, fluents) is not None:
+            return False
+        fluent = fluents[effect.fluent]
+        key = pair_effect_key(effect, fluent)
+        written = link_written_keys([*kept, effect], fluents)
+        mine = {
+            pair_literal_key(lit, fluents[lit.pair_fluent]): lit.value
+            for lit in self.compiled(effect, fluent)
+        }
+        for lit in self.compiled(effect, fluent):
+            lit_key = pair_literal_key(lit, fluents[lit.pair_fluent])
+            if lit.origin in (LINK_ORIGIN, SCOPE_ORIGIN) and lit_key in written.get(
+                lit.pair_fluent, set()
+            ):
+                return False
+        for other in kept:
+            if not other.pair or not other.value or other.fluent not in fluents:
+                continue
+            for lit in self.compiled(other, fluents[other.fluent]):
+                lit_key = pair_literal_key(lit, fluents[lit.pair_fluent])
+                if lit_key in mine and mine[lit_key] != lit.value:
+                    return False
+                if lit_key == key:
+                    return False  # the kept add's literal fixes the pair this effect writes
+        return True
+
+    def apply_arrangement_quota(self) -> None:
+        """Give ``parts.arrangement_preconditions`` event types a precondition literal on an
+        arrangement fact (stage d5b, WM.99: a derived fluent whose rule reads a form-2 literal
+        on the attachment pair fluent from the host's side), drawn from the part
+        ``world:part_quota:arrangement_preconditions``: the event types that read one already
+        count toward the quota; the rest are drawn uniformly without replacement among the
+        leaves of either arity without an explicit precondition that have an able binding and a
+        free slot (a role and a fact the precondition does not fix and no condition reads), in
+        label order; each gets the role uniformly among the roles with a free slot, the fact
+        uniformly among the facts free for the role, and the value uniformly among the values
+        the fact takes in some initial state, the generator's notion of an achievable Boolean
+        literal. The quota records its shortfall when fewer event types qualify, or when the
+        world has no arrangement fact."""
+        quota = self.parts_config.arrangement_preconditions
+        rng = self.rng_arrangement_preconditions
+        attachment = self.pair_fluents.attachment
+        if quota <= 0 or rng is None:
+            return
+        facts = arrangement_facts(self.fluents, None if attachment is None else attachment.label)
+        leaves = [d for d in self.drafts.values() if not d.event_type.category]
+        readers = [
+            d
+            for d in leaves
+            if any(
+                isinstance(lit, Literal) and not lit.numeric and lit.fluent in facts
+                for lit in d.precondition
+            )
+        ]
+        self.parts_stats["arrangement_readers"] = len(readers)
+        self.parts_stats["arrangement_candidates"] = 0
+        self.parts_stats["arrangement_added"] = 0
+        need = quota - len(readers)
+        if need <= 0:
+            self.parts_stats["arrangement_short"] = 0
+            return
+        achievable = self.achievable()
+        values = {fact: [v for v in (True, False) if (fact, v) in achievable] for fact in facts}
+        facts = [f for f in facts if values[f]]
+        if not facts:
+            self.parts_stats["arrangement_short"] = need
+            return
+        reading = {d.event_type.label for d in readers}
+        candidates: list[tuple[_Draft, dict[str, list[str]]]] = []
+        for draft in leaves:
+            et = draft.event_type
+            if et.label in reading:
+                continue
+            if draft.explicit is not None and draft.explicit.precondition is not None:
+                continue
+            if not self.able_bindings(et).any():
+                continue
+            taken = {_literal_slot(lit, self.pair_fluents) for lit in draft.precondition}
+            taken |= condition_keys(draft.effects)
+            free = {role: [f for f in facts if (role, f) not in taken] for role in et.roles}
+            free = {role: fs for role, fs in free.items() if fs}
+            if free:
+                candidates.append((draft, free))
+        count = min(need, len(candidates))
+        self.parts_stats["arrangement_candidates"] = len(candidates)
+        self.parts_stats["arrangement_short"] = need - count
+        if count == 0:
+            return
+        chosen = sorted(int(i) for i in rng.choice(len(candidates), size=count, replace=False))
+        for index in chosen:
+            draft, free = candidates[index]
+            roles = list(free)
+            role = roles[int(rng.integers(len(roles)))]
+            fact = free[role][int(rng.integers(len(free[role])))]
+            value = values[fact][int(rng.integers(len(values[fact])))]
+            literal = Literal(role, fact, value)
+            draft.precondition = draft.precondition + (literal,)
+            draft.quota_literal_keys.add(_literal_slot(literal, self.pair_fluents))
+            self.arrangement_quota[draft.event_type.label] = literal
+            self.parts_stats["arrangement_added"] += 1
+
     def apply_same_quota(self) -> None:
         """Give ``pair_fluents.same_rules`` two-place event types the precondition literal
         ``SAME.PAIRFL.k(agent, patient)`` on a location fluent (WM.52), drawn from the part
@@ -3090,6 +3341,7 @@ class _Dynamics:
         self.draw_effects()
         for draft in self.drafts.values():
             self.resolve_effects(draft)
+        self.apply_attachment_effects()
         if self.rule_replacement is not None:
             # the form-2 rule inputs (stage d2 follow-up): after the effects, which do not read
             # the derived rules, and before the preconditions and conditions, which read the
@@ -3103,6 +3355,7 @@ class _Dynamics:
             self.resolve_preconditions(draft)
         self.apply_same_quota()
         self.apply_adjacent_quota()
+        self.apply_arrangement_quota()
         for _ in range(MAX_FIX_ROUNDS):
             changed = False
             for draft in self.drafts.values():
@@ -3153,6 +3406,8 @@ class _Dynamics:
             dict(self.same_quota),
             dict(self.computed_stats),
             dict(self.adjacent_quota),
+            dict(self.arrangement_quota),
+            dict(self.parts_stats),
         )
 
 
@@ -3299,20 +3554,9 @@ def redraw_preconditions(
     cfg = config.event_types.preconditions
     numeric = numeric if numeric is not None else empty_numeric(fluents.initial_values.shape[0])
     pair_fluents = pair_fluents if pair_fluents is not None else empty_pair_fluents()
-    all_effects = [e for et in event_types.event_types for e in et.effects] + list(extra_effects)
-    adds = {e.fluent for e in all_effects if e.pair and e.value}
-    deletes = deleted_pair_fluents(all_effects)
-    achievable: set[tuple[str, bool]] = set()
-    for i, fluent in enumerate(fluents.base):
-        for value in np.unique(fluents.initial_values[:, i]):
-            achievable.add((fluent.label, bool(value)))
-    for label, column in derived_initial.items():
-        for value in np.unique(column):
-            achievable.add((label, bool(value)))
-    # the Boolean values effects produce; a pair effect produces no fluent value (stage c2b)
-    produced = sorted({(e.fluent, e.value) for e in all_effects if e.boolean})
-    achievable |= set(produced)
-    signs = {(e.fluent, 1 if e.amount > 0 else -1) for e in all_effects if e.numeric}
+    adds, deletes, achievable, produced, signs = _redraw_sets(
+        event_types, fluents, derived_initial, extra_effects
+    )
 
     def ok(literal: Literal) -> bool:
         if literal.numeric:
@@ -3348,62 +3592,35 @@ def redraw_preconditions(
         for lit in et.precondition:
             if isinstance(lit, PairLiteral) and lit.compiled:
                 kept[_literal_slot(lit, pair_fluents)] = lit
-        for quota in (event_types.same_quota.get(label), event_types.adjacent_quota.get(label)):
+        for quota in (
+            event_types.same_quota.get(label),
+            event_types.adjacent_quota.get(label),
+            event_types.arrangement_quota.get(label),
+        ):
             if quota is not None:
                 kept[_literal_slot(quota, pair_fluents)] = quota
 
-        pair_draw = (pair_fluents, config, et.roles, pair_rng)
-        pair_sets = (adds, deletes, empty_pairs)
-        computed_draw = (pool, config, et.roles, computed_rng)
+        draw = _RedrawDraw(
+            rng,
+            cfg,
+            et.roles,
+            fluents,
+            numeric,
+            numeric_rng,
+            achievable,
+            produced,
+            signs,
+            adds,
+            deletes,
+            (pair_fluents, config, et.roles, pair_rng),
+            (adds, deletes, empty_pairs),
+            (pool, config, et.roles, computed_rng),
+        )
         n = _draw(rng, cfg.literals)
         for _ in range(n):
-            for _ in range(MAX_TRIES):
-                role = et.roles[0] if len(et.roles) == 1 else _draw(rng, cfg.roles)
-                if not fluents.labels:
-                    literal = _redraw_numeric(numeric, cfg, role, numeric_rng, kept, read, signs)
-                    if literal is not None:
-                        chosen: AnyLiteral = literal
-                        replacement = _redraw_pair(*pair_draw, kept, et.effects, *pair_sets)
-                        if replacement is not None:
-                            chosen = replacement
-                        computed = _redraw_computed(*computed_draw, kept, et.effects, adds, deletes)
-                        if computed is not None:
-                            chosen = computed
-                        kept[_literal_slot(chosen, pair_fluents)] = chosen
-                        break
-                    continue
-                if produced and rng.random() < cfg.enabled_share:
-                    fluent, value = produced[int(rng.integers(len(produced)))]
-                else:
-                    fluent = fluents.labels[int(rng.integers(len(fluents.labels)))]
-                    value = bool(rng.integers(2))
-                if (
-                    (fluent, value) in achievable
-                    and (role, fluent) not in kept
-                    and (role, fluent) not in read
-                    and (role, fluent, value) not in empty
-                ):
-                    literal = Literal(role, fluent, value)
-                    if (
-                        numeric_rng is not None
-                        and len(numeric)
-                        and cfg.numeric_share > 0
-                        and numeric_rng.random() < cfg.numeric_share
-                    ):
-                        replacement = _redraw_numeric(
-                            numeric, cfg, role, numeric_rng, kept, read, signs
-                        )
-                        if replacement is not None:
-                            literal = replacement
-                    chosen = literal
-                    pair_literal = _redraw_pair(*pair_draw, kept, et.effects, *pair_sets)
-                    if pair_literal is not None:
-                        chosen = pair_literal
-                    computed = _redraw_computed(*computed_draw, kept, et.effects, adds, deletes)
-                    if computed is not None:
-                        chosen = computed
-                    kept[_literal_slot(chosen, pair_fluents)] = chosen
-                    break
+            chosen = draw.one(kept, read, empty, et.effects)
+            if chosen is not None:
+                kept[_literal_slot(chosen, pair_fluents)] = chosen
         precondition = tuple(kept.values())
         effects = et.effects
         if links:
@@ -3424,6 +3641,268 @@ def redraw_preconditions(
     )
 
 
+def _redraw_sets(
+    event_types: EventTypes,
+    fluents: Fluents,
+    derived_initial: Mapping[str, np.ndarray],
+    extra_effects: Sequence[Effect] = (),
+) -> tuple[set[str], set[str], set[tuple[str, bool]], list[tuple[str, bool]], set[tuple[str, int]]]:
+    """What a redraw may read: the pair fluents some effect adds, those some effect deletes,
+    the achievable Boolean values (the initial values, the derived initial values, and what
+    the effects produce), the produced values, and the signs of the numeric effects."""
+    all_effects = [e for et in event_types.event_types for e in et.effects] + list(extra_effects)
+    adds = {e.fluent for e in all_effects if e.pair and e.value}
+    deletes = deleted_pair_fluents(all_effects)
+    achievable: set[tuple[str, bool]] = set()
+    for i, fluent in enumerate(fluents.base):
+        for value in np.unique(fluents.initial_values[:, i]):
+            achievable.add((fluent.label, bool(value)))
+    for label, column in derived_initial.items():
+        for value in np.unique(column):
+            achievable.add((label, bool(value)))
+    # the Boolean values effects produce; a pair effect produces no fluent value (stage c2b)
+    produced = sorted({(e.fluent, e.value) for e in all_effects if e.boolean})
+    achievable |= set(produced)
+    signs = {(e.fluent, 1 if e.amount > 0 else -1) for e in all_effects if e.numeric}
+    return adds, deletes, achievable, produced, signs
+
+
+@dataclass
+class _RedrawDraw:
+    """The draw of one precondition literal in a redraw (``redraw_preconditions`` and, since
+    the stage d5b follow-up, ``redraw_feature_literals``): a Boolean literal (an enabling one
+    at ``enabled_share``), replaced by a numeric literal at ``numeric_share``, a pair literal
+    at ``pair_share``, and a computed literal at ``computed_share``, each from its own part;
+    achievable, in a free slot, fixing nothing a condition reads, and making no Boolean effect
+    empty; None after ``MAX_TRIES``."""
+
+    rng: np.random.Generator
+    cfg: PreconditionsConfig
+    roles: tuple[str, ...]
+    fluents: Fluents
+    numeric: NumericFluents
+    numeric_rng: np.random.Generator | None
+    achievable: set[tuple[str, bool]]
+    produced: list[tuple[str, bool]]
+    signs: set[tuple[str, int]]
+    adds: set[str]
+    deletes: set[str]
+    pair_draw: tuple
+    pair_sets: tuple
+    computed_draw: tuple
+    feature: bool = False
+
+    def one(
+        self,
+        kept: Mapping[tuple, AnyLiteral],
+        read: set[tuple[str, str]],
+        empty: set[tuple[str, str, bool]],
+        effects: tuple[Effect, ...],
+    ) -> AnyLiteral | None:
+        rng, cfg, roles = self.rng, self.cfg, self.roles
+        for _ in range(MAX_TRIES):
+            role = roles[0] if len(roles) == 1 else _draw(rng, cfg.roles)
+            if not self.fluents.labels:
+                literal = _redraw_numeric(
+                    self.numeric, cfg, role, self.numeric_rng, kept, read, self.signs
+                )
+                if literal is not None:
+                    return self._replaced(literal, kept, effects)
+                continue
+            if self.produced and rng.random() < cfg.enabled_share:
+                fluent, value = self.produced[int(rng.integers(len(self.produced)))]
+            else:
+                fluent = self.fluents.labels[int(rng.integers(len(self.fluents.labels)))]
+                value = bool(rng.integers(2))
+            if (
+                (fluent, value) in self.achievable
+                and (role, fluent) not in kept
+                and (role, fluent) not in read
+                and (role, fluent, value) not in empty
+            ):
+                literal = Literal(role, fluent, value)
+                if (
+                    self.numeric_rng is not None
+                    and len(self.numeric)
+                    and cfg.numeric_share > 0
+                    and self.numeric_rng.random() < cfg.numeric_share
+                ):
+                    replacement = _redraw_numeric(
+                        self.numeric, cfg, role, self.numeric_rng, kept, read, self.signs
+                    )
+                    if replacement is not None:
+                        literal = replacement
+                return self._replaced(literal, kept, effects)
+        return None
+
+    def _replaced(
+        self, literal: Literal, kept: Mapping[tuple, AnyLiteral], effects: tuple[Effect, ...]
+    ) -> AnyLiteral:
+        chosen: AnyLiteral = literal
+        pair_literal = _redraw_pair(*self.pair_draw, kept, effects, *self.pair_sets, self.feature)
+        if pair_literal is not None:
+            chosen = pair_literal
+        computed = _redraw_computed(*self.computed_draw, kept, effects, self.adds, self.deletes)
+        if computed is not None:
+            chosen = computed
+        return chosen
+
+
+def inheritors_of(event_types: EventTypes, feature: str) -> list[EventType]:
+    """The leaf event types with ``feature`` whose precondition carries the feature's literal
+    (an inheritor that dropped it as a duplicate or a contradiction is not one)."""
+    literal = event_types.feature_preconditions.get(feature)
+    if literal is None:
+        return []
+    return [
+        et
+        for et in event_types.event_types
+        if not et.category
+        and feature in et.features
+        and any(lit == literal for lit in et.precondition)
+    ]
+
+
+def dead_features(
+    event_types: EventTypes, never_legal: Mapping[str, str], fixed: Collection[str] = ()
+) -> list[str]:
+    """The event-type features whose literal every inheritor carries into a precondition that
+    was never legal in the statistics episodes (Jon's ruling WM.145 (2), the stage d5b
+    follow-up): the inheritors outside ``fixed`` (the explicit preconditions) are all never
+    legal, and one of them at least for its preconditions, so that the inherited literal is
+    what no binding ever met. In feature order."""
+    found = []
+    for feature in event_types.features:
+        inheritors = [
+            et.label for et in inheritors_of(event_types, feature) if et.label not in fixed
+        ]
+        if not inheritors or any(label not in never_legal for label in inheritors):
+            continue
+        if any(never_legal[label] == "preconditions" for label in inheritors):
+            found.append(feature)
+    return found
+
+
+def redraw_feature_literals(
+    event_types: EventTypes,
+    features: Sequence[str],
+    fluents: Fluents,
+    config: Config,
+    parts: Mapping[str, np.random.Generator],
+    derived_initial: Mapping[str, np.ndarray],
+    numeric: NumericFluents | None = None,
+    numeric_parts: Mapping[str, np.random.Generator] | None = None,
+    pair_fluents: PairFluents | None = None,
+    pair_parts: Mapping[str, np.random.Generator] | None = None,
+    extra_effects: Sequence[Effect] = (),
+    computed_parts: Mapping[str, np.random.Generator] | None = None,
+    pool: ComputedPool | None = None,
+    links: Links = NO_LINKS,
+    fixed: Collection[str] = (),
+) -> EventTypes:
+    """The event types with the literal of each named event-type feature drawn again (Jon's
+    ruling WM.145 (2), the stage d5b follow-up), each from its own generator (the parts
+    ``world:preconditions:<feature>``, ``world:numeric_preconditions:<feature>``,
+    ``world:pair_preconditions:<feature>``, and ``world:computed:<feature>``, as the planner's
+    redraw draws an event type's own literals from parts named after it), as ``define`` draws
+    again a feature literal whose every inheritor stayed never legal after the planner's
+    rounds. The new literal is over both roles, achievable, and other than the old one, with
+    its ``SAME`` on a location fluent alone (WM.145 (1)); None when ``MAX_TRIES`` draws found
+    none. In every inheritor outside ``fixed`` the old literal goes and the new one takes its
+    place when it fits (a free slot, fixing nothing a condition reads, making no effect empty,
+    and, for a pair literal, implying and contradicting no other literal), else the inheritor
+    goes without, as the generator drops an inherited literal; the links' compiled effects
+    follow the new precondition as in ``redraw_preconditions``. No other event type changes,
+    and ``feature_preconditions`` records the new literal."""
+    cfg = config.event_types.preconditions
+    numeric = numeric if numeric is not None else empty_numeric(fluents.initial_values.shape[0])
+    pair_fluents = pair_fluents if pair_fluents is not None else empty_pair_fluents()
+    adds, deletes, achievable, produced, signs = _redraw_sets(
+        event_types, fluents, derived_initial, extra_effects
+    )
+    feature_literals = dict(event_types.feature_preconditions)
+    by_label: dict[str, EventType] = {et.label: et for et in event_types.event_types}
+    for feature in features:
+        old = feature_literals.get(feature)
+        rng = parts[feature]
+        draw = _RedrawDraw(
+            rng,
+            cfg,
+            ROLES,
+            fluents,
+            numeric,
+            (numeric_parts or {}).get(feature),
+            achievable,
+            produced,
+            signs,
+            adds,
+            deletes,
+            (pair_fluents, config, ROLES, (pair_parts or {}).get(feature)),
+            (adds, deletes, set()),
+            (pool, config, ROLES, (computed_parts or {}).get(feature)),
+            feature=True,
+        )
+        new: AnyLiteral | None = None
+        for _ in range(MAX_TRIES):
+            candidate = draw.one({}, set(), set(), ())
+            if candidate is not None and candidate != old:
+                new = candidate
+                break
+        feature_literals[feature] = new  # type: ignore[assignment]
+        for et in list(by_label.values()):
+            if et.category or feature not in et.features or et.label in fixed or old is None:
+                continue
+            literals = list(et.precondition)
+            places = [i for i, lit in enumerate(literals) if lit == old]
+            if not places:
+                continue
+            index = places[0]
+            del literals[index]
+            if new is not None and _feature_literal_fits(new, literals, et, pair_fluents):
+                literals.insert(index, new)
+            precondition = tuple(literals)
+            effects = et.effects
+            if links:
+                extra = link_effects(et.effects, precondition, pair_fluents, links)
+                if extra:
+                    effects = effects + tuple(extra)
+                    effects = effects + tuple(
+                        ending_effects(effects, links, link_facts(links, pool), et.role_sorts)
+                    )
+            by_label[et.label] = dataclasses.replace(et, precondition=precondition, effects=effects)
+    return dataclasses.replace(
+        event_types,
+        event_types=tuple(by_label[et.label] for et in event_types.event_types),
+        feature_preconditions=feature_literals,
+    )
+
+
+def _feature_literal_fits(
+    literal: AnyLiteral,
+    others: Sequence[AnyLiteral],
+    et: EventType,
+    pair_fluents: PairFluents,
+) -> bool:
+    """Whether a redrawn feature literal can join the inheritor's other literals."""
+    slot = _literal_slot(literal, pair_fluents)
+    if slot in {_literal_slot(lit, pair_fluents) for lit in others}:
+        return False
+    if slot in condition_keys(et.effects):
+        return False
+    if isinstance(literal, PairLiteral):
+        empty_pairs = {(_effect_slot(e, pair_fluents), e.value) for e in et.effects if e.pair}
+        return (
+            precondition_literal_fits_conditions(literal, et.effects, pair_fluents, et.roles)
+            and (slot, literal.value) not in empty_pairs
+            and not implied_conflict(literal, list(others), pair_fluents, et.roles)
+        )
+    if literal.numeric:
+        return True
+    return (literal.role, literal.fluent, literal.value) not in {
+        (e.role, e.fluent, e.value) for e in et.effects if e.boolean
+    }
+
+
 def _redraw_pair(
     pair_fluents: PairFluents,
     config: Config,
@@ -3434,10 +3913,12 @@ def _redraw_pair(
     adds: set[str],
     deletes: set[str],
     empty_pairs: set[tuple],
+    feature: bool = False,
 ) -> PairLiteral | None:
     """A pair literal for a redraw at ``pair_share`` from the event type's part of
     ``world:pair_preconditions``, or None: achievable, in a free slot, leaving the conditions
-    as conditions, and not making an own pair effect empty."""
+    as conditions, and not making an own pair effect empty; with ``feature`` its ``SAME`` is
+    on a location fluent alone (WM.145)."""
     cfg = config.event_types.preconditions
     if rng is None or not len(pair_fluents) or cfg.pair_share <= 0:
         return None
@@ -3445,7 +3926,7 @@ def _redraw_pair(
         return None
     for _ in range(MAX_TRIES):
         candidate = random_pair_literal(
-            roles, rng, pair_fluents, config.pair_fluents.literal_kinds, rng
+            roles, rng, pair_fluents, config.pair_fluents.literal_kinds, rng, feature
         )
         if candidate is None:
             return None
@@ -3940,4 +4421,7 @@ __all__ = [
     "prefixed",
     "produced_numeric",
     "redraw_preconditions",
+    "redraw_feature_literals",
+    "dead_features",
+    "inheritors_of",
 ]

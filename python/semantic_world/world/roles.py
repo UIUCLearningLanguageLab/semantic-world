@@ -59,16 +59,24 @@ def role_rows(definition: RuntimeDefinition) -> list[dict[str, Any]]:
     separated by ``; ``). A move with carry effects (stage d3b) has one more row, the role
     ``carried``: the entities it carries, themes whose theme effects are the carry effects."""
     locations = {f.label for f in definition.pair_fluents if f.total}
+    # the attachment pair fluent (stage d5b): an add or a delete on it attaches or detaches its
+    # first argument, the component, which is a theme for it, while the host, its second
+    # argument, is a patient, as for any pair between entities
+    attachments = {f.label for f in definition.pair_fluents if f.attachment}
     rows: list[dict[str, Any]] = []
     for et in definition.event_types:
         if not et.performable:
             continue
         for role, sort in zip(et.roles, et.signature, strict=True):
             patient_effects = [
-                _effect_text(e) for e in et.effects if _changes_state(e, role, locations)
+                _effect_text(e)
+                for e in et.effects
+                if _changes_state(e, role, locations, attachments)
             ]
             theme_effects = [
-                _effect_text(e) for e in et.effects if _changes_location(e, role, locations)
+                _effect_text(e)
+                for e in et.effects
+                if _changes_location(e, role, locations, attachments)
             ]
             if patient_effects and theme_effects:
                 character = BOTH
@@ -111,22 +119,32 @@ def _event_kind(et: EventTypeRecord) -> str:
     return "one_place" if et.arity == 1 else "two_place"
 
 
-def _changes_state(effect: Effect, role: str, locations: set[str]) -> bool:
+def _changes_state(
+    effect: Effect, role: str, locations: set[str], attachments: set[str] = frozenset()
+) -> bool:
     """Whether the effect changes a fluent of the role's individual: a Boolean or numeric
     effect on the role, or a pair effect between entities with the role as an argument. A
     compiled effect of a link (an automatic ending or the delete of an included pair, stage
-    d3a) does not count (WM.119)."""
+    d3a) does not count (WM.119), and an effect on the attachment pair fluent (stage d5b) counts
+    for the host, its second argument, alone: the component is its theme."""
     if effect.compiled:
         return False
     if effect.pair:
-        return effect.fluent not in locations and role in effect.roles
+        if effect.fluent in locations:
+            return False
+        if effect.fluent in attachments and effect.role == role:
+            return False
+        return role in effect.roles
     return effect.role == role
 
 
-def _changes_location(effect: Effect, role: str, locations: set[str]) -> bool:
+def _changes_location(
+    effect: Effect, role: str, locations: set[str], attachments: set[str] = frozenset()
+) -> bool:
     """Whether the effect changes the role's location: an add or a delete on a location fluent
-    whose first argument is the role."""
-    return effect.pair and effect.fluent in locations and effect.role == role
+    whose first argument is the role; since stage d5b also an add or a delete on the attachment
+    pair fluent whose first argument is the role (the component attached or detached)."""
+    return effect.pair and effect.fluent in locations | attachments and effect.role == role
 
 
 def roles_frame(rows: Sequence[dict[str, Any]]) -> pl.DataFrame:

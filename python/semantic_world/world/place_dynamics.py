@@ -60,7 +60,14 @@ import numpy as np
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.taxonomy.features import FeatureSet
 from semantic_world.taxonomy.rules import MAX_TRIES, _draw
-from semantic_world.world.carry import carry_effects, carry_literals, check_carry_effect
+from semantic_world.world.carry import (
+    CARRY_ALWAYS,
+    carry_effects,
+    carry_literal,
+    carry_literals,
+    carrying_fluents,
+    check_carry_effect,
+)
 from semantic_world.world.computed import (
     ADJACENT,
     FORWARD,
@@ -749,8 +756,11 @@ class _PlaceDrawer:
         effects: Sequence[Effect],
         pool: ComputedPool | None = None,
         computed_rng: np.random.Generator | None = None,
+        links: Links = NO_LINKS,
     ) -> None:
         assert config.place_event_types is not None
+        self.links = links
+        """The links (stage d3a): read for the carry literals the moves will compile."""
         self.effects_config = config.event_types.effects
         self.preconditions_config = config.event_types.preconditions
         self.pool = pool
@@ -855,6 +865,19 @@ class _PlaceDrawer:
             return Literal("agent", fluent, above, threshold)
         return None
 
+    def carry_slots(self, location: str) -> dict[tuple, PairLiteral]:
+        """The carry literals ``with_carries`` will compile onto a move on ``location`` (stage
+        d3b), by slot: one per always-carrying pair fluent scoped to it. A drawn literal of the
+        move avoids their slots, and a drawn condition reads them as the precondition's (since
+        stage d5b, when the attachment pair fluent is the first always-carrying pair fluent
+        that generation makes); nothing without such a pair fluent."""
+        found: dict[tuple, PairLiteral] = {}
+        for fluent in carrying_fluents(self.pair_fluents, self.links, location):
+            if fluent.carry == CARRY_ALWAYS:
+                literal = carry_literal(fluent)
+                found[pair_literal_key(literal, fluent)] = literal
+        return found
+
     def _pair_literal(
         self,
         rng: np.random.Generator,
@@ -862,13 +885,15 @@ class _PlaceDrawer:
         effects: Sequence[Effect],
         location: str,
     ) -> PairLiteral | None:
-        """A pair literal the place event type can read, drawn again while its slot is taken,
-        it is not achievable, it clashes with a pair condition of the effects, or it is
-        implied by, contradicts, or implies another pair literal of the precondition (the
-        location literal included); None after ``MAX_TRIES``."""
+        """A pair literal the place event type can read, drawn again while its slot is taken
+        (the slot of a carry literal the move will compile included), it is not achievable, it
+        clashes with a pair condition of the effects, or it is implied by, contradicts, or
+        implies another pair literal of the precondition (the location literal included); None
+        after ``MAX_TRIES``."""
         if not self.pair_drawable:
             return None
         adds, deletes = self.adds_and_deletes()
+        kept = {**kept, **self.carry_slots(location)}
         others = [lit for lit in kept.values() if isinstance(lit, PairLiteral)]
         for _ in range(MAX_TRIES):
             literal = random_place_pair_literal(rng, self.pair_fluents, location)
@@ -1112,6 +1137,7 @@ class _PlaceDrawer:
         Boolean fluent, or a numeric threshold of the agent, or a pair literal of
         ``random_place_pair_literal``), its symbol uniformly within the kind, and its value
         uniformly."""
+        kept = {**kept, **self.carry_slots(location)}
         cfg = self.effects_config
         pools: dict[str, Sequence[str]] = {
             "feature": self.feature_labels,
@@ -1472,6 +1498,7 @@ def _drawer(
     effects: Sequence[Effect],
     pool: ComputedPool | None = None,
     computed_rng: np.random.Generator | None = None,
+    links: Links = NO_LINKS,
 ) -> _PlaceDrawer:
     return _PlaceDrawer(
         config,
@@ -1485,6 +1512,7 @@ def _drawer(
         effects,
         pool,
         computed_rng,
+        links=links,
     )
 
 
@@ -1501,6 +1529,7 @@ def draw_place_dynamics(
     entity_effects: Sequence[Effect],
     pool: ComputedPool | None = None,
     computed_rng: np.random.Generator | None = None,
+    links: Links = NO_LINKS,
 ) -> Places | None:
     """The places with the dynamics of every place event type without an event-file entry
     drawn from ``rng`` (``world:place_dynamics``), in label order (stage c3b); nothing is drawn
@@ -1523,6 +1552,7 @@ def draw_place_dynamics(
         list(entity_effects) + explicit,
         pool,
         computed_rng,
+        links=links,
     )
     event_types = tuple(et if et.performable else drawer.draw(et, rng) for et in places.event_types)
     return dataclasses.replace(places, event_types=event_types, dynamics_stats=dict(drawer.stats))
@@ -1541,6 +1571,7 @@ def redraw_place_preconditions(
     initial_present: set[tuple[str, bool]],
     entity_effects: Sequence[Effect],
     pool: ComputedPool | None = None,
+    links: Links = NO_LINKS,
 ) -> Places:
     """The places with the further precondition literals of the named place event types drawn
     again, each from its own generator (the part ``world:place_dynamics:<label>``), as
@@ -1559,6 +1590,7 @@ def redraw_place_preconditions(
         initial_present,
         all_effects,
         pool,
+        links=links,
     )
     redrawn = {label: drawer.redraw(places.event_type(label), parts[label]) for label in labels}
     return dataclasses.replace(

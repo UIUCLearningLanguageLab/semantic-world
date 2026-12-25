@@ -119,8 +119,21 @@ def _deep_update(data: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any
     return data
 
 
+ATTACHMENT_OFF = {
+    "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0}
+}
+"""Since the stage d5b follow-up (WM.144) the attachment quota takes one of ``tiny_full``'s two
+symmetric pair fluents between entities and makes it asymmetric, functional, and carrying always,
+which changes the draws these tests of an earlier stage were written against (its moves carry,
+and the arrangement quotas read it). The module's tiny full worlds are the world with the
+attachment off; ``test_world_attachment.py`` tests ``tiny_full`` itself, and the tests of the
+committed fixtures below read the real world."""
+
+
 def _world(name: str, *settings: dict[str, Any], seed: int | None = None) -> WorldResult:
     data = _mapping(name)
+    if name == "tiny_full":
+        _deep_update(data, json.loads(json.dumps(ATTACHMENT_OFF)))
     for setting in settings:
         _deep_update(data, json.loads(json.dumps(setting)))
     if seed is not None:
@@ -130,7 +143,7 @@ def _world(name: str, *settings: dict[str, Any], seed: int | None = None) -> Wor
 
 @pytest.fixture(scope="module")
 def tiny_full() -> WorldResult:
-    return define(load_config(DATA / "tiny_full.yaml"))
+    return _world("tiny_full")
 
 
 @pytest.fixture(scope="module")
@@ -269,7 +282,7 @@ def test_with_space_off_tiny_full_writes_none_of_the_new_keys(tiny_full: WorldRe
 
 
 def test_two_definitions_of_tiny_full_are_the_same(tiny_full: WorldResult) -> None:
-    again = define(load_config(DATA / "tiny_full.yaml"))
+    again = _world("tiny_full")
     assert again.rule_set_id == tiny_full.rule_set_id
     assert again.places is not None and tiny_full.places is not None
     assert np.array_equal(again.places.space.coordinates, tiny_full.places.space.coordinates)
@@ -1263,7 +1276,8 @@ def test_generated_fixtures_of_tiny_full_pass_both_checkers(tiny_full: WorldResu
         check_fixture_brute(fixture)
 
 
-def test_the_committed_tiny_full_fixtures_carry_the_space(tiny_full: WorldResult) -> None:
+def test_the_committed_tiny_full_fixtures_carry_the_space() -> None:
+    tiny_full = define(load_config(DATA / "tiny_full.yaml"))  # the real world, attachment on
     paths = sorted(FIXTURES_DIR.glob("tiny_full_*.json"))
     assert paths
     for path in paths:

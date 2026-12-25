@@ -58,6 +58,7 @@ WORLD_CONFIGS = {
     "tiny_pairs": "data/world/tiny_pairs.yaml",
     "tiny_place_chain": "data/world/tiny_place_chain.yaml",
     "tiny_carry": "data/world/tiny_carry.yaml",
+    "tiny_assembly": "data/world/tiny_assembly.yaml",
     "tiny_full": "data/world/tiny_full.yaml",
     "default_full": "data/world/default_full.yaml",
 }
@@ -65,10 +66,11 @@ WORLD_CONFIGS = {
 c4a (WM.63; until then they lived in ``tiny_full.yaml`` and ``default_full.yaml``, which stage
 c4a removed), ``tiny_pairs`` is stage c2a's world from an event file, kept so that its identity
 is tested, and ``tiny_place_chain`` is stage c3a's world with a location fluent and the place
-chain example's moves and acts, and ``tiny_carry`` is stage d3b's world with the carry example's
-two carrying pair fluents. ``tiny_full`` and ``default_full`` are back since stage d2 of
-phase (d), under WM.63's pattern: they carry the phase (d) settings until stage d7, while the
-tiny and default corpora keep running on ``tiny`` and ``default``."""
+chain example's moves and acts, ``tiny_carry`` is stage d3b's world with the carry example's
+two carrying pair fluents, and ``tiny_assembly`` is stage d5b's world with the assembly
+example's attachment pair fluent and arrangement fact. ``tiny_full`` and ``default_full`` are
+back since stage d2 of phase (d), under WM.63's pattern: they carry the phase (d) settings until
+stage d7, while the tiny and default corpora keep running on ``tiny`` and ``default``."""
 CORPUS_CONFIGS = {"tiny": "data/corpus/tiny.yaml", "default": "data/corpus/default.yaml"}
 """The corpora of the snapshot, on the tiny and default worlds (with pair fluents and places
 since stage c4a)."""
@@ -93,6 +95,15 @@ TAXONOMY_WITHOUT_PARTS = {
 """Each taxonomy configuration with rich kinds of part (stage d5) and the configuration it adds
 them to, which is byte-identical to it apart from the ``parts`` block."""
 
+PARTS_OFF = {
+    "requirement_rules": 0,
+    "attachment": 0,
+    "arrangement_rules": 0,
+    "arrangement_preconditions": 0,
+}
+ATTACHMENT_OFF = {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0}
+"""The three quotas of stage d5b at 0: the attachment pair fluent and the arrangement facts."""
+"""The ``parts`` block with every quota of stages d5a and d5b at 0."""
 OFF_SETTINGS: dict[str, dict[str, Any]] = {
     "conditional_effects_off": {"event_types": {"effects": {"conditional_share": 0}}},
     "fluents_off": {"fluents": {"count": 0}},
@@ -100,9 +111,16 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
     "numeric_fluents_off": {"numeric_fluents": {"count": 0}},
     # places off turns the location fluents off with them (stage c3b; the tiny and default worlds
     # have one since stage c4a)
-    "places_off": {"places": None, "place_event_types": None, "pair_fluents": {"locations": 0}},
-    "pair_fluents_off": {"pair_fluents": {"count": 0, "locations": 0}},
-    "locations_off": {"pair_fluents": {"locations": 0}},
+    # since stage d5b the quotas of the attachment pair fluent, which needs a location fluent and
+    # a pair fluent between entities, go off with them (the configuration refuses them otherwise)
+    "places_off": {
+        "places": None,
+        "place_event_types": None,
+        "pair_fluents": {"locations": 0},
+        "parts": ATTACHMENT_OFF,
+    },
+    "pair_fluents_off": {"pair_fluents": {"count": 0, "locations": 0}, "parts": ATTACHMENT_OFF},
+    "locations_off": {"pair_fluents": {"locations": 0}, "parts": ATTACHMENT_OFF},
     "pair_dynamics_off": {
         "pair_fluents": {"rule_weight": 0, "derived_rules": 0, "same_rules": 0},
         "event_types": {
@@ -119,13 +137,16 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
     "computed_literals_off": {"event_types": {"preconditions": {"computed_share": 0}}},
     "with_rules_off": {"pair_fluents": {"with_share": 0}},
     # stage d3a: the links between pair fluents, on in tiny_full and default_full alone until
-    # stage d7; they draw from world:links, created after every existing stream
+    # stage d7; they draw from world:links, created after every existing stream; the attachment
+    # pair fluent of stage d5b needs a scope link and carries always, so the worlds without links
+    # and without carrying are also without it (the stage d5b follow-up, as places_off above)
     "links_off": {
         "pair_fluents": {"links": {"scope_share": 0, "inclusions": 0, "exclusions": 0}},
+        "parts": ATTACHMENT_OFF,
     },
     # stage d3b: the carry modes (world:carry) and the computed literals in drawn conditions
     # (world:computed_conditions, WM.108), on in tiny_full and default_full alone until stage d7
-    "carry_off": {"pair_fluents": {"carry": {"conditional_share": 0}}},
+    "carry_off": {"pair_fluents": {"carry": {"conditional_share": 0}}, "parts": ATTACHMENT_OFF},
     "computed_conditions_off": {"event_types": {"effects": {"computed_share": 0}}},
     # stage d4: the places in space (world:coordinates), on in tiny_full and default_full alone
     # until stage d7; with places.space null no coordinate is drawn, no move gets a space
@@ -136,10 +157,15 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
     # the taxonomy's part streams, and the quota parts.requirement_rules from world:part_quota),
     # on in tiny_full and default_full alone until stage d7; the taxonomy without parts is the
     # file the full configuration's taxonomy file is built on (TAXONOMY_WITHOUT_PARTS)
-    "parts_off": {"taxonomy": TAXONOMY_WITHOUT_PARTS_MARK, "parts": {"requirement_rules": 0}},
+    "parts_off": {"taxonomy": TAXONOMY_WITHOUT_PARTS_MARK, "parts": PARTS_OFF},
+    # stage d5b: the attachment pair fluent and the arrangement quotas (the parts
+    # world:part_quota:attachment, attachment_effects, arrangement_rules, and
+    # arrangement_preconditions), on in tiny_full and default_full alone until stage d7; with
+    # the three quotas at 0 nothing is read from those parts
+    "attachment_off": {"parts": ATTACHMENT_OFF},
     "phase_d_off": {
         "taxonomy": TAXONOMY_WITHOUT_PARTS_MARK,
-        "parts": {"requirement_rules": 0},
+        "parts": PARTS_OFF,
         "places": {"space": None},
         "pair_fluents": {
             "backward_functional_rate": 0,
@@ -187,7 +213,11 @@ other on, and both in ``phase_d_off``. Stage d4 adds the places in space (``spac
 ``default_full`` were the worlds of stage d3b; since the stage's follow-up of December 23,
 2026, they are those worlds with the quotas placed before the replacement draws, WM.132, which
 moved ``default_full``'s and left ``tiny_full``'s as it was) and puts it in ``phase_d_off``
-too."""
+too. Stage d5a adds the parts (``parts_off``: the taxonomy without parts and the quota
+``requirement_rules`` at 0), and stage d5b the attachment pair fluent and the arrangement quotas
+(``attachment_off``: the three quotas of ``parts`` at 0, under which nothing is read from their
+parts of ``world:part_quota``, so ``tiny_full`` and ``default_full`` are the worlds of the stage
+d5a follow-up); ``parts_off`` and ``phase_d_off`` turn those quotas off too."""
 
 _MARKER = re.compile(
     r"<!--figure:(?P<key>[A-Za-z0-9_.]+)(?:\|(?P<format>[^>]*?))?-->(?P<text>.*?)<!--/figure-->",
@@ -397,6 +427,8 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
                 "quiescent_share",
                 "precondition_redraws",
                 "never_legal",
+                # the redraws of stage d5b and its follow-up, only where any ran
+                *(key for key in ("requirement_redraws", "feature_redraws") if key in episodes),
                 # the shares of stage c3b, only with location fluents
                 *(
                     ("move_share", "act_share", "two_place_share_entities")
@@ -409,9 +441,22 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
                     if "ending_changes_per_move" in episodes
                     else ()
                 ),
+                # the carried changes of stage d3b, only with a carrying pair fluent (read by
+                # the guide since stage d5b)
+                *(
+                    ("carried_changes_per_move", "moves_carrying_share")
+                    if "carried_changes_per_move" in episodes
+                    else ()
+                ),
             )
         },
     }
+    # the counts the guide reads (the stage d5b follow-up): the event types never legal, and
+    # the event types and features whose requirement or literal was drawn again, where any was
+    figures["episodes"]["never_legal_count"] = len(episodes["never_legal"])
+    for key in ("requirement_redraws", "feature_redraws"):
+        if key in episodes:
+            figures["episodes"][f"{key}_count"] = len(episodes[key])
     if pair_block:
         # the pair figures (stage c2b), only in a world with pair fluents, so that the figures
         # of every other world do not move
@@ -514,8 +559,18 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
         f"{figures['constraints']} constraints{place_text}; rule set {figures['rule_set_short']}"
     )
     figures["redraw_notes"] = "\n".join(
-        f"note: the preconditions of {label} were drawn again {count} time(s)"
-        for label, count in episodes["precondition_redraws"].items()
+        [
+            f"note: the preconditions of {label} were drawn again {count} time(s)"
+            for label, count in episodes["precondition_redraws"].items()
+        ]
+        + [
+            f"note: the requirement of {label} was drawn again {count} time(s)"
+            for label, count in episodes.get("requirement_redraws", {}).items()
+        ]
+        + [
+            f"note: the literal of the event-type feature {label} was drawn again {count} time(s)"
+            for label, count in episodes.get("feature_redraws", {}).items()
+        ]
     )
     output = f"runs/world/{config['name']}_seed{config['seed']}"
     lines = [f"wrote {output}: {figures['wrote_line']}"]

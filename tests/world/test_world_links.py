@@ -29,6 +29,7 @@ import pytest
 import yaml
 
 from semantic_world.taxonomy.config import ConfigError
+from semantic_world.world.carry import CARRIED_CAUSE
 from semantic_world.world.config import LinksConfig, config_from_mapping, load_config
 from semantic_world.world.definition import RuntimeDefinition, runtime_definition
 from semantic_world.world.dynamics import LINK_ORIGIN, SCOPE_ORIGIN, PairLiteral
@@ -78,7 +79,12 @@ DATA = Path("data/world")
 RANDOM_STATES = 1000
 RANDOM_SETS = 1000
 EPISODES = 1000
-LINKS_OFF = {"pair_fluents": {"links": {"scope_share": 0, "inclusions": 0, "exclusions": 0}}}
+LINKS_OFF = {
+    "pair_fluents": {"links": {"scope_share": 0, "inclusions": 0, "exclusions": 0}},
+    # the attachment pair fluent (stage d5b) needs a scope link: off with the links
+    "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0},
+}
+"""The links off, as ``figures.OFF_SETTINGS["links_off"]`` turns them off."""
 HEAVY_LINKS = {"pair_fluents": {"links": {"scope_share": 1.0, "inclusions": 1, "exclusions": 1}}}
 """Every pair fluent between entities scoped, and the inclusion and the exclusion the two pair
 fluents of ``tiny_full`` allow (an exclusion of the included fluent from the including one is
@@ -106,9 +112,19 @@ def _world(name: str, *settings: dict[str, Any]) -> WorldResult:
     return define(config_from_mapping(data, source=str(DATA / f"{name}.yaml")))
 
 
+ATTACHMENT_OFF = {
+    "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0}
+}
+"""Since the stage d5b follow-up (WM.144) the attachment quota takes one of ``tiny_full``'s two
+symmetric pair fluents between entities and makes it asymmetric, functional, and carrying, a
+profile under which the inclusion these tests read cannot be drawn. The links tests run on the
+world of stage d3a, with the attachment off; ``test_world_attachment.py`` checks the links and
+the carrying of ``tiny_full`` itself."""
+
+
 @pytest.fixture(scope="module")
 def tiny_full() -> WorldResult:
-    return define(load_config(DATA / "tiny_full.yaml"))
+    return _world("tiny_full", ATTACHMENT_OFF)
 
 
 @pytest.fixture(scope="module")
@@ -124,7 +140,7 @@ def brute(tiny_full: WorldResult) -> BruteForce:
 
 @pytest.fixture(scope="module")
 def heavy() -> WorldResult:
-    return _world("tiny_full", HEAVY_LINKS)
+    return _world("tiny_full", HEAVY_LINKS, ATTACHMENT_OFF)
 
 
 @pytest.fixture(scope="module")
@@ -280,10 +296,11 @@ def test_the_defaults_keep_the_links_off_and_the_full_worlds_turn_them_on() -> N
 
 
 def test_with_the_links_off_tiny_full_is_the_world_of_stage_d2(tiny_full: WorldResult) -> None:
-    """The links draw from a stream created after every other stream, so with them off every
-    record is the one of stage d2: no link symbol, no compiled literal or effect of a link, no
-    ending, no ``links`` block, and no ending figure in the episode statistics. The identity of
-    that world is kept in the snapshot as ``baselines.links_off.tiny_full`` and checked by
+    """The links draw from a stream created after every other stream, so with them off (and
+    with the attachment pair fluent of stage d5b off, which needs a scope link) every record is
+    the one of stage d2: no link symbol, no compiled literal or effect of a link, no ending, no
+    ``links`` block, and no ending figure in the episode statistics. The identity of that world
+    is kept in the snapshot as ``baselines.links_off.tiny_full`` and checked by
     ``test_world_off_settings.py``."""
     off = _world("tiny_full", LINKS_OFF)
     assert off.rule_set_id != tiny_full.rule_set_id
@@ -308,7 +325,7 @@ def test_with_the_links_off_tiny_full_is_the_world_of_stage_d2(tiny_full: WorldR
 
 
 def test_two_definitions_of_tiny_full_are_the_same(tiny_full: WorldResult) -> None:
-    again = define(load_config(DATA / "tiny_full.yaml"))
+    again = _world("tiny_full", ATTACHMENT_OFF)
     assert again.rule_set_id == tiny_full.rule_set_id
     assert again.definition.record() == tiny_full.definition.record()
     assert again.stats == tiny_full.stats
@@ -615,16 +632,26 @@ def test_no_link_is_broken_in_episodes_and_replay_reproduces_every_ending(
                     scoped = {e.fluent for e in et.effects if e.ending}
                     for fluent in scoped:
                         k = definition.pair_index(fluent)
-                        assert (
-                            not after.pairs[k][agent].any() and not after.pairs[k][:, agent].any()
-                        )
                         held = before.pairs[k][agent].sum() + before.pairs[k][:, agent].sum()
+                        kept = after.pairs[k][agent].sum() + after.pairs[k][:, agent].sum()
+                        if definition.pair_fluent(fluent).carries:
+                            # a carrying pair fluent (tiny_full's attachment since the stage d5b
+                            # follow-up, WM.144) keeps the pairs within the carry group, which
+                            # moves with the mover (stage d3b); every other pair of the mover ends
+                            k_loc = definition.pair_index(et.location)
+                            place = int(np.argmax(after.pairs[k_loc][agent]))
+                            others = after.pairs[k][agent] | after.pairs[k][:, agent]
+                            for other in np.nonzero(others)[0]:
+                                assert after.pairs[k_loc][int(other), place]
+                        else:
+                            assert kept == 0
                         if definition.pair_fluent(fluent).symmetric:
                             held //= 2
+                            kept //= 2
                         ending_changes = [
                             c for c in caused if c.cause == SCOPE_ORIGIN and c.pair_fluent == fluent
                         ]
-                        assert len(ending_changes) == held
+                        assert len(ending_changes) == held - kept
                         assert all(
                             not c.to
                             and agent
@@ -927,6 +954,7 @@ def test_a_drawn_condition_never_reads_a_pair_a_compiled_delete_writes() -> None
     result = _world(
         "tiny_full",
         HEAVY_LINKS,
+        ATTACHMENT_OFF,
         {"event_types": {"effects": {"conditional_share": 1.0, "condition_kinds": {"pair": 5}}}},
     )
     fix_ups = result.stats["pair_fluents"]["fix_ups"]
@@ -1054,7 +1082,8 @@ def test_the_statistics_describe_the_links(tiny_full: WorldResult, heavy: WorldR
         }
         episodes = result.stats["episodes"]
         assert episodes["ending_changes_per_move"] >= 0.0
-        assert set(episodes["caused_pair_changes"]) <= {SCOPE_ORIGIN, LINK_ORIGIN}
+        # the carried cause is the attachment's (tiny_full carries since WM.144)
+        assert set(episodes["caused_pair_changes"]) <= {SCOPE_ORIGIN, LINK_ORIGIN, CARRIED_CAUSE}
     # the tiny world, without links, has none of it
     tiny = define(load_config(DATA / "tiny.yaml"))
     assert "links" not in tiny.stats

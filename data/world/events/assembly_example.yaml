@@ -1,0 +1,56 @@
+# A worked example of an event file with the attachment pair fluent and an arrangement fact
+# (docs/specs/WORLD_PHASE_D.md, "Parts", "Components", WM.84 and WM.99; stage d5b). Over abstract
+# labels, on the tiny world with one location fluent (PAIRFL.2, which the configuration's
+# pair_fluents.locations makes): PAIRFL.1 ("attached to", component first, host second) is the
+# attachment pair fluent, marked attachment: true, with the profile the attachment pair fluent has
+# (asymmetric, functional, so that a component is attached to at most one host, and carrying always
+# with the host, its second argument, as the carrier), scoped to the location fluent by the file's
+# link, as a carrying pair fluent must be, and holding at the initial rate 0.2, so that some
+# components start attached (a precondition on a derived fluent is achievable to the generator only
+# through a value some entity starts with; with the rate 0 no host would start assembled, and the
+# use below could never be drawn). BOOLFL.1 ("ready") is a base fluent; BOOLFL.4, the tiny world's
+# derived fluent, is the arrangement fact ("assembled"): its rule, given by the file, reads the
+# form-2 literal SOMEOF.PAIRFL.1.WITH.PROPERTY.1 of the host (some component attached to it has the
+# first property) and BOOLFL.1, so that the derived fluent reads the attachment from the host's side
+# as the quota parts.arrangement_rules would make it do. EVENTTYPE2.1.1 ("attach") adds
+# PAIRFL.1(patient, agent), the patient attached to the agent, when the two share a place and the
+# patient is attached to nothing (the compiled literals NOT SOME.PAIRFL.1(patient) of origin
+# profile, NOT PAIRFL.1(agent, patient) of origin profile, and SAME.PAIRFL.2(agent, patient) of
+# origin scope); EVENTTYPE2.1.2 ("detach") needs the pair and deletes it; EVENTTYPE1.1 ("use") needs
+# the agent assembled (BOOLFL.4, the arrangement fact, as the quota parts.arrangement_preconditions
+# would make an event type read it) and makes it not ready. The place event types are left to
+# generation (stage c3b draws the moves and the acts), and every drawn move gains the carry literal
+# NOT SOME.PAIRFL.1(agent) of origin carry (an attached component cannot move by itself), the
+# automatic ending END PAIRFL.1(agent), and the carry effect CARRY PAIRFL.1(agent): when a host
+# moves, its components go with it, and the pairs between them hold on. The events can occur only in
+# the order the preconditions force: no attach before the two share a place, no detach of a
+# component that started free before its attach, no use before a component with the property is
+# attached to a ready host. Event types not listed are sampled. Use it with the tiny world:
+# data/world/tiny_assembly.yaml names it as event_types.event_file, relative to the configuration
+# file's folder.
+
+pair_fluents:
+  PAIRFL.1:                                                                # attached to
+    symmetry: asymmetric
+    functional: true
+    initial_rate: 0.2
+    attachment: true
+    carry: {mode: always, carrier: second}
+links:
+  LINK.1: {kind: scope, first: PAIRFL.1, second: PAIRFL.2}
+fluents:
+  BOOLFL.1: {initial_rate: 0.5}                                            # ready
+  BOOLFL.4: {rule: "SOMEOF.PAIRFL.1.WITH.PROPERTY.1 AND BOOLFL.1"}         # assembled
+event_types:
+  EVENTTYPE2.1.1:                                                          # attach
+    requirement: "TRUE"
+    precondition: "TRUE"
+    effects: ["PAIRFL.1(patient, agent) := 1"]
+  EVENTTYPE2.1.2:                                                          # detach
+    requirement: "TRUE"
+    precondition: "PAIRFL.1(patient, agent)"
+    effects: ["PAIRFL.1(patient, agent) := 0"]
+  EVENTTYPE1.1:                                                            # use
+    requirement: "TRUE"
+    precondition: "agent.BOOLFL.4"
+    effects: ["agent.BOOLFL.1 := 0"]
