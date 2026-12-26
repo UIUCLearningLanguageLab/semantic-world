@@ -46,7 +46,12 @@ from semantic_world.corpus.config import Config, WorldSource
 from semantic_world.corpus.errors import CorpusError
 from semantic_world.taxonomy.fixed import fixed_by_rule
 from semantic_world.taxonomy.io import result_frames
-from semantic_world.taxonomy.rules import CONE_ENUMERATION_LIMIT, Threshold, evaluate_feature
+from semantic_world.taxonomy.rules import (
+    CONE_ENUMERATION_LIMIT,
+    CountThreshold,
+    Threshold,
+    evaluate_feature,
+)
 from semantic_world.taxonomy.similarity import similarity_matrix
 from semantic_world.taxonomy.tree import Category, Role
 from semantic_world.world.definition import (
@@ -247,7 +252,9 @@ class RuleTerm:
     literals: tuple[tuple[str, bool], ...]
     """The feature labels and their values, in input order."""
     threshold: bool
-    """Whether the term reads a scalar threshold, which no pole adjective states."""
+    """Whether the term reads an input that no word of the corpus states: a scalar threshold,
+    which no pole adjective states, or (stage d5 of phase (d), since stage d7) a count
+    threshold or a part property."""
 
 
 class _FixedSide:
@@ -327,8 +334,17 @@ class World:
         # gives.
         features = statics.features
         self.features: dict[str, tuple[str, ...]] = {kind: () for kind in FEATURE_KINDS}
+        self.part_properties: tuple[str, ...] = ()
+        """The part properties (stage d5 of phase (d), ``PART.<n>.PARTPROPERTY.<m>``): features
+        of the whole that the corpus reads in the fixed test and in the able table, and states
+        nowhere until stage d10 (stage d7: the corpus runs on the new worlds and says nothing
+        new). They are in no kind of the feature table, so no description, modifier, rule
+        statement, or class-level statement names one."""
         for feature in features.features:
-            kind = _KIND_OF_TYPE[feature.type]
+            kind = _KIND_OF_TYPE.get(feature.type)
+            if kind is None:
+                self.part_properties = self.part_properties + (feature.label,)
+                continue
             self.features[kind] = self.features[kind] + (feature.label,)
         self.feature_kind: dict[str, str] = {
             label: kind for kind, labels in self.features.items() for label in labels
@@ -401,7 +417,12 @@ class World:
         self.place_depth = 0
         self.place_features: dict[str, tuple[str, ...]] = {PROPERTY_KIND: (), PART_KIND: ()}
         self.place_feature_kind: dict[str, str] = {}
-        self.place_scalars: tuple[str, ...] = tuple(self.definition.place_scalars)
+        self.place_scalars: tuple[str, ...] = tuple(
+            s for s in self.definition.place_scalars if s not in self.definition.place_coordinates
+        )
+        """The place scalars with poles (``PLACESCALARDIM.<n>``): the place taxonomy's, without
+        the coordinates of stage d4 (``PLACECOORDINATE.<n>``), which get no words (stage d7:
+        the corpus says nothing about the places in space until stage d9)."""
         self.place_poles: tuple[str, ...] = tuple(
             f"{scalar}.{pole}" for scalar in self.place_scalars for pole in SCALAR_POLES
         )
@@ -754,7 +775,7 @@ class World:
 
     def place_scalar_column(self, scalar: str) -> np.ndarray:
         assert self.definition.place_scalar_values is not None
-        return self.definition.place_scalar_values[:, self.place_scalars.index(scalar)]
+        return self.definition.place_scalar_values[:, self.definition.place_scalars.index(scalar)]
 
     def is_place_pole(self, label: str) -> bool:
         """Whether a label is a pole of a place scalar (``PLACESCALARDIM.1.HIGH``)."""
@@ -854,16 +875,41 @@ class World:
             if not scalars_fixed:
                 groups.setdefault(threshold.scalar, []).append(threshold)
         open_groups = [sorted(groups[s], key=lambda t: t.threshold) for s in sorted(groups)]
+        # the count thresholds in the cone (stage d5 of phase (d), since stage d7): fixed by
+        # the taxonomy's rule (``taxonomy.fixed``) when the part is fixed absent, or fixed
+        # present with the category's typical count and the exception's count agreeing on the
+        # threshold; otherwise open, enumerated by the intervals between the thresholds on one
+        # count, as the scalars are
+        counts = {c.key: c for t in targets for c in rules.count_thresholds_of(t)}
+        held_counts: dict[str, int] = {}
+        count_groups_by_column: dict[int, list[CountThreshold]] = {}
+        for count in counts.values():
+            bits = self._count_bits(
+                side, category, restriction, count, node, base, held, cone_limit
+            )
+            if bits is None:
+                count_groups_by_column.setdefault(count.column, []).append(count)
+            else:
+                held_counts[count.key] = bits
+        count_groups = [
+            sorted(count_groups_by_column[j], key=lambda c: c.threshold)
+            for j in sorted(count_groups_by_column)
+        ]
         rows = 2 ** len(open_features)
-        for group in open_groups:
+        for group in open_groups + count_groups:
             rows *= len(group) + 1
         if rows > 2**cone_limit:
             return self._fixed_local(side, node, base, held, target, cone_limit)
 
         grid = settings_array(len(open_features))
-        if open_groups:
+        if open_groups or count_groups:
             intervals = np.array(
-                list(itertools.product(*[range(len(g) + 1) for g in open_groups])), dtype=np.intp
+                list(
+                    itertools.product(
+                        *[range(len(g) + 1) for g in open_groups + count_groups]  # type: ignore[arg-type]
+                    )
+                ),
+                dtype=np.intp,
             )
         else:
             intervals = np.zeros((1, 0), dtype=np.intp)
@@ -876,11 +922,13 @@ class World:
             for key, threshold in thresholds.items():
                 value = int(node.scalars[threshold.scalar - 1] > threshold.threshold)
                 literal_values[key] = np.full(rows, value, dtype=np.uint8)
-        for g, group in enumerate(open_groups):
+        for key, bits in held_counts.items():
+            literal_values[key] = np.full(rows, bits, dtype=np.uint8)
+        for g, group in enumerate(open_groups + count_groups):
             chosen = intervals[interval_index, g]
-            for j, threshold in enumerate(group):
-                # a scalar value in interval i makes the first i literals true
-                literal_values[threshold.key] = (chosen > j).astype(np.uint8)
+            for j, literal in enumerate(group):
+                # a scalar value (or a count) in interval i makes the first i literals true
+                literal_values[literal.key] = (chosen > j).astype(np.uint8)
 
         cache: dict[str, np.ndarray] = {}
 
@@ -896,6 +944,43 @@ class World:
         if len(outputs) and outputs.min() == outputs.max():
             return int(outputs[0]), EXACT
         return None, EXACT
+
+    def _count_bits(
+        self,
+        side: _FixedSide,
+        category: str,
+        restriction: tuple[tuple[str, bool], ...],
+        count: CountThreshold,
+        node: Category | None,
+        base: np.ndarray,
+        held: np.ndarray,
+        cone_limit: int,
+    ) -> int | None:
+        """The bits of "the count with the part is at least k" of a count threshold when the
+        threshold is fixed at the restricted category, else None (stage d5, the taxonomy's
+        rule in ``taxonomy.fixed.fixed_by_rule``): 0 when the part is fixed absent; when the
+        part is fixed present, the category's typical count against the threshold, if the
+        exception's count (one fewer, never below 1, when the exception rate is positive)
+        agrees; open otherwise, and open for the generic noun, which has no typical count. A
+        free part is fixed by the held values; a determined one by this fixed test."""
+        part = count.part
+        if part.free:
+            index = side.free_index[part.label]
+            has: int | None = int(base[index]) if held[index] else None
+        else:
+            has, _ = self._fixed_on(side, category, restriction, part.label, cone_limit)
+        if has is None:
+            return None
+        if has == 0:
+            return 0
+        if node is None:
+            return None
+        typical = int(node.typical[count.column])
+        exception_rate = side.features.count_exception_rate
+        lowest = max(typical - 1, 1) if exception_rate > 0 else typical
+        if (typical >= count.threshold) == (lowest >= count.threshold):
+            return int(typical >= count.threshold)
+        return None
 
     def _fixed_local(
         self,
@@ -934,21 +1019,28 @@ class World:
         terms = []
         for rule in self._rules.rules:
             output = rule.output.label
+            kind = _KIND_OF_TYPE.get(rule.output.type)
+            if kind is None:
+                continue  # a determined part property (stage d5): stated by no rule statement
             for number, term in enumerate(minimal_dnf(rule.table), start=1):
                 used = [
                     (item, value)
                     for item, value in zip(rule.inputs, term, strict=True)
                     if value is not None
                 ]
-                threshold = any(isinstance(item, Threshold) for item, _ in used)
+                # a scalar threshold, a count threshold, or a part property (stage d5) in the
+                # term: an input no word of the corpus states (stage d7, nothing new is said)
+                threshold = any(
+                    isinstance(item, Threshold | CountThreshold)
+                    or item.label in self.part_properties
+                    for item, _ in used
+                )
                 literals = tuple(
                     (item.label, bool(value))
                     for item, value in used
-                    if not isinstance(item, Threshold)
+                    if not isinstance(item, Threshold | CountThreshold)
                 )
-                terms.append(
-                    RuleTerm(output, _KIND_OF_TYPE[rule.output.type], number, literals, threshold)
-                )
+                terms.append(RuleTerm(output, kind, number, literals, threshold))
         return tuple(terms)
 
     @property

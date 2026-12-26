@@ -93,7 +93,15 @@ def cases(tmp_path_factory: pytest.TempPathFactory):
     return case
 
 
-RUN_COUNTS = {"tiny": 60, "default": 200, "deep": 80, "still": 60}
+RUN_COUNTS = {
+    "tiny": 60,
+    "default": 200,
+    "deep": 80,
+    "still": 60,
+    "tiny_full": 60,
+    "tiny_carry": 60,
+    "tiny_assembly": 60,
+}
 """The number of documents of a corpus run in the tests, by world."""
 RUN_SETTINGS = {"test_sets": {"size": 30}}
 """Small test sets, so that a run is fast."""

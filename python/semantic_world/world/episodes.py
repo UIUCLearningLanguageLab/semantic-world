@@ -86,6 +86,9 @@ PARTICIPANT_WEIGHTS = ("thematic", "taxonomic", "constant")
 INITIAL_MODES = ("keep", "redraw")
 NEIGHBORS = "neighbors"
 """``scene.extra_places: neighbors`` (stage d4): the neighbors of the participants' places."""
+EXTRA_PLACES_WORLD = "world"
+"""``scene.extra_places: world`` (stage d7, WM.129): the world decides, as when the key is left
+out."""
 PLACES_MODES = ("episode", "all")
 """``scene.places`` (stage c3a): the participants' places plus the extra places, or every
 place."""
@@ -236,9 +239,10 @@ def read_scene_settings(
 
 def _read_extra_places(node: _Node) -> int | str | None:
     """``scene.extra_places``: a number of places (0 or more), ``neighbors`` (stage d4), or
-    absent (None: the world's default)."""
+    ``world`` (stage d7, WM.129) or absent (None: the world's default, the neighbors with
+    adjacency and 1 place without)."""
     value = node.get("extra_places", None, nullable=True)
-    if value is None:
+    if value is None or value == EXTRA_PLACES_WORLD:
         return None
     if value == NEIGHBORS:
         return NEIGHBORS

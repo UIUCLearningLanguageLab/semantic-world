@@ -110,13 +110,28 @@ from semantic_world.world.dynamics import (
 )
 from semantic_world.world.errors import WorldError
 from semantic_world.world.event_file import EventFile, ExplicitEventType
-from semantic_world.world.fluents import Fluents
+from semantic_world.world.fluents import Fluents, with_rule_inputs
 from semantic_world.world.links import EMPTY as NO_LINKS
 from semantic_world.world.links import Links, ending_effects, link_effects, link_literals
 from semantic_world.world.numeric import NumericFluents, drawn, empty_numeric
 from semantic_world.world.pair_fluents import PairFluent, PairFluents, empty_pair_fluents
 from semantic_world.world.places import Places
-from semantic_world.world.planning_graph import dead_values_of_effects
+from semantic_world.world.planning_graph import (
+    COMPUTED_FACT,
+    FLUENT_FACT,
+    NUMERIC_FACT,
+    PAIR_FACT,
+    SOME_FACT,
+    SOMEOF_FACT,
+    ActionSpec,
+    EffectSpec,
+    LinkedSpec,
+    Problem,
+    RuleSpec,
+    dead_values_of_effects,
+    effect_text,
+    solve,
+)
 from semantic_world.world.sorts import ENTITY_SORT
 from semantic_world.world.statics import StaticWorld
 from semantic_world.world.streams import WorldStreams
@@ -320,6 +335,11 @@ class EventTypes:
     ``parts.arrangement`` of ``world_stats.yaml``): the event types that could take an attach
     or a detach effect and those given one, and the event types that could read an
     arrangement fact and those given a literal; empty when the quotas are off."""
+    derived_achievable: frozenset[tuple[str, bool]] = frozenset()
+    """The derived fluents' values that the reachability analysis over the effects finds
+    reachable (``_Dynamics.derived_achievable``, Jon's ruling WM.147, stage d7), which the
+    checks of the dynamics and the redraws of never-legal event types read beside the values
+    present at the start."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "_constraints", {c.label: c for c in self.constraints})
@@ -1116,6 +1136,7 @@ class _Dynamics:
         self.numeric = numeric if numeric is not None else empty_numeric(0)
         self.numeric_labels = self.numeric.labels
         self.pair_fluents = pair_fluents if pair_fluents is not None else empty_pair_fluents()
+        self.places = places
         self.effects_config: EffectsConfig = config.event_types.effects
         self.preconditions_config: PreconditionsConfig = config.event_types.preconditions
         self.pair_config: PairFluentsConfig = config.pair_fluents
@@ -1156,6 +1177,22 @@ class _Dynamics:
             streams.part("coordinates", "adjacent_rules") if self.space_on else None
         )
         self.adjacent_quota: dict[str, PairLiteral] = {}
+        self.chain_on = self.pair_config.literal_kinds.get("chain", 0.0) > 0 and any(
+            f.acyclic for f in self.pair_fluents.between_entities
+        )
+        """Whether the ``chain`` kind draws (stage d7, Jon's ruling WM.156): a positive weight
+        and an acyclic pair fluent between entities to read a chain of."""
+        self.rng_chain: np.random.Generator | None = (
+            streams.part("acyclic", "chain") if self.chain_on else None
+        )
+        """The part of ``world:acyclic`` that replaces a drawn pair literal of a precondition by
+        a chain literal at the ``chain`` kind's share; None when the kind is off, under which
+        nothing is read."""
+        self.rng_chain_conditions: np.random.Generator | None = (
+            streams.part("acyclic", "chain_conditions") if self.chain_on else None
+        )
+        """The part of ``world:acyclic`` that replaces a drawn pair literal of a condition by a
+        chain literal at the kind's share; None when the kind is off."""
         # stage d5b: the attach and detach effects and the arrangement preconditions, from
         # parts of ``world:part_quota``, created only when a quota is on
         self.rng_attachment_effects = (
@@ -1197,6 +1234,7 @@ class _Dynamics:
             "conditions_redrawn": 0,
             "conditions_dropped": 0,
             "numeric_literals_redrawn": 0,
+            "derived_values_from_analysis": 0,
         }
         self.pair_stats: dict[str, int] = (
             {
@@ -1228,6 +1266,19 @@ class _Dynamics:
                         "adjacent_rules_short": 0,
                     }
                     if self.space_on
+                    else {}
+                ),
+                **(
+                    {
+                        "chain_replacement_draws": 0,
+                        "chain_replacements": 0,
+                        "chain_replacements_failed": 0,
+                        "chain_condition_replacement_draws": 0,
+                        "chain_condition_replacements": 0,
+                        "chain_condition_replacements_redrawn": 0,
+                        "chain_condition_replacements_failed": 0,
+                    }
+                    if self.chain_on
                     else {}
                 ),
                 **(
@@ -1558,6 +1609,140 @@ class _Dynamics:
         self.pair_stats["partners_replacements_failed"] += 1
         return literal
 
+    def _chain_candidates(self, roles: tuple[str, ...]) -> list[tuple[PairLiteral, PairFluent]]:
+        """Every chain literal over the two roles (stage d7, WM.156), in a fixed order: by
+        acyclic pair fluent between entities, then direction (the first role first, then the
+        second), then polarity (true, then false)."""
+        found: list[tuple[PairLiteral, PairFluent]] = []
+        for fluent in self.pair_fluents.between_entities:
+            if not fluent.acyclic:
+                continue
+            for first, second in ((roles[0], roles[1]), (roles[1], roles[0])):
+                for value in (True, False):
+                    literal = PairLiteral(
+                        COMPUTED_CHAIN,
+                        fluent.label,
+                        first,
+                        second,
+                        value,
+                        fact=chain_label(fluent.label),
+                    )
+                    found.append((literal, fluent))
+        return found
+
+    def _chain_share(self) -> float:
+        """The ``chain`` kind's share of the kind weights, as if it had been drawn with the
+        others; 0 when the kind is off."""
+        weights = {k: w for k, w in self.pair_config.literal_kinds.items() if w > 0}
+        weight = weights.get("chain", 0.0)
+        return weight / sum(weights.values()) if weight > 0 else 0.0
+
+    def _maybe_chain_literal(
+        self,
+        literal: PairLiteral,
+        roles: tuple[str, ...],
+        forbidden: set[tuple],
+        effects: Sequence[Effect],
+        kept: Sequence[AnyLiteral] = (),
+    ) -> PairLiteral:
+        """The drawn pair literal of a two-place event type, or a chain literal
+        ``CHAIN.PAIRFL.k(x, y)`` on an acyclic pair fluent between entities, a chain of its
+        pairs leading from one participant to the other (stage d7, Jon's ruling WM.156: chains
+        join the pool of the precondition draws as a kind with a weight of its own), in its
+        place: a draw from the part ``world:acyclic:chain`` at the ``chain`` kind's share of
+        the kind weights (as the ``partners`` kind draws, so that the kinds come out at their
+        weights), then the candidates (every acyclic pair fluent between entities, both
+        directions, both polarities) tried in an order drawn from the same part, so that the
+        first is uniform among them, until one fits: it fills no slot the precondition already
+        fills, is achievable, clashes with no pair condition of the effects, and is neither
+        implied by, contradicted by, nor implies a literal of ``kept`` (a compiled chain literal
+        the adds will get included); the drawn literal is kept when none fits. Nothing is read
+        with the weight at 0 or without an acyclic pair fluent, and an event-type feature's
+        literal is never replaced (``_replacement``). Run by ``apply_replacements`` after the
+        quotas and the ``partners`` kind, before the computed replacement, on the event types'
+        own literals."""
+        rng = self.rng_chain
+        if rng is None or len(roles) != 2:
+            return literal
+        self.pair_stats["chain_replacement_draws"] += 1
+        if rng.random() >= self._chain_share():
+            return literal
+        adds, deletes = self.pair_adds_and_deletes()
+        candidates = self._chain_candidates(roles)
+        for index in rng.permutation(len(candidates)):
+            candidate, fluent = candidates[int(index)]
+            if (
+                pair_literal_key(candidate, fluent) in forbidden
+                or not pair_literal_achievable(candidate, fluent, adds, deletes)
+                or not precondition_literal_fits_conditions(
+                    candidate, effects, self.pair_fluents, roles
+                )
+                or implied_conflict(candidate, kept, self.pair_fluents, roles)
+            ):
+                continue
+            self.pair_stats["chain_replacements"] += 1
+            return candidate
+        self.pair_stats["chain_replacements_failed"] += 1
+        return literal
+
+    def _replace_chain_condition_literals(
+        self,
+        effect: Effect,
+        condition: tuple[AnyConditionLiteral, ...],
+        roles: tuple[str, ...],
+        holders: Sequence[_Draft],
+        achievable: set[tuple[str, bool]],
+    ) -> tuple[AnyConditionLiteral, ...]:
+        """The accepted condition with each drawn pair literal replaced, at the ``chain``
+        kind's share of the kind weights, by a chain literal over the event type's two roles
+        (stage d7, WM.156: chains join the pool of the condition draws too), from the part
+        ``world:acyclic:chain_conditions``, after the condition is drawn and accepted and
+        after the computed replacements of WM.108, as those are drawn: the candidates (every
+        acyclic pair fluent between entities, both directions, both polarities) are tried in
+        an order drawn from the part until one names nothing another literal of the condition
+        names and passes the condition's rules (``_condition_ok``) in the drawn literal's
+        place, and the drawn literal is kept when none fits, so that turning the kind on
+        changes only the conditions that got a replacement. Nothing is read with the kind
+        off, and a one-place event type's condition has no second role to lead to."""
+        rng = self.rng_chain_conditions
+        if rng is None or len(roles) != 2:
+            return condition
+        share = self._chain_share()
+        candidates = self._chain_candidates(roles)
+        literals = list(condition)
+        for i, current in enumerate(literals):
+            if not isinstance(current, PairLiteral) or current.computed:
+                continue
+            self.pair_stats["chain_condition_replacement_draws"] += 1
+            if rng.random() >= share:
+                continue
+            others = {
+                pair_literal_key(lit, self.pair_fluents[lit.pair_fluent])
+                if isinstance(lit, PairLiteral)
+                else (lit.role, lit.symbol)
+                for j, lit in enumerate(literals)
+                if j != i
+            }
+            replaced = False
+            for index in rng.permutation(len(candidates)):
+                candidate, fluent = candidates[int(index)]
+                with_candidate = tuple(literals[:i]) + (candidate,) + tuple(literals[i + 1 :])
+                if pair_literal_key(candidate, fluent) not in others and self._condition_ok(
+                    effect,
+                    with_candidate,  # type: ignore[arg-type]
+                    holders,
+                    achievable,
+                ):
+                    literals[i] = candidate
+                    replaced = True
+                    break
+                self.pair_stats["chain_condition_replacements_redrawn"] += 1
+            if replaced:
+                self.pair_stats["chain_condition_replacements"] += 1
+            else:
+                self.pair_stats["chain_condition_replacements_failed"] += 1
+        return tuple(literals)
+
     def _draw_literal(
         self,
         roles: tuple[str, ...],
@@ -1760,7 +1945,142 @@ class _Dynamics:
         return sorted(values)
 
     def achievable(self) -> set[tuple[str, bool]]:
+        """The Boolean values the drawn preconditions may ask for: every value some effect
+        produces, and every value present at the start, of a base or a derived fluent."""
         return set(self.produced()) | self.initial_values
+
+    def derived_achievable(self) -> set[tuple[str, bool]]:
+        """The values of the derived fluents that can hold in some state (Jon's ruling WM.147,
+        stage d7): a read of the reachability analysis over the effects alone, as
+        ``dead_boolean_values`` is, with the derived rules over their inputs: the base fluents
+        from their initial rates and values, the pair fluents from their initial rates, with
+        ``SOME``, ``SOMEOF``, and the form-2 facts linked to them, the numeric thresholds as
+        ``numeric_achievable`` finds them, and the static literals at the values present among
+        the entities. The values present at the start are among them. Read by the quotas'
+        draws (``apply_arrangement_quota``) and the explicit preconditions and conditions
+        (``check_explicit_achievable``) in place of the start values alone, so that a fact
+        false everywhere at the start but made true by events can be read; the drawn
+        preconditions keep ``achievable``, so that the worlds without the quotas draw as
+        before. The analysis is generous (``reachability``): a value it calls possible may
+        still be out of reach, but a value it calls impossible is impossible."""
+        derived = {f.label for f in self.fluents.derived}
+        if not derived:
+            return set()
+        facts: list[tuple[str, str]] = []
+        initial: dict[str, tuple[bool, bool]] = {}
+        for i, fluent in enumerate(self.fluents.base):
+            column = self.fluents.initial_values[:, i]
+            rate = fluent.initial_rate
+            facts.append((fluent.label, FLUENT_FACT))
+            initial[fluent.label] = (
+                (rate is not None and rate > 0) or bool(column.any()),
+                (rate is not None and rate < 1) or (column.size > 0 and not bool(column.all())),
+            )
+        for label in derived:
+            facts.append((label, FLUENT_FACT))
+            initial[label] = (False, False)
+        linked: list[LinkedSpec] = []
+        for fluent in self.pair_fluents:
+            if fluent.total:
+                matrix = self.pair_fluents.initial_pairs[self.pair_fluents.index(fluent.label)]
+                places = matrix.shape[1] if matrix is not None else 2
+                holds, absent = places > 0, places >= 2
+            else:
+                holds, absent = fluent.rate > 0.0, fluent.rate < 1.0 or fluent.functional
+            facts.append((fluent.label, PAIR_FACT))
+            initial[fluent.label] = (holds, absent)
+            # a row of a location fluent is never empty; a column of one can be, with two
+            # places or more; between entities, a row or a column is empty when its pairs are
+            linked.append(
+                LinkedSpec(
+                    f"SOME.{fluent.label}", SOME_FACT, fluent.label, True, not fluent.total, True
+                )
+            )
+            linked.append(
+                LinkedSpec(
+                    f"SOMEOF.{fluent.label}",
+                    SOMEOF_FACT,
+                    fluent.label,
+                    True,
+                    absent if fluent.total else True,
+                    not fluent.total,
+                )
+            )
+        keys = {key for rule in self.fluents.rules for key in rule.inputs}
+        if any(".WITH." in key for key in keys):
+            assert self.statics is not None
+            for entry in with_rule_inputs(self.pair_fluents, self.statics.taxonomy, self.places):
+                if entry.key not in keys:
+                    continue
+                feature = np.asarray(entry.feature_values, dtype=bool)
+                linked.append(
+                    LinkedSpec(
+                        entry.key,
+                        COMPUTED_FACT,
+                        entry.fluent.label,
+                        bool(feature.any()),
+                        bool((~feature).any()) or not entry.fluent.total,
+                        not entry.fluent.total,
+                    )
+                )
+        for spec in linked:
+            facts.append((spec.output, spec.kind))
+            initial[spec.output] = (False, False)
+        rules: list[RuleSpec] = []
+        for rule in self.fluents.rules:
+            inputs: list[str | None] = []
+            static: list[frozenset[bool]] = []
+            for key in rule.inputs:
+                if key in initial:
+                    inputs.append(key)
+                    static.append(frozenset())
+                elif key.startswith("NUMFL."):
+                    literal = next(t for t in rule.numeric_thresholds if t.key == key)
+                    if key not in initial:
+                        facts.append((key, NUMERIC_FACT))
+                        initial[key] = (
+                            self.numeric_achievable(literal.fluent, True, literal.threshold),
+                            self.numeric_achievable(literal.fluent, False, literal.threshold),
+                        )
+                    inputs.append(key)
+                    static.append(frozenset())
+                else:
+                    inputs.append(None)
+                    static.append(self._static_values_of(rule, key))
+            rules.append(RuleSpec(rule.output, tuple(inputs), tuple(static), rule.table))
+        actions: list[ActionSpec] = []
+        for i, effect in enumerate(self.all_effects()):
+            if effect.numeric:
+                continue
+            key = (effect.fluent, bool(effect.value))
+            if key[0] not in initial:
+                continue
+            actions.append(
+                ActionSpec(f"effect.{i}", True, (), (EffectSpec(effect_text(effect), (key,)),))
+            )
+        result = solve(Problem(tuple(facts), initial, tuple(rules), tuple(linked), tuple(actions)))
+        found = {
+            (f.label, value)
+            for f in result.facts
+            if f.label in derived
+            for value in (True, False)
+            if f.can(value)
+        }
+        self.stats["derived_values_from_analysis"] = len(found - self.initial_values)
+        return found
+
+    def _static_values_of(self, rule: Any, key: str) -> frozenset[bool]:
+        """The values a static input of a derived rule takes among the entities: a scalar
+        threshold's or a static feature's column; both values without a static world."""
+        if self.statics is None:
+            return frozenset({True, False})
+        taxonomy = self.statics.taxonomy
+        if ">" in key:
+            literal = next(t for t in rule.thresholds if t.key == key)
+            column = literal.values(taxonomy.instances.scalars)
+        else:
+            column = taxonomy.instances.values[:, taxonomy.features[key].position]
+        return frozenset(bool(v) for v in np.unique(column))
 
     def draw_preconditions(self) -> None:
         if not self.all_labels and not self.numeric_labels:
@@ -2578,7 +2898,9 @@ class _Dynamics:
     def check_explicit_achievable(self) -> None:
         if self.event_file is None:
             return
-        achievable = self.achievable()
+        # the values present at the start or produced, and (WM.147, stage d7) the derived
+        # fluents' values the reachability analysis finds reachable
+        achievable = self.achievable() | self.derived_achievable()
         for label, entry in self.event_file.event_types.items():
             for lit in entry.precondition or ():
                 if not self.literal_achievable(lit, achievable):
@@ -2906,9 +3228,14 @@ class _Dynamics:
             condition = tuple(literals)
             if self._condition_ok(effect, condition, holders, achievable):  # type: ignore[arg-type]
                 # the computed replacements of stage d3b (WM.108), on the accepted condition,
-                # from a stream of their own (Jon's ruling WM.127)
-                return self._replace_condition_literals(  # type: ignore[return-value]
-                    effect, condition, roles, holders, achievable
+                # from a stream of their own (Jon's ruling WM.127), then the chain literals of
+                # stage d7 (WM.156) on the drawn pair literals the computed replacement left
+                return self._replace_chain_condition_literals(  # type: ignore[return-value]
+                    effect,
+                    self._replace_condition_literals(effect, condition, roles, holders, achievable),
+                    roles,
+                    holders,
+                    achievable,
                 )
             self.stats["conditions_redrawn"] += 1
         return None
@@ -3110,9 +3437,10 @@ class _Dynamics:
         free slot (a role and a fact the precondition does not fix and no condition reads), in
         label order; each gets the role uniformly among the roles with a free slot, the fact
         uniformly among the facts free for the role, and the value uniformly among the values
-        the fact takes in some initial state, the generator's notion of an achievable Boolean
-        literal. The quota records its shortfall when fewer event types qualify, or when the
-        world has no arrangement fact."""
+        the fact can take: present in some initial state, or reachable by the analysis over
+        the effects (``derived_achievable``, Jon's ruling WM.147, stage d7; until then the
+        values present at the start alone). The quota records its shortfall when fewer event
+        types qualify, or when the world has no arrangement fact."""
         quota = self.parts_config.arrangement_preconditions
         rng = self.rng_arrangement_preconditions
         attachment = self.pair_fluents.attachment
@@ -3135,7 +3463,7 @@ class _Dynamics:
         if need <= 0:
             self.parts_stats["arrangement_short"] = 0
             return
-        achievable = self.achievable()
+        achievable = self.achievable() | self.derived_achievable()
         values = {fact: [v for v in (True, False) if (fact, v) in achievable] for fact in facts}
         facts = [f for f in facts if values[f]]
         if not facts:
@@ -3332,7 +3660,7 @@ class _Dynamics:
             literal = self.feature_literals.get(feature)
             if literal is None:
                 continue
-            replacement = self._replacement(literal, ROLES, set(), (), [])
+            replacement = self._replacement(literal, ROLES, set(), (), [], feature=True)
             if replacement is not literal:
                 replaced_features.append((literal, replacement))
                 self.feature_literals[feature] = replacement  # type: ignore[assignment]
@@ -3380,9 +3708,18 @@ class _Dynamics:
         forbidden: set[tuple],
         effects: Sequence[Effect],
         kept: Sequence[AnyLiteral],
+        feature: bool = False,
     ) -> AnyLiteral:
         """The literal after the replacement draws of ``apply_replacements``: the ``partners``
-        kind on a drawn pair literal of two roles, then the computed replacement."""
+        kind on a drawn pair literal of two roles, then the ``chain`` kind (stage d7, WM.156) on
+        one the ``partners`` kind left as drawn, then the computed replacement. With
+        ``feature`` (an event-type feature's literal, which every event type with the feature
+        inherits) the ``chain`` kind is skipped, as WM.145 keeps ``SAME`` on a pair fluent
+        between entities out of the feature literals: a chain of pairs between the two
+        participants is too rare a thing to ask of a whole category, and a category whose
+        every leaf inherits one stays never legal through the redraws, which draw an event
+        type's own literals (found on the default full world at seed 1, where the four leaves
+        of one category stayed never legal after five rounds)."""
         candidate = literal
         if (
             isinstance(candidate, PairLiteral)
@@ -3391,6 +3728,8 @@ class _Dynamics:
             and len(roles) == 2
         ):
             candidate = self._maybe_partners_literal(candidate, roles, forbidden, effects, kept)
+            if not candidate.computed and not feature:
+                candidate = self._maybe_chain_literal(candidate, roles, forbidden, effects, kept)
         return self._maybe_computed_literal(candidate, roles, forbidden, effects, kept)
 
     def _replacement_fits(
@@ -3490,6 +3829,7 @@ class _Dynamics:
             dict(self.adjacent_quota),
             dict(self.arrangement_quota),
             dict(self.parts_stats),
+            frozenset(self.derived_achievable()),
         )
 
 
@@ -3626,10 +3966,12 @@ def redraw_preconditions(
     dropped it from the event type when the effect that produced its value went), and so do the
     compiled literals; a literal that would make one of the event type's own effects empty,
     that duplicates an inherited or a compiled one, that fixes a fluent one of the event type's
-    conditions reads, or (a pair literal) that names what a pair condition names or fixes a
-    pair condition's value, is drawn again. No other event type changes. ``extra_effects`` (stage
-    c3b, WM.66: the place event types' effects) widen the pool of achievable values; the
-    ``SAME`` literal the quota ``same_rules`` gave stays, as the compiled literals do, and the
+    conditions reads, or (a pair literal) that names what a pair condition names or fixes a pair
+    condition's value, is drawn again, and an inherited pair literal that would name or fix one (a
+    feature literal's replacement that did not fit this inheritor, stage d7a) is left out, as the
+    generator drops an inherited literal. No other event type changes. ``extra_effects`` (stage
+    c3b, WM.66: the place event types' effects) widen the pool of achievable values; the ``SAME``
+    literal the quota ``same_rules`` gave stays, as the compiled literals do, and the
     part draws ``SAME`` on a location fluent at the share as the first draw did. A computed
     literal (stage d2) replaces the drawn literal at ``computed_share`` from the part
     ``world:computed:<label>`` (``computed_parts``), after the other replacements."""
@@ -3660,8 +4002,17 @@ def redraw_preconditions(
             if literal is None or feature not in et.features:
                 continue
             if isinstance(literal, PairLiteral):
+                # an inherited pair literal joins the redrawn precondition only where it
+                # leaves the effects' conditions as conditions, as ``apply_replacements``
+                # and ``redraw_feature_literals`` require of a feature literal's replacement
+                # (stage d7a: a feature literal replaced by a chain literal that did not fit
+                # an inheritor's conditions was re-added here, and fixed a condition's value)
                 fluent = pair_fluents[literal.pair_fluent]
-                if pair_literal_achievable(literal, fluent, adds, deletes):
+                if pair_literal_achievable(
+                    literal, fluent, adds, deletes
+                ) and precondition_literal_fits_conditions(
+                    literal, et.effects, pair_fluents, et.roles
+                ):
                     inherited.setdefault(_literal_slot(literal, pair_fluents), literal)
             elif ok(literal):
                 inherited.setdefault((literal.role, literal.fluent), literal)

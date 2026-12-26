@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import json
 from pathlib import Path
 
@@ -593,9 +592,9 @@ def test_scene_settings_defaults_and_corpus_file(tiny: WorldResult) -> None:
     defaults = EpisodeSettings()
     from_corpus = load_scene_settings("data/corpus/default.yaml", definition)
     # stage d4: the code's extra_places is None (the neighbors in a world with adjacency, 1
-    # otherwise), and the corpus file keeps 1 until the corpus runs on worlds in space
+    # otherwise); since stage d7a the corpus file says ``world``, which is the same (WM.129)
     assert defaults.extra_places is None
-    assert from_corpus == dataclasses.replace(defaults, extra_places=1)
+    assert from_corpus == defaults
     assert defaults.resolved()["event_type_weights"] == "uniform"
     settings = read_scene_settings(
         {

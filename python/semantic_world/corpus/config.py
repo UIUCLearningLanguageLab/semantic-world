@@ -99,6 +99,10 @@ QUANTIFIER_WEIGHTS = {
 }
 """The keys of ``quantifiers.weights``, and the quantifier that each one weighs. The key for
 ``no`` is ``none``, because YAML reads a bare ``no`` as the boolean false."""
+EXTRA_PLACES_NEIGHBORS = "neighbors"
+EXTRA_PLACES_WORLD = "world"
+"""The words of ``scene.extra_places`` beside a number: ``neighbors`` (stage d4), and ``world``
+(stage d7, WM.129), the default, under which the world decides."""
 PARTICIPANT_WEIGHTS = ("thematic", "taxonomic", "constant")
 INITIAL_MODES = ("keep", "redraw")
 PLACES_MODES = ("episode", "all")
@@ -366,11 +370,14 @@ class SceneConfig:
     initial: str
     """``keep``: every scene starts from the entities' initial values. ``redraw``: each scene
     draws its participants' initial values afresh, at each fluent's initial rate."""
-    extra_places: int | str = 1
+    extra_places: int | str | None = None
     """The places drawn beside the participants' places in a world with location fluents
-    (stage c3a of ``docs/specs/WORLD_PHASE_C.md``, "Episodes"); read and validated here, used
-    once the corpus runs on such a world (stage c4). Since stage d4 of phase (d) also
-    ``neighbors``: the neighbors of the participants' places in a world with adjacency."""
+    (stage c3a of ``docs/specs/WORLD_PHASE_C.md``, "Episodes"): a number drawn uniformly from
+    the other places, or since stage d4 of phase (d) ``neighbors``, the neighbors of the
+    participants' places in a world with adjacency. None, the default since stage d7 (Jon's
+    ruling WM.129; written ``world`` in a file and in the resolved settings), leaves the
+    choice to the world: the neighbors in a world with adjacency, 1 place without, so that a
+    corpus on a world without adjacency draws its places as in phase (c)."""
     places: str = "episode"
     """``episode``: the participants' places plus the extra places; ``all``: every place."""
     initial_location: str = "world"
@@ -389,7 +396,7 @@ class SceneConfig:
             "participant_weights": dict(self.participant_weights),
             "policy": self.policy,
             "initial": self.initial,
-            "extra_places": self.extra_places,
+            "extra_places": EXTRA_PLACES_WORLD if self.extra_places is None else self.extra_places,
             "places": self.places,
             "initial_location": self.initial_location,
         }
@@ -867,6 +874,18 @@ def _read_quantifiers(node: _Node) -> QuantifiersConfig:
     return config
 
 
+def _read_extra_places(node: Any) -> int | str | None:
+    """``scene.extra_places``: a number of places (0 or more), ``neighbors`` (stage d4), or
+    ``world`` or nothing (None, the default since stage d7, WM.129: the world decides, the
+    neighbors with adjacency and 1 place without)."""
+    value = node.get("extra_places", None, nullable=True)
+    if value is None or value == EXTRA_PLACES_WORLD:
+        return None
+    if value == EXTRA_PLACES_NEIGHBORS:
+        return EXTRA_PLACES_NEIGHBORS
+    return node.int("extra_places", 1, min=0)
+
+
 def _read_event_type_weights(node: _Node) -> dict[str, float] | None:
     _renamed(node, "verb_weights", "scene.event_type_weights")
     value = node.get("event_type_weights", "uniform")
@@ -901,11 +920,7 @@ def _read_scene(node: _Node) -> SceneConfig:
         participant_weights={k: float(participants.get(k, 0.0)) for k in PARTICIPANT_WEIGHTS},
         policy=node.choice("policy", DEFAULT_POLICY, policy_names()),
         initial=node.choice("initial", "keep", INITIAL_MODES),
-        extra_places=(
-            "neighbors"
-            if node.get("extra_places", None, nullable=True) == "neighbors"
-            else node.int("extra_places", 1, min=0)
-        ),
+        extra_places=_read_extra_places(node),
         places=node.choice("places", "episode", PLACES_MODES),
         initial_location=node.choice("initial_location", "world", LOCATION_MODES),
     )

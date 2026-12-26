@@ -104,6 +104,17 @@ PARTS_OFF = {
 ATTACHMENT_OFF = {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0}
 """The three quotas of stage d5b at 0: the attachment pair fluent and the arrangement facts."""
 """The ``parts`` block with every quota of stages d5a and d5b at 0."""
+LITERAL_KINDS_WITHOUT_CHAIN = {
+    "pair": 0.6,
+    "same": 0.1,
+    "some": 0.3,
+    "partners": 0.05,
+    "chain": 0.0,
+}
+"""The kind weights of the pair literal draw with the ``chain`` kind of stage d7a at 0: the
+weights of every world before the stage (the override is merged key by key into the
+configuration's weights, so the chain's weight must be written, not left out)."""
+
 OFF_SETTINGS: dict[str, dict[str, Any]] = {
     "conditional_effects_off": {"event_types": {"effects": {"conditional_share": 0}}},
     "fluents_off": {"fluents": {"count": 0}},
@@ -167,6 +178,10 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
     # tiny_full and default_full alone until stage d7; with the share at 0 nothing is drawn from
     # it, and the acyclic pair fluents are the carrying ones alone
     "acyclic_off": {"pair_fluents": {"acyclic_share": 0}},
+    # stage d7a: the chain kind (the parts world:acyclic:chain and chain_conditions, WM.156), on
+    # in tiny_full and default_full alone until stage d7b; with the weight at 0 nothing is read
+    # from the parts, and every pair literal is drawn as before
+    "chain_literals_off": {"pair_fluents": {"literal_kinds": LITERAL_KINDS_WITHOUT_CHAIN}},
     "phase_d_off": {
         "taxonomy": TAXONOMY_WITHOUT_PARTS_MARK,
         "parts": PARTS_OFF,
@@ -177,6 +192,7 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
             "links": {"scope_share": 0, "inclusions": 0, "exclusions": 0},
             "carry": {"conditional_share": 0},
             "acyclic_share": 0,
+            "literal_kinds": LITERAL_KINDS_WITHOUT_CHAIN,
         },
         "event_types": {
             "preconditions": {"computed_share": 0},
@@ -227,7 +243,10 @@ acyclic profiles (``acyclic_off``: with ``acyclic_share`` at 0 nothing is drawn 
 ``world:acyclic``, and the acyclic pair fluents are the carrying ones alone; those keep their
 chain facts and their compiled ``NOT CHAIN`` literals, which no setting turns off, since they
 close the gap of WM.120, so the baselines of every world with a carrying pair fluent moved once
-at the stage) and puts it in ``phase_d_off`` too."""
+at the stage) and puts it in ``phase_d_off`` too. Stage d7a adds the ``chain`` kind of the pair
+literal draw (``chain_literals_off``: the kind weights without it, under which nothing is read
+from the parts ``world:acyclic:chain`` and ``world:acyclic:chain_conditions``, WM.156) and puts
+it in ``phase_d_off`` too."""
 
 _MARKER = re.compile(
     r"<!--figure:(?P<key>[A-Za-z0-9_.]+)(?:\|(?P<format>[^>]*?))?-->(?P<text>.*?)<!--/figure-->",
