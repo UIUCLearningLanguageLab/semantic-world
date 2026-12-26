@@ -98,8 +98,6 @@ def test_the_fixture_folder_holds_the_spec_cases_and_the_tiny_fixtures() -> None
     for case in HAND_CASES:
         assert any(name.startswith("hand_") and name.endswith(case) for name in names), case
     assert {"tiny_seed1", "tiny_illegal", "tiny_interference"} <= set(names)
-    # stage d2: the fixtures of tiny_full carry the computed literals the tiny world turns off
-    assert {"tiny_full_seed1", "tiny_full_illegal", "tiny_full_interference"} <= set(names)
 
 
 @pytest.mark.parametrize("path", fixture_paths(FIXTURES_DIR), ids=lambda p: p.stem)
@@ -210,8 +208,7 @@ def test_generated_fixtures_are_reproducible(tiny: WorldResult) -> None:
 
 def test_generated_fixtures_record_the_tiny_world_identity(tiny: WorldResult) -> None:
     for path in fixture_paths(FIXTURES_DIR):
-        # the tiny_full fixtures of stage d2 record their own world's identity
-        if path.stem.startswith("tiny_") and not path.stem.startswith("tiny_full_"):
+        if path.stem.startswith("tiny_"):
             assert read_fixture(path)["rule_set_id"] == tiny.rule_set_id
 
 

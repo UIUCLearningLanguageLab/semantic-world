@@ -198,7 +198,10 @@ def test_the_corpus_reads_the_declared_symmetry_of_pairs_and_same(worlds, name) 
     case = worlds(name)
     world = case.world
     record = case.world.result.definition.record()
-    declared = {s["label"]: s["symmetry"] for s in record["symbols"] if "symmetry" in s}
+    # every pair symbol declares its symmetry; a one-place computed fact (stage d2) records none
+    declared = {
+        s["label"]: s["symmetry"] for s in record["symbols"] if s.get("symmetry") is not None
+    }
     assert declared and all(
         world.symmetric(label) == (symmetry == "symmetric") for label, symmetry in declared.items()
     )

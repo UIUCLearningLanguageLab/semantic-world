@@ -32,7 +32,9 @@ from semantic_world.world.capacities import (
 )
 from semantic_world.world.carry import (
     CARRY_PART,
+    CARRY_STREAM,
     COMPUTED_CONDITIONS_STREAM,
+    CONDITIONAL_RULES_PART,
     PLACES_PART,
     direction_facts,
     draw_carry_conditions,
@@ -44,7 +46,7 @@ from semantic_world.world.comparisons import COMPARISON_CLASSES_FILE, comparison
 from semantic_world.world.computed import ComputedFact, parse_relation
 from semantic_world.world.computed_literals import ComputedPool, computed_pool
 from semantic_world.world.config import Config
-from semantic_world.world.constraints import Relations, constraint_label, leaf_pair_density
+from semantic_world.world.constraints import constraint_label, relations_with_own
 from semantic_world.world.definition import (
     Definition,
     DefinitionReport,
@@ -94,6 +96,7 @@ from semantic_world.world.locations import with_location_fluents
 from semantic_world.world.numeric import NumericFluents, generate_numeric_fluents
 from semantic_world.world.pair_fluents import PairFluents, generate_pair_fluents
 from semantic_world.world.place_dynamics import (
+    ACT_RULES_PART,
     apply_place_dynamics,
     check_place_dynamics,
     draw_place_dynamics,
@@ -312,6 +315,7 @@ def define(config: Config) -> WorldResult:
         attachment_rng,
         explicit=event_file.pair_fluents if event_file is not None else None,
         explicit_source=event_file.source if event_file is not None else None,
+        rate=config.parts.attachment_rate,
     )
     links, link_draws = draw_links(
         pair_fluents, config.pair_fluents.links, streams.links, explicit_links
@@ -329,6 +333,11 @@ def define(config: Config) -> WorldResult:
         streams.carry,
         explicit=_event_file_carries(event_file),
         explicit_source=event_file.source if event_file is not None else None,
+        quota_rng=(
+            streams.part(CARRY_STREAM, CONDITIONAL_RULES_PART)
+            if config.pair_fluents.carry.conditional_rules > 0
+            else None
+        ),
     )
     if pair_fluents is not before_profiles:
         pool = computed_pool(statics, places, pair_fluents)
@@ -489,6 +498,11 @@ def define(config: Config) -> WorldResult:
         pool,
         streams.part(COMPUTED_CONDITIONS_STREAM, PLACES_PART),
         links=links,
+        quota_rng=(
+            streams.part("place_dynamics", ACT_RULES_PART)
+            if config.place_event_types is not None and config.place_event_types.act_rules > 0
+            else None
+        ),
     )
     # the automatic endings of the moves (stage d3a, WM.82): a move ends the mover's pairs of
     # every pair fluent scoped on its location fluent
@@ -1193,30 +1207,7 @@ def redraw_requirements(
             else:
                 own[label] = constraint_sampler.sample(constraint_label(label))
             by_label[own[label].label] = constraint_from_relation(own[label])
-        density = relations.constraint_density
-        if density is not None:
-            leaves = taxonomy.tree.leaves
-            leaf_values = np.stack([leaf.values for leaf in leaves])
-            leaf_scalars = np.stack([leaf.scalars for leaf in leaves])
-            leaf_counts = np.stack([leaf.counts for leaf in leaves])
-            density = dict(density)
-            for label in two_place:
-                density[own[label].label] = leaf_pair_density(
-                    [own[label]], leaf_values, leaf_scalars, leaf_counts
-                )
-        new_relations = Relations(
-            relations.event_tree,
-            relations.feature_constraints,
-            own,
-            relations.instances,
-            constraint_density=density,
-            event_type_density=relations.event_type_density,
-            event_type_tries=relations.event_type_tries,
-            outside_range=relations.outside_range,
-            warnings=relations.warnings,
-            category_redraws=relations.category_redraws,
-            explicit=relations.explicit,
-        )
+        new_relations = relations_with_own(relations, own, taxonomy.tree, two_place)
         relation_stats = compute_relation_stats(
             settings,
             taxonomy.config.analysis,

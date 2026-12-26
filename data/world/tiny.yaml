@@ -8,14 +8,30 @@
 # location fluent (stage c2b, c3b), so its 2 place event types are a move or an act each, with
 # drawn dynamics, and the density band of the place requirements ([0.05, 0.5]: a requirement that
 # holds for fewer than 3 or more than 24 of the 48 bindings of an entity and a place is drawn
-# again) with a habitat strength of 2 (Jon's ruling WM.67). Parameters not listed keep their
-# defaults (see default.yaml).
+# again) with a habitat strength of 2 (Jon's ruling WM.67). Since stage d7b the phase (d) settings
+# of docs/specs/WORLD_PHASE_D.md live here too (Jon's rulings WM.161 and WM.162, carried out when
+# the corpus's truth oracle had learned every phase (d) feature on the held-apart tiny_full.yaml,
+# which this file replaces): the taxonomy's rich kinds of part, computed literals, the backward
+# functional rate, form-2 rule inputs, the analysis by individual, the links between pair fluents,
+# the carry modes, the places in space with two coordinates, the acyclic profiles with the chain
+# kind and the quota chain_rules, and the parts quotas. Parameters not listed keep their defaults
+# (see default.yaml).
 
 name: tiny
 seed: 1
-taxonomy: {config: data/taxonomy/tiny_relations.yaml}
-places: {taxonomy: {config: data/taxonomy/places_tiny.yaml}, habitat_strength: 2}
-place_event_types: {count: 2, constraint_families: {patient: 1, cross: 1, key_lock: 1}, density: [0.05, 0.5]}
+taxonomy: {config: data/taxonomy/tiny_relations.yaml}   # with the parts block of stage d5 since stage d7b: 2 rich kinds of part, 2 part properties, counts
+places:
+  taxonomy: {config: data/taxonomy/places_tiny.yaml}
+  habitat_strength: 2
+  space: {dimensions: 2}                      # the places in space (stage d4, WM.83): two coordinates (PLACECOORDINATE.1 and 2), drawn from world:coordinates by the place tree; distance connect, category_spread 1.0, and place_spread 0.25 by default; null turns the coordinates and the adjacency off
+place_event_types:
+  count: 2
+  constraint_families: {patient: 1, cross: 1, key_lock: 1}
+  density: [0.05, 0.5]
+  adjacent_share: 1.0                         # the share of drawn moves that need the mover's place next to the target (stage d4): the neighbor literal VIA.PAIRFL.loc.PLACERELATION.ADJACENT(agent, patient)
+  vertical_share: 0.25                        # the share of drawn moves that go up or down on a place scalar (stage d4): a vertical literal over LOWER or HIGHER; with two dimensions the ordinary place scalar alone
+  vertical_rules: 1                           # the quota of drawn moves that must go up or down (the stage d4 follow-up, WM.131): one move without a vertical literal gets one, from world:coordinates:vertical_rules, so that the world has a move up or down beside its plain moves
+  act_rules: 1                                # the quota of acts among the place event types (the stage d7b follow-up, WM.173): when the move-or-act draw made fewer acts, that many drawn moves, chosen uniformly without replacement from world:place_dynamics:act_rules, are drawn again as acts, so that the tiny corpus states an act at a place; at seed 1 the draw made two moves, and the quota made PLACEEVENTTYPE.2 an act, which is what lets the moves be legal often enough for the tiny corpus to state locations, pairs, and SAME again (WM.172)
 
 fluents:
   count: 4
@@ -25,5 +41,30 @@ event_types:
   binary:
     features: {count: 4, expected_true: 2}
     taxonomy: {superordinates: 2, depth: 2, branching: 2}
+  preconditions:
+    computed_share: 0.1                       # the share of precondition literals replaced by a computed literal (stage d2), after the numeric and pair replacements
+  effects:
+    computed_share: 0.1                       # the share of drawn condition literals replaced by a computed literal (stage d3b, WM.108), after the other draws of the literal; the carry conditions share the draw
 
-pair_fluents: {count: 2, locations: 1}
+pair_fluents:
+  count: 2
+  locations: 1
+  backward_functional_rate: 0.25              # the probability that a pair fluent that is not symmetric is backward functional (stage d2, WM.80)
+  with_share: 1.0                             # the share of derived rules one input of which is replaced by a form-2 computed literal (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F), by a second draw from world:with_rules after the effects, over pair fluents that can hold (stage d2 follow-up, WM.109 and WM.110)
+  links: {scope_share: 0.5, inclusions: 1, exclusions: 0}   # the links between pair fluents (stage d3a, WM.82): each pair fluent between entities is scoped with probability scope_share, then one inclusion is drawn among them, from world:links; no exclusion in the tiny world, whose two pair fluents between entities leave no room for one beside the inclusion
+  carry: {conditional_share: 0.25, conditional_rules: 1}   # the carry modes (stage d3b, WM.85): each scoped pair fluent between entities that is not symmetric carries conditionally with this probability, from world:carry, else never; conditional_rules (the stage d7b follow-up, WM.168) is the quota of conditional carriers: when the share made fewer, that many candidates (scoped, between entities, not symmetric, not the attachment) are drawn from world:carry:conditional_rules; the tiny world has no candidate (its attachment is its one pair fluent between entities that is scoped), so the quota draws nothing there
+  adjacent_rules: 0                           # the quota of two-place event types that need PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT, the two at neighboring places (stage d4, WM.98); 1 by default, 0 in the tiny world, which has four places
+  acyclic_share: 0.5                          # the share of the asymmetric and general pair fluents between entities that are acyclic (stage d6, WM.81), drawn from world:acyclic; each has its chain fact CHAIN.PAIRFL.k, and every add on it gains NOT CHAIN.PAIRFL.k(second, first); a carrying pair fluent is acyclic whatever the share
+  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3, partners: 0.05, chain: 0.3}   # chain (stage d7, WM.156): a two-place event type's drawn pair literal, in a precondition or a condition, replaced by CHAIN.PAIRFL.k(x, y) on an acyclic pair fluent, a chain of its pairs leading from one participant to the other, from the parts world:acyclic:chain and world:acyclic:chain_conditions
+  chain_rules: 1                              # the quota of two-place event types whose precondition holds a chain literal (stage d7b, WM.163), kept through the redraws as same_rules is, from world:acyclic:chain_rules; the tiny world's one acyclic pair fluent is the attachment, carrying always
+
+analysis:
+  reachability: individual                    # the level of the reachability analysis (stage d2): symbol (the code's default) or individual, which also writes derived/reachability_individual.csv and the depth by individual (WM.111), a measurement that leaves the identity as it is
+
+parts:
+  # requirement_rules: 2 is the default in a world whose taxonomy has rich kinds of part, 0 in one without (stage d7b, WM.162): the quota of event types whose requirement reads a part property or a count threshold (stage d5, WM.88), drawn again from world:part_quota when fewer do; the code's default in a world whose taxonomy has rich kinds of part
+  requirement_weights: {part_property: 0.1, count: 0.1}   # the weights of the part properties and the counts in the requirement draws of the event types (the d5a follow-up, WM.138): lower than the taxonomy's 1 for any feature, so that about a quarter of the default world's requirements read a part; the taxonomy's rules keep the weight 1
+  # attachment: 1 is the default in a world with a pair fluent between entities and a location fluent, 0 in one without (stage d7b, WM.162): the attachment pair fluent (stage d5b, WM.84): one of the pair fluents between entities that is not symmetric, or a symmetric one when none qualifies (the d5b follow-up, WM.144), becomes asymmetric, functional, scoped, and carried always with the host (its second argument) as the carrier, drawn from world:part_quota before the links
+  # arrangement_rules: 1 is the default with an attachment, 0 without (stage d7b, WM.162): the arrangement facts (stage d5b, WM.99): derived fluents whose rule reads a form-2 literal on the attachment pair fluent from the host's side (has an attached thing with feature F), drawn again from world:part_quota when fewer do
+  # arrangement_preconditions: 1 is the default with an attachment, 0 without (stage d7b, WM.162): the readers of the arrangement facts (stage d5b, WM.99): event types whose precondition reads one, drawn from world:part_quota when fewer do
+  attachment_rate: 0.5                        # the initial rate of the drawn attachment pair fluent (the stage d7b follow-up, WM.168): the code's default is 0.6, chosen by measurement on the default world; the tiny world keeps 0.5 (Jon's ruling WM.172 on stage d7b's question 6), chosen by measurement at seed 1 so that the shipped tiny corpus states locations, pairs, and SAME: at 0.75 every entity but a few is a component that cannot move by itself, the move is legal in 2.6 percent of the statistics episodes' events, and the tiny corpus states no SAME and no pair change; at 0.5 (and at the drawn rate, 0.2) the move share is 3.2 percent (3.9), and the corpus states two location sentences, two pair states, one pair change, and one SAME; a third place event type lowers the move share to 1.4 percent, a fourth needs more words, and vertical_share has no effect, since the quota vertical_rules makes the one move vertical whatever the share

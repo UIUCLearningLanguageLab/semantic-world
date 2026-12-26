@@ -1,4 +1,7 @@
-# The tiny world with the chain example's explicit event types.
+# The tiny world with the chain example's explicit event types (the event tree of stage a6, in
+# events/chain_example.yaml). Stage d7b moved the phase (d) settings into the code's defaults
+# (WM.161, WM.162); this world writes the values they had before out, so that it stays the world
+# of its stage apart from the parts of the tiny taxonomy, which it shares with tiny.yaml.
 
 name: tiny_chain
 seed: 1
@@ -13,3 +16,19 @@ event_types:
     features: {count: 4, expected_true: 2}
     taxonomy: {superordinates: 2, depth: 2, branching: 2}
   event_file: events/chain_example.yaml
+  preconditions: {computed_share: 0}
+  effects: {computed_share: 0}
+
+places: {space: null}
+place_event_types: {vertical_rules: 0, act_rules: 0}
+
+pair_fluents:
+  backward_functional_rate: 0
+  with_share: 0
+  links: {scope_share: 0, inclusions: 0, exclusions: 0}
+  carry: {conditional_share: 0, conditional_rules: 0}
+  acyclic_share: 0
+  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3, partners: 0.05, chain: 0}
+  chain_rules: 0
+
+parts: {requirement_rules: 0, requirement_weights: {part_property: 0, count: 0}, attachment: 0, arrangement_rules: 0, arrangement_preconditions: 0}

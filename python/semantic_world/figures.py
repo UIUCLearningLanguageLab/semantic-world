@@ -52,6 +52,21 @@ import yaml
 REPO = Path(__file__).resolve().parents[2]
 SNAPSHOT_FILE = REPO / "tests" / "figures" / "snapshot.yaml"
 RUNS = REPO / "runs"
+CONSTRAINT_FAMILIES = ("agent", "patient", "cross", "key_lock", "comparison")
+"""The families of a constraint (``config.CONSTRAINT_FAMILIES``), in the figures' order."""
+
+
+def _every_family(counted: Mapping[str, int]) -> dict[str, int]:
+    """The constraint-family counts of a statistics block with every family present: the
+    world's statistics count only the families drawn, and a guide's figure of a family no
+    constraint of the run belongs to is 0, not missing (stage d7b, when the default world drew
+    no key-lock constraint); a count under another key (``explicit``, the constraints an event
+    file gives) is kept after them."""
+    filled = {family: int(counted.get(family, 0)) for family in CONSTRAINT_FAMILIES}
+    filled.update({key: int(value) for key, value in counted.items() if key not in filled})
+    return filled
+
+
 WORLD_CONFIGS = {
     "tiny": "data/world/tiny.yaml",
     "default": "data/world/default.yaml",
@@ -59,25 +74,26 @@ WORLD_CONFIGS = {
     "tiny_place_chain": "data/world/tiny_place_chain.yaml",
     "tiny_carry": "data/world/tiny_carry.yaml",
     "tiny_assembly": "data/world/tiny_assembly.yaml",
-    "tiny_full": "data/world/tiny_full.yaml",
-    "default_full": "data/world/default_full.yaml",
 }
 """The worlds of the snapshot. ``tiny`` and ``default`` carry the phase (c) settings since stage
 c4a (WM.63; until then they lived in ``tiny_full.yaml`` and ``default_full.yaml``, which stage
-c4a removed), ``tiny_pairs`` is stage c2a's world from an event file, kept so that its identity
+c4a removed) and the phase (d) settings since stage d7b (WM.161 and WM.162; until then they lived
+in a second ``tiny_full.yaml`` and ``default_full.yaml``, from stage d2 on, which stage d7b
+removed), ``tiny_pairs`` is stage c2a's world from an event file, kept so that its identity
 is tested, and ``tiny_place_chain`` is stage c3a's world with a location fluent and the place
 chain example's moves and acts, ``tiny_carry`` is stage d3b's world with the carry example's
 two carrying pair fluents, and ``tiny_assembly`` is stage d5b's world with the assembly
-example's attachment pair fluent and arrangement fact. ``tiny_full`` and ``default_full`` are
-back since stage d2 of phase (d), under WM.63's pattern: they carry the phase (d) settings until
-stage d7, while the tiny and default corpora keep running on ``tiny`` and ``default``."""
+example's attachment pair fluent and arrangement fact. The four example worlds write the
+phase (d) settings out at the values they had before stage d7b, and build on the tiny taxonomy,
+which carries the parts since then."""
 CORPUS_CONFIGS = {"tiny": "data/corpus/tiny.yaml", "default": "data/corpus/default.yaml"}
 """The corpora of the snapshot, on the tiny and default worlds (with pair fluents and places
 since stage c4a)."""
-BASELINE_NAMES = ("tiny", "default", "tiny_full", "default_full")
+BASELINE_NAMES = ("tiny", "default")
 """The worlds whose off-setting baselines the snapshot holds: every world of the snapshot
-without an event file (``tiny_pairs``, ``tiny_place_chain``, and ``tiny_carry`` define pair
-fluents, place event types, or carry modes in a file, which the off settings would refuse)."""
+without an event file (``tiny_pairs``, ``tiny_place_chain``, ``tiny_carry``, and
+``tiny_assembly`` define pair fluents, place event types, carry modes, or an attachment in a
+file, which the off settings would refuse)."""
 GUIDES = (
     "README.md",
     "docs/guides/README.md",
@@ -86,14 +102,34 @@ GUIDES = (
     "docs/guides/WORDFORMS.md",
 )
 TAXONOMY_WITHOUT_PARTS_MARK = "without_parts"
-"""The value of ``taxonomy`` in an off setting that swaps the world's taxonomy file for the one
-without rich kinds of part (stage d5), by ``TAXONOMY_WITHOUT_PARTS``."""
-TAXONOMY_WITHOUT_PARTS = {
-    "data/taxonomy/tiny_relations_full.yaml": "data/taxonomy/tiny_relations.yaml",
-    "data/taxonomy/relations_full.yaml": "data/taxonomy/relations.yaml",
-}
-"""Each taxonomy configuration with rich kinds of part (stage d5) and the configuration it adds
-them to, which is byte-identical to it apart from the ``parts`` block."""
+"""The value of ``taxonomy`` in an off setting that swaps the world's taxonomy file for a copy
+with ``parts.rich_kinds`` 0 (stage d5), by ``taxonomy_without_parts``. Until stage d7b the
+swap was to the file the full configuration's taxonomy file was built on; since the parts live
+in ``tiny_relations.yaml`` and ``relations.yaml`` themselves, the copy is written to a
+temporary folder, and its run is byte-identical to the run without the block (the parts draw
+from streams of their own, created after the taxonomy's)."""
+_TAXONOMIES_WITHOUT_PARTS: dict[str, str] = {}
+
+
+def taxonomy_without_parts(config: str) -> str:
+    """The path of a copy of the taxonomy configuration ``config`` (relative to the repository)
+    with ``parts.rich_kinds`` 0, written once per process to a temporary folder; ``config``
+    itself when it has no ``parts`` block."""
+    import tempfile
+
+    path = REPO / config
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data.get("parts"), dict):
+        return config
+    found = _TAXONOMIES_WITHOUT_PARTS.get(config)
+    if found is None:
+        data["parts"] = {**data["parts"], "rich_kinds": 0}
+        folder = Path(tempfile.mkdtemp(prefix="taxonomy_without_parts_"))
+        copy = folder / path.name
+        copy.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        found = _TAXONOMIES_WITHOUT_PARTS[config] = str(copy)
+    return found
+
 
 PARTS_OFF = {
     "requirement_rules": 0,
@@ -113,7 +149,8 @@ LITERAL_KINDS_WITHOUT_CHAIN = {
 }
 """The kind weights of the pair literal draw with the ``chain`` kind of stage d7a at 0: the
 weights of every world before the stage (the override is merged key by key into the
-configuration's weights, so the chain's weight must be written, not left out)."""
+configuration's weights, so the chain's weight must be written, not left out). Since stage d7b
+the chain is also placed by the quota ``chain_rules``, which ``chain_rules_off`` turns off."""
 
 OFF_SETTINGS: dict[str, dict[str, Any]] = {
     "conditional_effects_off": {"event_types": {"effects": {"conditional_share": 0}}},
@@ -142,8 +179,9 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
             },
         },
     },
-    # the three settings of stage d2 of phase (d), on in tiny_full and default_full alone until
-    # stage d7 (WM.63's pattern): each draws from a stream created after every existing stream
+    # the three settings of stage d2 of phase (d), on in the held-apart tiny_full and default_full
+    # alone until stage d7b (WM.63's pattern), in tiny and default since: each draws from a stream
+    # created after every existing stream
     "backward_functional_off": {"pair_fluents": {"backward_functional_rate": 0}},
     "computed_literals_off": {"event_types": {"preconditions": {"computed_share": 0}}},
     "with_rules_off": {"pair_fluents": {"with_share": 0}},
@@ -157,7 +195,12 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
     },
     # stage d3b: the carry modes (world:carry) and the computed literals in drawn conditions
     # (world:computed_conditions, WM.108), on in tiny_full and default_full alone until stage d7
-    "carry_off": {"pair_fluents": {"carry": {"conditional_share": 0}}, "parts": ATTACHMENT_OFF},
+    # (the d7b follow-up adds the quota conditional_rules, WM.168, from the part
+    # world:carry:conditional_rules: off with the share)
+    "carry_off": {
+        "pair_fluents": {"carry": {"conditional_share": 0, "conditional_rules": 0}},
+        "parts": ATTACHMENT_OFF,
+    },
     "computed_conditions_off": {"event_types": {"effects": {"computed_share": 0}}},
     # stage d4: the places in space (world:coordinates), on in tiny_full and default_full alone
     # until stage d7; with places.space null no coordinate is drawn, no move gets a space
@@ -182,17 +225,29 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
     # in tiny_full and default_full alone until stage d7b; with the weight at 0 nothing is read
     # from the parts, and every pair literal is drawn as before
     "chain_literals_off": {"pair_fluents": {"literal_kinds": LITERAL_KINDS_WITHOUT_CHAIN}},
+    # stage d7b: the quota chain_rules (the part world:acyclic:chain_rules, WM.163); with the
+    # quota at 0 nothing is read from the part, and the chain literals are the kind's alone
+    "chain_rules_off": {"pair_fluents": {"chain_rules": 0}},
+    # the d7b follow-up: the quota act_rules (the part world:place_dynamics:act_rules, WM.173);
+    # with the quota at 0 nothing is read from the part, and the kinds are the share's draws
+    "act_rules_off": {"place_event_types": {"act_rules": 0}},
+    # every phase (d) setting off: since stage d7b the world of the tag pre-d7, identity for
+    # identity (the quota vertical_rules reads nothing without places in space, and the level
+    # of the reachability analysis touches no identity); the d7b follow-up's quotas
+    # conditional_rules and act_rules and the attachment's rate (off with the attachment) too
     "phase_d_off": {
         "taxonomy": TAXONOMY_WITHOUT_PARTS_MARK,
         "parts": PARTS_OFF,
         "places": {"space": None},
+        "place_event_types": {"vertical_rules": 0, "act_rules": 0},
         "pair_fluents": {
             "backward_functional_rate": 0,
             "with_share": 0,
             "links": {"scope_share": 0, "inclusions": 0, "exclusions": 0},
-            "carry": {"conditional_share": 0},
+            "carry": {"conditional_share": 0, "conditional_rules": 0},
             "acyclic_share": 0,
             "literal_kinds": LITERAL_KINDS_WITHOUT_CHAIN,
+            "chain_rules": 0,
         },
         "event_types": {
             "preconditions": {"computed_share": 0},
@@ -246,7 +301,11 @@ close the gap of WM.120, so the baselines of every world with a carrying pair fl
 at the stage) and puts it in ``phase_d_off`` too. Stage d7a adds the ``chain`` kind of the pair
 literal draw (``chain_literals_off``: the kind weights without it, under which nothing is read
 from the parts ``world:acyclic:chain`` and ``world:acyclic:chain_conditions``, WM.156) and puts
-it in ``phase_d_off`` too."""
+it in ``phase_d_off`` too. The d7b follow-up adds the quotas ``conditional_rules`` (``carry_off``
+turns it off with the share, WM.168) and ``act_rules`` (``act_rules_off``: with the quota at 0
+nothing is read from the part ``world:place_dynamics:act_rules``, WM.173), both in
+``phase_d_off`` too; the attachment's rate (``parts.attachment_rate``, WM.168) goes off with the
+attachment quota, which it reads nothing without."""
 
 _MARKER = re.compile(
     r"<!--figure:(?P<key>[A-Za-z0-9_.]+)(?:\|(?P<format>[^>]*?))?-->(?P<text>.*?)<!--/figure-->",
@@ -361,7 +420,7 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
         "constraints": relations.get("constraints", 0) + stats["event_types"]["one_place"],
         "constraints_two_place": relations.get("constraints", 0),
         "event_type_features": relations.get("event_type_features", 0),
-        "constraint_families": dict(relations.get("constraint_families", {})),
+        "constraint_families": _every_family(relations.get("constraint_families", {})),
         "precondition_literals": json.loads(json.dumps(stats["precondition_literals"])),
         "effects": {
             key: json.loads(json.dumps(effects[key]))
@@ -407,7 +466,7 @@ def world_figures(folder: str | Path) -> dict[str, Any]:
             "features": json.loads(json.dumps(places.get("features", {}))),
             "place_event_types": places.get("place_event_types", 0),
             "constraints": places.get("constraints", 0),
-            "constraint_families": dict(places.get("constraint_families", {})),
+            "constraint_families": _every_family(places.get("constraint_families", {})),
             "density": _rate(place_densities) if place_densities else None,
             "approximate_capacities": places.get("approximate_capacities"),
             # the density band of the requirements (WM.67), only in a world that sets one, so
@@ -809,11 +868,10 @@ def world_config_off(name: str, feature: str):
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     for key, value in OFF_SETTINGS[feature].items():
         if key == "taxonomy" and value == TAXONOMY_WITHOUT_PARTS_MARK:
-            # stage d5: the taxonomy file without the parts block, for a world whose file has
+            # stage d5: the taxonomy without its parts block, for a world whose taxonomy has
             # one; a world on a taxonomy without parts keeps its file
             config = data["taxonomy"]["config"]
-            swapped = TAXONOMY_WITHOUT_PARTS.get(config, config)
-            data["taxonomy"] = {**data["taxonomy"], "config": swapped}
+            data["taxonomy"] = {**data["taxonomy"], "config": taxonomy_without_parts(config)}
         elif isinstance(value, dict) and isinstance(data.get(key), dict):
             for inner, setting in value.items():
                 if isinstance(setting, dict) and isinstance(data[key].get(inner), dict):
@@ -881,8 +939,9 @@ EXAMPLE_SENTENCES = 6
 EXAMPLES: dict[str, str] = {
     "renderings": (
         "the first sentence of a narrative that reports an event and whose subject is a "
-        "definite mention with a relative clause that reports an event, in a rendered run "
-        "(`corpus render` fills the spelled rendering)"
+        "definite mention with a relative clause that reports an event or, when no narrative "
+        "holds one, with two or more modifiers, in a rendered run (`corpus render` fills the "
+        "spelled rendering)"
     ),
     "rule_statements": (
         "the first rule statement said with a quantifier word, and the first rule statement "
@@ -968,28 +1027,40 @@ def _is_entity_category(label: Any) -> bool:
 
 
 def _renderings_example(documents: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
-    def fits(sentence: Mapping[str, Any]) -> bool:
+    """An event report of a narrative whose subject is a definite description: with a relative
+    clause that reports an event where some narrative has one, else (the tiny corpus of stage
+    d7b, at its seed, has none, while the corpora of other seeds have several) with two or more
+    modifiers."""
+
+    def event_report(sentence: Mapping[str, Any]) -> bool:
         form = sentence["logical_form"]
-        subject = form["subject"]
         return (
             form["level"] == "event"
-            and bool(subject.get("descriptive"))
-            and any(clause.get("event") for clause in subject.get("clauses", ()))
+            and bool(form["subject"].get("descriptive"))
             and bool(sentence.get("text"))
         )
 
-    for document in documents:
-        if document["type"] not in _NARRATIVES:
-            continue
-        sentence = _first(document["sentences"], fits)
-        if sentence is not None:
-            return {
-                "label": _code(sentence["label"]),
-                "conceptual": _code(sentence["conceptual"]),
-                "formal": _code(sentence["formal"]),
-                "propositional": _code(sentence["propositional"]),
-                "spelled": _code(sentence["text"]),
-            }
+    def with_clause(sentence: Mapping[str, Any]) -> bool:
+        clauses = sentence["logical_form"]["subject"].get("clauses", ())
+        return event_report(sentence) and any(clause.get("event") for clause in clauses)
+
+    def with_modifiers(sentence: Mapping[str, Any]) -> bool:
+        restriction = sentence["logical_form"]["subject"].get("restriction", ())
+        return event_report(sentence) and len(restriction) >= 2
+
+    for fits in (with_clause, with_modifiers):
+        for document in documents:
+            if document["type"] not in _NARRATIVES:
+                continue
+            sentence = _first(document["sentences"], fits)
+            if sentence is not None:
+                return {
+                    "label": _code(sentence["label"]),
+                    "conceptual": _code(sentence["conceptual"]),
+                    "formal": _code(sentence["formal"]),
+                    "propositional": _code(sentence["propositional"]),
+                    "spelled": _code(sentence["text"]),
+                }
     return None
 
 
@@ -1257,8 +1328,7 @@ def write_snapshot(
     changed = moves(old, new)
     header = (
         "# The figures of the default and tiny runs (and of the tiny_pairs, tiny_place_chain,\n"
-        "# tiny_carry, tiny_full, and default_full worlds), and the baselines of the off\n"
-        "# settings.\n"
+        "# tiny_carry, and tiny_assembly worlds), and the baselines of the off settings.\n"
         "# Written by `python -m semantic_world.figures snapshot` from the runs in runs/;\n"
         "# compared by tests/figures/test_figures.py against runs regenerated in memory. Never\n"
         "# edited by hand: rewrite it on purpose after a change that alters a run, and say what\n"

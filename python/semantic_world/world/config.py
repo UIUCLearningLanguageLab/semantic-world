@@ -135,11 +135,12 @@ class PreconditionsConfig:
     pair_share: float = DEFAULT_PAIR_SHARE
     """The share of precondition literals that are pair literals, when the world has pair
     fluents (stage c2b)."""
-    computed_share: float = 0.0
+    computed_share: float = 0.1
     """The share of drawn precondition literals replaced by a computed literal (stage d2,
     ``docs/specs/WORLD_PHASE_D.md``, "Computed facts"), from ``world:computed``, after every
-    other replacement. The specification's default is 0.1; the code's default is 0 until
-    stage d7 (WM.63's pattern: ``tiny_full.yaml`` and ``default_full.yaml`` carry 0.1)."""
+    other replacement. The specification's default, 0.1, is the code's since stage d7b (until
+    then 0, WM.63's pattern, with the held-apart full configurations carrying 0.1); 0 gives
+    the world before the stage."""
 
     def resolved(self) -> dict[str, Any]:
         return {
@@ -193,12 +194,13 @@ class EffectsConfig:
     pair_share: float = DEFAULT_PAIR_SHARE
     """The share of the effects of two-place event types that are pair effects, when the world
     has pair fluents between entities (stage c2b)."""
-    computed_share: float = 0.0
+    computed_share: float = 0.1
     """The share of drawn condition literals replaced by a computed literal (stage d3b, Jon's
     ruling WM.108 on stage d2's question 2), from ``world:computed_conditions``, after the other
     draws of the literal; the counterpart of ``preconditions.computed_share``. The
-    specification's default is 0.1; the code's default is 0 until stage d7, under which nothing
-    is drawn from the stream and every world is byte-identical to the world before."""
+    specification's default, 0.1, is the code's since stage d7b (0 until then, WM.63's
+    pattern); at 0 nothing is drawn from the stream and the world is byte-identical to the
+    world before stage d3b."""
 
     def __post_init__(self) -> None:
         if self.condition_literals is None:
@@ -282,7 +284,7 @@ DEFAULT_PAIR_LITERAL_KINDS = {
     "same": 0.1,
     "some": 0.3,
     "partners": 0.05,
-    "chain": 0.0,
+    "chain": 0.3,
 }
 """The kinds of a drawn pair literal. ``partners`` (stage d4, WM.98) is
 ``PARTNERS.PAIRFL.loc.ADJACENT(agent, patient)``, the two at neighboring places, drawn only in a
@@ -293,9 +295,9 @@ pair literal is drawn as before. ``chain`` (stage d7, Jon's ruling WM.156) is
 pairs leading from one participant to the other: a replacement of a drawn pair literal of a
 two-place event type, in a precondition from the part ``world:acyclic:chain`` and in a
 condition from ``world:acyclic:chain_conditions``, at the kind's share of the weights, drawn
-only in a world with an acyclic pair fluent; 0 by default until stage d7b moves the phase (d)
-settings into the tiny and default worlds, so that every world without the weight draws as
-before."""
+only in a world with an acyclic pair fluent; 0.3 by default since stage d7b (0 until then, so
+that every world without the weight drew as before), beside the quota ``chain_rules`` of Jon's
+ruling WM.163."""
 
 
 @dataclass(frozen=True)
@@ -331,14 +333,13 @@ class LinksConfig:
     """The ``pair_fluents.links`` block (stage d3a of ``docs/specs/WORLD_PHASE_D.md``, "Links
     between pair fluents", WM.82): the probability that a pair fluent between entities is
     scoped (``scope_share``), and the numbers of inclusions and exclusions drawn among the pair
-    fluents between entities. The specification's defaults are 0.5, 1, and 1; the code's
-    defaults are 0 until stage d7 (WM.63's pattern), under which nothing is drawn from
-    ``world:links`` and the world is byte-identical to the world before the stage.
-    ``tiny_full.yaml`` and ``default_full.yaml`` carry the specification's values."""
+    fluents between entities. The specification's defaults, 0.5, 1, and 1, are the code's since
+    stage d7b (0 until then, WM.63's pattern); with all three at 0 nothing is drawn from
+    ``world:links`` and the world is byte-identical to the world before stage d3a."""
 
-    scope_share: float = 0.0
-    inclusions: int = 0
-    exclusions: int = 0
+    scope_share: float = 0.5
+    inclusions: int = 1
+    exclusions: int = 1
 
     @property
     def on(self) -> bool:
@@ -357,19 +358,29 @@ class CarryConfig:
     """The ``pair_fluents.carry`` block (stage d3b of ``docs/specs/WORLD_PHASE_D.md``,
     "Carrying", WM.85): the share of the scoped pair fluents between entities, apart from the
     attachment pair fluent of stage d5, that carry conditionally (``conditional_share``); the
-    rest carry never. The specification's default is 0.25; the code's default is 0 until stage
-    d7 (WM.63's pattern), under which nothing is drawn from ``world:carry`` and the world is
-    byte-identical to the world of stage d3a. ``tiny_full.yaml`` and ``default_full.yaml``
-    carry the specification's value."""
+    rest carry never. The specification's default, 0.25, is the code's since stage d7b (0
+    until then, WM.63's pattern); at 0 nothing is drawn from ``world:carry`` and the world is
+    byte-identical to the world of stage d3a."""
 
-    conditional_share: float = 0.0
+    conditional_share: float = 0.25
+    conditional_rules: int = 1
+    """The quota of conditional carriers (the stage d7b follow-up, Jon's ruling WM.168): where
+    fewer scoped pair fluents between entities than the quota carry conditionally after the
+    share draws, that many more candidates (scoped, not symmetric, not the attachment pair
+    fluent, no event-file entry) get the mode, drawn uniformly without replacement from the
+    part ``world:carry:conditional_rules`` in label order, the carrier as the share's draw
+    picks it; nothing where no candidate exists, and the shortfall is recorded only where one
+    does. The default is 1 in the tiny and default worlds and in the code."""
 
     @property
     def on(self) -> bool:
-        return self.conditional_share > 0
+        return self.conditional_share > 0 or self.conditional_rules > 0
 
     def resolved(self) -> dict[str, Any]:
-        return {"conditional_share": self.conditional_share}
+        return {
+            "conditional_share": self.conditional_share,
+            "conditional_rules": self.conditional_rules,
+        }
 
 
 @dataclass(frozen=True)
@@ -394,18 +405,18 @@ class PairFluentsConfig:
     derived_rules: int
     rule_weight: float
     fluents: dict[str, PairFluentSetting]
-    backward_functional_rate: float = 0.0
+    backward_functional_rate: float = 0.25
     """The rate at which a drawn pair fluent between entities that is not symmetric is backward
-    functional (stage d2, WM.80), from ``world:pair_fluents_d``. The specification's default
-    is 0.25, as ``functional_rate``; the code's default is 0 until stage d7 (WM.63's
+    functional (stage d2, WM.80), from ``world:pair_fluents_d``. The specification's default,
+    0.25, as ``functional_rate``, is the code's since stage d7b (0 until then, WM.63's
     pattern)."""
-    with_share: float = 0.0
+    with_share: float = 1.0
     """The share of the derived fluents' rules one input of which is replaced by a form-2
     computed literal (``SOME.PAIRFL.k.WITH.F``, ``SOMEOF.PAIRFL.k.WITH.F``) of the entity
     itself (stage d2, Jon's ruling WM.109 on the stage's question 3): a second draw from
     ``world:with_rules``, after the effects are drawn, over the pair fluents that can hold
-    (WM.110), which leaves every other rule as drawn. The code's default is 0 until stage d7;
-    ``tiny_full.yaml`` and ``default_full.yaml`` carry 1.0."""
+    (WM.110), which leaves every other rule as drawn. The specification's default, 1.0, is the
+    code's since stage d7b (0 until then)."""
     links: LinksConfig = LinksConfig()
     """The links between pair fluents (stage d3a, WM.82): see :class:`LinksConfig`."""
     carry: CarryConfig = CarryConfig()
@@ -415,15 +426,21 @@ class PairFluentsConfig:
     patient)``, the two at neighboring places (stage d4, WM.98), drawn as ``same_rules`` is
     from the part ``world:coordinates:adjacent_rules``; nothing without ``places.space``. The
     specification's default is 1, the tiny world's 0."""
-    acyclic_share: float = 0.0
+    acyclic_share: float = 0.5
     """The share of the asymmetric and general pair fluents between entities that are acyclic
     (stage d6, WM.81, ``docs/specs/WORLD_PHASE_D.md``, "Chains"): one draw per pair fluent
     between entities that is not symmetric, from ``world:acyclic``, the last of the phase (d)
     streams. An acyclic pair fluent has its chain fact ``CHAIN.PAIRFL.k``, and every add on it
     gains the compiled literal ``NOT CHAIN.PAIRFL.k(second, first)`` (origin ``acyclic``). A
-    carrying pair fluent is acyclic whatever the share. The specification's default is 0.5;
-    the code's default is 0 until stage d7 (WM.63's pattern); ``tiny_full.yaml`` and
-    ``default_full.yaml`` carry the specification's value."""
+    carrying pair fluent is acyclic whatever the share. The specification's default, 0.5
+    (Jon's ruling WM.157), is the code's since stage d7b (0 until then, WM.63's pattern)."""
+    chain_rules: int = 1
+    """The quota of two-place event types whose precondition must hold a chain literal
+    ``CHAIN.PAIRFL.k(x, y)`` on an acyclic pair fluent between entities (stage d7b, Jon's
+    ruling WM.163), drawn as ``same_rules`` and ``adjacent_rules`` are, from the part
+    ``world:acyclic:chain_rules``, and kept through the redraws of never-legal event types;
+    nothing, and a recorded shortfall, in a world without an acyclic pair fluent between
+    entities. The specification's default is 1."""
 
     @property
     def labels(self) -> tuple[str, ...]:
@@ -456,6 +473,7 @@ class PairFluentsConfig:
             "acyclic_share": self.acyclic_share,
             "carry": self.carry.resolved(),
             "adjacent_rules": self.adjacent_rules,
+            "chain_rules": self.chain_rules,
         }
 
 
@@ -611,9 +629,9 @@ DEFAULT_SPACE = {
     "place_spread": 0.25,
 }
 """The specification's ``places.space`` (stage d4, WM.83, WM.98): the values a ``space`` block
-takes for the keys it leaves out. The code's default is no block (``space: null``) until stage
-d7 (WM.63's pattern), under which the world has no coordinates and nothing is drawn from
-``world:coordinates``; ``tiny_full.yaml`` and ``default_full.yaml`` carry the block."""
+takes for the keys it leaves out, and the code's default since stage d7b when the key is
+absent (until then no block, WM.63's pattern). ``space: null`` turns the places in space off:
+the world has no coordinates and nothing is drawn from ``world:coordinates``."""
 
 
 @dataclass(frozen=True)
@@ -707,12 +725,21 @@ class PlaceEventTypesConfig:
     place scalar (stage d4, WM.83): ``VIA.PAIRFL.loc.LOWER.S(agent, patient)`` (up) or
     ``HIGHER.S`` (down), with equal chance, ``S`` uniformly among height and the ordinary place
     scalars; nothing without ``places.space``."""
-    vertical_rules: int = 0
+    vertical_rules: int = 1
     """The quota of drawn moves that must go up or down (stage d4 follow-up, Jon's ruling
     WM.131): after the share draws, that many moves without a vertical literal get one, drawn
     uniformly without replacement from the part ``world:coordinates:vertical_rules``, where the
-    world has moves and a scalar to climb; the shortfall is recorded. The code's default is 0,
-    and the full worlds set 1 (WM.63's pattern until stage d7)."""
+    world has moves and a scalar to climb; the shortfall is recorded. The code's default is 1
+    since stage d7b (0 until then, with the full worlds at 1, WM.63's pattern); nothing without
+    ``places.space``."""
+    act_rules: int = 1
+    """The quota of acts among the drawn place event types (the stage d7b follow-up, Jon's
+    ruling WM.173): where fewer place event types than the quota are acts after the kind draws
+    (the event file's acts counted), that many drawn moves have their dynamics drawn again as
+    acts, chosen uniformly without replacement from the part ``world:place_dynamics:act_rules``
+    in label order and drawn from the same part; the shortfall is recorded when fewer drawn
+    moves exist. The default is 1 in the tiny and default worlds and in the code; nothing is
+    drawn without location fluents."""
 
     @property
     def labels(self) -> tuple[str, ...]:
@@ -736,6 +763,7 @@ class PlaceEventTypesConfig:
             "adjacent_share": self.adjacent_share,
             "vertical_share": self.vertical_share,
             "vertical_rules": self.vertical_rules,
+            "act_rules": self.act_rules,
         }
 
 
@@ -758,6 +786,16 @@ class EventTypesConfig:
         }
 
 
+DEFAULT_ATTACHMENT_RATE = 0.6
+"""The initial rate of the drawn attachment pair fluent (``parts.attachment_rate``, the stage
+d7b follow-up, Jon's ruling WM.168), in place of the rate the pair fluent drew: chosen by
+measurement over seeds 1 to 5 of the default world (the stage d7 proposal file, "Stage d7b
+follow-up") so that components ride along in the statistics episodes at every seed whose moves
+let them. Carried changes occurred at one seed at the drawn rates (about 0.05), at two at 0.2,
+at three at 0.5, at four at 0.6 and at 0.75, and at all five at 1.0, where every entity is a
+component and seed 3, whose moves are legal in a quarter of a percent of its events, carries
+once in 1,000 episodes; 0.6 is the smallest measured rate at which every seed whose moves are
+legal more often carries."""
 DEFAULT_PART_REQUIREMENT_WEIGHT = 0.1
 """The default weight of a part property, and of a count, in the requirement draws of the
 world's event types (Jon's ruling WM.138): lower than the taxonomy's weight of 1 for any
@@ -771,10 +809,10 @@ class PartsConfig:
     """The ``parts`` block of a world configuration (stage d5 of ``docs/specs/WORLD_PHASE_D.md``,
     "Parts", WM.88): the quota of event types whose requirement reads a part property or a
     count threshold, drawn from ``world:part_quota``, and the weights of the part properties and
-    the counts in the requirement draws (WM.138). The quota's specification default is 2; the
-    code's default is 0 until stage d7 (WM.63's pattern), and ``tiny_full.yaml`` and
-    ``default_full.yaml`` carry the specification's value. The quota needs a taxonomy with rich
-    kinds of part; without them it is an error when positive. The weights are the base of the
+    the counts in the requirement draws (WM.138). The quota's specification default, 2, is the
+    code's since stage d7b in a world whose taxonomy has rich kinds of part, and 0 in one
+    without (until stage d7b 0 everywhere, WM.63's pattern). The quota needs a taxonomy with
+    rich kinds of part; without them it is an error when positive. The weights are the base of the
     ``input_type_weights`` of ``event_types.unary.rules``, ``event_types.binary.rules``, and
     ``place_event_types.rules``, whose own ``part_property`` and ``count`` entries override
     them; the taxonomy's rules keep the taxonomy's weights. Without rich kinds nothing reads
@@ -783,7 +821,9 @@ class PartsConfig:
     attachment pair fluent, with an event type that attaches and one that detaches;
     ``arrangement_rules`` derived fluents read a form-2 literal on it (the arrangement facts),
     and ``arrangement_preconditions`` event types read an arrangement fact in their
-    precondition. The specification's defaults are 1 each; the code's are 0 until stage d7."""
+    precondition. The specification's defaults, 1 each, are the code's since stage d7b in a
+    world with a pair fluent between entities and a location fluent (the attachment needs
+    both), and 0 in one without (until stage d7b 0 everywhere)."""
 
     requirement_rules: int = 0
     requirement_weights: dict[str, float] = dataclasses.field(
@@ -795,6 +835,12 @@ class PartsConfig:
     attachment: int = 0
     arrangement_rules: int = 0
     arrangement_preconditions: int = 0
+    attachment_rate: float | None = None
+    """The initial rate of the drawn attachment pair fluent (the stage d7b follow-up, Jon's
+    ruling WM.168), in place of the rate it drew from ``pair_fluents.initial_rates``, so that
+    enough components start attached for the hosts' moves to carry them; ``null`` keeps the
+    drawn rate. An event file's attachment pair fluent keeps the file's rate. The code's
+    default is ``DEFAULT_ATTACHMENT_RATE`` in a world with the attachment quota."""
 
     def resolved(self) -> dict[str, Any]:
         return {
@@ -803,6 +849,7 @@ class PartsConfig:
             "attachment": self.attachment,
             "arrangement_rules": self.arrangement_rules,
             "arrangement_preconditions": self.arrangement_preconditions,
+            "attachment_rate": self.attachment_rate,
         }
 
     @property
@@ -1075,20 +1122,24 @@ def _read_pair_fluents(
     same_rules = node.int("same_rules", 2, min=0)
     derived_rules = node.int("derived_rules", 1, min=0)
     rule_weight = float(node.number("rule_weight", 1.0, min=0))
-    backward_functional_rate = node.probability("backward_functional_rate", 0.0)
-    with_share = node.probability("with_share", 0.0)
+    backward_functional_rate = node.probability("backward_functional_rate", 0.25)
+    with_share = node.probability("with_share", 1.0)
     links_node = node.mapping("links")
     links = LinksConfig(
-        links_node.probability("scope_share", 0.0),
-        links_node.int("inclusions", 0, min=0),
-        links_node.int("exclusions", 0, min=0),
+        links_node.probability("scope_share", 0.5),
+        links_node.int("inclusions", 1, min=0),
+        links_node.int("exclusions", 1, min=0),
     )
     links_node.finish()
     carry_node = node.mapping("carry")
-    carry = CarryConfig(carry_node.probability("conditional_share", 0.0))
+    carry = CarryConfig(
+        carry_node.probability("conditional_share", 0.25),
+        carry_node.int("conditional_rules", 1, min=0),
+    )
     carry_node.finish()
     adjacent_rules = node.int("adjacent_rules", 1, min=0)
-    acyclic_share = node.probability("acyclic_share", 0.0)
+    acyclic_share = node.probability("acyclic_share", 0.5)
+    chain_rules = node.int("chain_rules", 1, min=0)
     overrides: dict[str, PairFluentSetting] = {}
     entries = node.mapping("fluents")
     for label in list(entries.data):
@@ -1135,6 +1186,7 @@ def _read_pair_fluents(
         carry,
         adjacent_rules,
         acyclic_share,
+        chain_rules,
     )
 
 
@@ -1144,15 +1196,27 @@ def _read_analysis(node: _Node) -> AnalysisConfig:
     return AnalysisConfig(level)
 
 
-def _read_parts(node: _Node, taxonomy_run: TaxonomyRunConfig) -> PartsConfig:
+def _read_parts(
+    node: _Node, taxonomy_run: TaxonomyRunConfig, pair_fluents: PairFluentsConfig
+) -> PartsConfig:
     """The ``parts`` block (stage d5): the quota ``requirement_rules``, which needs rich kinds
     of part in the taxonomy, and the part weights ``requirement_weights`` of the requirement
-    draws (WM.138)."""
-    quota = node.int("requirement_rules", 0, min=0)
+    draws (WM.138); the attachment and arrangement quotas of stage d5b. Since stage d7b the
+    defaults are the specification's where the world can take them: ``requirement_rules`` 2
+    with rich kinds of part in the taxonomy, ``attachment`` 1 with a pair fluent between
+    entities and a location fluent, and the arrangement quotas 1 with the attachment; 0
+    otherwise, as every world before the stage had them."""
+    quota = node.int("requirement_rules", 2 if taxonomy_run.parts.on else 0, min=0)
     weights = _read_part_weights(node)
-    attachment = node.int("attachment", 0, min=0, max=1)
-    arrangement_rules = node.int("arrangement_rules", 0, min=0)
-    arrangement_preconditions = node.int("arrangement_preconditions", 0, min=0)
+    attachment_default = 1 if pair_fluents.count >= 1 and pair_fluents.locations >= 1 else 0
+    attachment = node.int("attachment", attachment_default, min=0, max=1)
+    arrangement_rules = node.int("arrangement_rules", 1 if attachment > 0 else 0, min=0)
+    arrangement_preconditions = node.int(
+        "arrangement_preconditions", 1 if attachment > 0 else 0, min=0
+    )
+    attachment_rate = node.probability(
+        "attachment_rate", DEFAULT_ATTACHMENT_RATE if attachment > 0 else None, nullable=True
+    )
     node.finish()
     if quota > 0 and not taxonomy_run.parts.on:
         raise node.error(
@@ -1165,7 +1229,9 @@ def _read_parts(node: _Node, taxonomy_run: TaxonomyRunConfig) -> PartsConfig:
             "requirement_weights",
             f"are both 0, so no requirement can read a part, but requirement_rules is {quota}",
         )
-    return PartsConfig(quota, weights, attachment, arrangement_rules, arrangement_preconditions)
+    return PartsConfig(
+        quota, weights, attachment, arrangement_rules, arrangement_preconditions, attachment_rate
+    )
 
 
 def _check_parts_against_pairs(
@@ -1251,7 +1317,7 @@ def _read_preconditions(node: _Node) -> PreconditionsConfig:
     if any(not 0.0 < v < 1.0 for v in points):
         raise node.error("numeric_thresholds", "every fraction is strictly between 0 and 1")
     pair_share = node.probability("pair_share", DEFAULT_PAIR_SHARE)
-    computed_share = node.probability("computed_share", 0.0)
+    computed_share = node.probability("computed_share", 0.1)
     node.finish()
     return PreconditionsConfig(
         literals, rate, roles, enabled, numeric_share, points, pair_share, computed_share
@@ -1274,7 +1340,7 @@ def _read_effects(node: _Node) -> EffectsConfig:
     if amounts[0] < 0:
         raise node.error("numeric_amounts", "the constants of numeric effects are positive")
     pair_share = node.probability("pair_share", DEFAULT_PAIR_SHARE)
-    computed_share = node.probability("computed_share", 0.0)
+    computed_share = node.probability("computed_share", 0.1)
     node.finish()
     return EffectsConfig(
         count,
@@ -1447,11 +1513,19 @@ def _read_places(root: _Node, source: str, master_seed: int) -> PlacesConfig | N
     return PlacesConfig(setting, strength, run, space)
 
 
+_ABSENT = object()
+"""The marker of an absent ``places.space`` key, which takes ``DEFAULT_SPACE`` (stage d7b);
+``_MISSING`` would make the key required."""
+
+
 def _read_space(node: _Node) -> SpaceConfig | None:
-    """The ``places.space`` block (stage d4): None when absent or null (the code's default
-    until stage d7, WM.63's pattern); a mapping takes ``DEFAULT_SPACE`` for the keys it leaves
-    out, so that ``space: {}`` is the specification's default space."""
-    value = node.get("space", None, nullable=True)
+    """The ``places.space`` block (stage d4): ``DEFAULT_SPACE`` when absent (the code's default
+    since stage d7b; until then None, WM.63's pattern), None when null; a mapping takes
+    ``DEFAULT_SPACE`` for the keys it leaves out, so that ``space: {}`` is the specification's
+    default space."""
+    value = node.get("space", _ABSENT, nullable=True)
+    if value is _ABSENT:
+        value = {}
     if value is None:
         return None
     if not isinstance(value, dict):
@@ -1537,7 +1611,8 @@ def _read_place_event_types(
         band = (low, high)
     adjacent_share = node.probability("adjacent_share", 1.0)
     vertical_share = node.probability("vertical_share", 0.25)
-    vertical_rules = node.int("vertical_rules", 0, min=0)
+    vertical_rules = node.int("vertical_rules", 1, min=0)
+    act_rules = node.int("act_rules", 1, min=0)
     node.finish()
     return PlaceEventTypesConfig(
         count,
@@ -1549,6 +1624,7 @@ def _read_place_event_types(
         adjacent_share,
         vertical_share,
         vertical_rules,
+        act_rules,
     )
 
 
@@ -1583,13 +1659,14 @@ def config_from_mapping(data: Any, *, source: str = "<mapping>", seed: int | Non
     )
     fluents = _read_fluents(root.mapping("fluents"))
     numeric = _read_numeric_fluents(root.mapping("numeric_fluents"))
-    # the parts block is read before the event types, whose requirement samplings take the
-    # part weights of WM.138 as their base
-    parts = _read_parts(root.mapping("parts"), taxonomy_run)
-    event_types = _read_event_types(root.mapping("event_types"), taxonomy_run, parts)
     places = _read_places(root, source, master_seed)
-    place_event_types = _read_place_event_types(root, places, taxonomy_run, parts)
     pair_fluents = _read_pair_fluents(root.mapping("pair_fluents"), fluents, places is not None)
+    # the parts block is read before the event types, whose requirement samplings take the
+    # part weights of WM.138 as their base, and after the pair fluents, whose count and
+    # locations decide the attachment quota's default (stage d7b)
+    parts = _read_parts(root.mapping("parts"), taxonomy_run, pair_fluents)
+    event_types = _read_event_types(root.mapping("event_types"), taxonomy_run, parts)
+    place_event_types = _read_place_event_types(root, places, taxonomy_run, parts)
     _check_parts_against_pairs(root, parts, pair_fluents, event_types.event_file is not None)
     analysis = _read_analysis(root.mapping("analysis"))
     root.finish()

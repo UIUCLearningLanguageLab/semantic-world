@@ -1001,7 +1001,14 @@ class World:
             return (int(base[index]) if held[index] else None), LOCAL
         roles = np.where(held, Role.DEFINING_NEW, Role.UNDIAGNOSTIC).astype(np.int8)
         scalars = np.zeros(features.scalar_count) if category is None else category.scalars
-        values = rules.compute(base[None, :], scalars[None, :])[0]
+        # the counts (stage d5): the category's, which ``compute`` gates by the setting's part
+        # bits; none for the generic noun, whose count thresholds the local test leaves open
+        counts = (
+            np.zeros(len(features.count_labels), dtype=np.int64)
+            if category is None or category.counts.size == 0
+            else category.counts
+        )
+        values = rules.compute(base[None, :], scalars[None, :], counts[None, :])[0]
         if category is None:
             stand_in = Category(THING, (), 0, None, base, values, roles, scalars=scalars)
             fixed, _ = fixed_by_rule(rules, stand_in, cone_limit, scalars=None)

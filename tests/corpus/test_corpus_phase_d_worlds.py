@@ -1,10 +1,12 @@
-"""The corpus on the worlds with the phase (d) features, before the settings move into the tiny
-and default worlds (stage d7a of ``docs/specs/WORLD_PHASE_D.md``: "the corpus runs on the new
-worlds, saying nothing new", and the oracle "learns every new world feature").
+"""The corpus on the worlds with the phase (d) features (stage d7a of
+``docs/specs/WORLD_PHASE_D.md``: "the corpus runs on the new worlds, saying nothing new", and
+the oracle "learns every new world feature"; since stage d7b those worlds are the tiny and
+default worlds themselves, WM.161 and WM.162).
 
-The worlds are ``tiny_full`` (computed literals, links, places in space, parts, the attachment
-pair fluent, chains), ``tiny_carry`` (carrying always and conditionally, by hand), and
-``tiny_assembly`` (the attachment and an arrangement fact, by hand). What the tests check, as
+The worlds are ``tiny`` and ``default`` (computed literals, links, places in space, parts, the
+attachment pair fluent, chains; the default world in the slow tier), ``tiny_carry`` (carrying
+always and conditionally, by hand), and ``tiny_assembly`` (the attachment and an arrangement
+fact, by hand). What the tests check, as
 properties: no sentence, test item, or lexeme names a symbol of a kind the corpus does not yet
 state (a computed fact other than ``SAME``, a link, a coordinate or its poles, a part property,
 a count, a chain); the oracle's replay of every scene agrees with ``history.replay`` at every
@@ -28,7 +30,7 @@ from semantic_world.world.computed import ADJACENT
 from semantic_world.world.history import replay
 from semantic_world.world.runtime import relation_matrix
 
-WORLDS = ("tiny_full", "tiny_carry", "tiny_assembly")
+WORLDS = ("tiny", pytest.param("default", marks=pytest.mark.slow), "tiny_carry", "tiny_assembly")
 
 NEW_KINDS = {"computed", "link", "place_coordinate", "part_property", "count"}
 """The symbol kinds of phase (d) that the corpus states nothing about until stage d8 and after
@@ -117,8 +119,8 @@ def test_the_oracles_replay_agrees_with_history_replay_at_every_time_point(
 
 
 def test_scenes_on_a_world_with_adjacency_take_the_neighbors_by_default(cases, runs) -> None:
-    case = cases("tiny_full")
-    corpus = runs("tiny_full")
+    case = cases("tiny")
+    corpus = runs("tiny")
     assert case.config().scene.extra_places is None
     assert corpus.config.scene.resolved()["extra_places"] == "world"
     definition = case.world.definition
@@ -139,8 +141,8 @@ def test_scenes_on_a_world_with_adjacency_take_the_neighbors_by_default(cases, r
 
 
 def test_scenes_on_a_world_without_adjacency_keep_one_extra_place(cases, runs) -> None:
-    case = cases("tiny")
-    corpus = runs("tiny")
+    case = cases("tiny_carry")
+    corpus = runs("tiny_carry")
     assert case.config().scene.extra_places is None
     definition = case.world.definition
     assert definition.space is None

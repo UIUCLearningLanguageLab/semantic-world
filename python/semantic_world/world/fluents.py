@@ -564,15 +564,20 @@ def replace_rule_inputs(
     candidates of :func:`with_rule_inputs` whose pair fluent is not among
     ``dead_pair_fluents`` (the effects-only reading of the analysis: a pair fluent that can
     never hold) and which the rule does not read already. The truth table keeps its bits (the
-    new literal takes the old input's place), the expression is rewritten, and a threshold the
-    old input carried is dropped. A replacement that would duplicate another rule is skipped
+    new literal takes the old input's place), the expression is rewritten, and a scalar
+    threshold the old input carried is dropped. A rule's numeric threshold input (the pattern
+    of "hungry" as ``NUMFL.1 > 0.75``, Jon's ruling 4 on stage b2) is never the slot (Jon's
+    ruling WM.173 on stage d7b's question 7): the replacement takes a feature or fact input
+    instead, so that WM.109's share and the threshold pattern both hold; a rule whose every
+    other input is kept has no slot. A replacement that would duplicate another rule is skipped
     when the taxonomy forbids duplicates. A rule an event file gives (``fixed``, stage d5b) is
     never drawn for. Returns the fluents with the rules replaced, and the
     counts ``rules`` (the derived rules), ``drawn`` (the rules the share picked),
     ``replaced``, ``no_candidate`` (no form-2 literal left to read), ``no_slot`` (no input
-    that may go), and ``duplicate``. With ``share`` 0 nothing is drawn: the caller then
-    leaves the stream unread, so that the world is byte-identical to the world without the
-    feature."""
+    that may go), ``duplicate``, and ``threshold_spared`` (the drawn rules with a numeric
+    threshold input that the slots left out). With ``share`` 0 nothing is drawn: the caller
+    then leaves the stream unread, so that the world is byte-identical to the world without
+    the feature."""
     stats = {
         "rules": 0,
         "drawn": 0,
@@ -580,6 +585,7 @@ def replace_rule_inputs(
         "no_candidate": 0,
         "no_slot": 0,
         "duplicate": 0,
+        "threshold_spared": 0,
     }
     dead = set(dead_pair_fluents)
     candidates_all = [
@@ -610,11 +616,10 @@ def replace_rule_inputs(
             None,
         )
         quota_rule = number < quota
-        slots = [
-            k
-            for k in rule.inputs
-            if k != kept and not (quota_rule and (k.startswith("SOME.") or k.startswith("SOMEOF.")))
-        ]
+        variables = rule.expression.variables()
+        slots = rule_slots(rule, kept, quota_rule)
+        if any(t.key in variables and t.key != kept for t in rule.numeric_thresholds):
+            stats["threshold_spared"] += 1
         if not slots:
             stats["no_slot"] += 1
             continue
@@ -644,6 +649,25 @@ def replace_rule_inputs(
         rules[i] = replaced
         stats["replaced"] += 1
     return Fluents(fluents.fluents, tuple(rules), fluents.initial_values), stats
+
+
+def rule_slots(rule: FluentRule, kept: str | None, quota_rule: bool) -> list[str]:
+    """The inputs of ``rule`` that a replacement may take: every input but ``kept`` (one
+    fluent of the layer below, which keeps the layering), the pair literals of a rule of the
+    quota ``derived_rules`` (``quota_rule``), a numeric threshold input (WM.173: the threshold
+    pattern of Jon's ruling 4 on stage b2 is kept), and an input the simplified expression no
+    longer reads (a dead input of the taxonomy's rule, which the substitution could not
+    rewrite, stage d7b). Shared by the form-2 replacement and the arrangement quota."""
+    variables = rule.expression.variables()
+    thresholds = {t.key for t in rule.numeric_thresholds}
+    return [
+        k
+        for k in rule.inputs
+        if k != kept
+        and k in variables
+        and k not in thresholds
+        and not (quota_rule and (k.startswith("SOME.") or k.startswith("SOMEOF.")))
+    ]
 
 
 def _canonical(rule: FluentRule) -> tuple:

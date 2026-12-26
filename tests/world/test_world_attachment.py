@@ -16,16 +16,17 @@ one-place event type that is never legal after the planner's redraws again, from
 The world of the acceptance checks is ``data/world/tiny_assembly.yaml`` with
 ``events/assembly_example.yaml``: ``PAIRFL.1`` is the attachment (``attached to``), ``PAIRFL.2``
 the location fluent, ``BOOLFL.4`` the arrangement fact (``assembled``), and the file's event
-types attach, detach, and use. ``tiny_full`` has no pair fluent between entities that is not
-symmetric, so since the stage's follow-up (Jon's ruling WM.144) the quota takes a symmetric one
-and sets its symmetry with the rest of the profile; ``default_full`` draws one among those that
-are not symmetric. The follow-up also draws the feature literals' ``SAME`` on the location
+types attach, detach, and use. The tiny world (which carries the quotas since stage d7b;
+until then the held-apart ``tiny_full.yaml`` did) has no pair fluent between entities that is
+not symmetric, so since the stage's follow-up (Jon's ruling WM.144) the quota takes a symmetric
+one and sets its symmetry with the rest of the profile; the default world draws one among those
+that are not symmetric. The follow-up also draws the feature literals' ``SAME`` on the location
 fluents alone and draws again the literal of a feature whose every inheritor stays never legal
 (WM.145), and makes the redraws after the planner's rounds read the reason (WM.146). With the
-three quotas at 0 the tiny, default, and tiny full worlds are byte-identical to the worlds of
-the stage d5a follow-up, and the default full world differs from main's by WM.141's requirement
-redraw alone (it revived two never-able one-place event types): the baseline ``attachment_off``
-of ``tests/figures/snapshot.yaml``, checked by ``test_world_off_settings.py``.
+three quotas at 0 the worlds are those of the stage d5a follow-up (at the stage, the default
+full world differed from main's by WM.141's requirement redraw alone, which revived two
+never-able one-place event types): the baseline ``attachment_off`` of
+``tests/figures/snapshot.yaml``, checked by ``test_world_off_settings.py``.
 """
 
 from __future__ import annotations
@@ -53,7 +54,12 @@ from semantic_world.world.attachment import (
     scope_attachment,
 )
 from semantic_world.world.carry import CARRIED_CAUSE, carrying_fluents, check_carry, scope_of
-from semantic_world.world.config import PartsConfig, config_from_mapping, load_config
+from semantic_world.world.config import (
+    DEFAULT_ATTACHMENT_RATE,
+    PartsConfig,
+    config_from_mapping,
+    load_config,
+)
 from semantic_world.world.definition import RuntimeDefinition, runtime_definition
 from semantic_world.world.dynamics import CARRY_ORIGIN
 from semantic_world.world.episodes import (
@@ -199,8 +205,8 @@ def assembly_folder(assembly: WorldResult, tmp_path_factory: pytest.TempPathFact
 
 
 @pytest.fixture(scope="module")
-def tiny_full() -> WorldResult:
-    return define(load_config(DATA / "tiny_full.yaml"))
+def tiny() -> WorldResult:
+    return define(load_config(DATA / "tiny.yaml"))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -235,11 +241,18 @@ def test_the_defaults_keep_the_quotas_off_and_the_full_worlds_turn_them_on() -> 
         0,
     )
     assert not parts.arrangement_on
-    for name in ("tiny", "default"):
+    for name in ("tiny_pairs", "tiny_place_chain", "tiny_carry"):
         config = config_from_mapping(_mapping(name))
         assert config.parts.attachment == 0 and not config.parts.arrangement_on
         assert "attachment" in config.resolved()["parts"]
-    for name in ("tiny_full", "default_full", "tiny_assembly"):
+    # since stage d7b the quotas default to 1 in a world with a pair fluent between entities
+    # and a location fluent, and to 0 in one without either
+    plain = config_from_mapping({"pair_fluents": {"count": 1, "locations": 1}}, source="<test>")
+    assert plain.parts.attachment == 1 and plain.parts.arrangement_on
+    for mapping in ({"pair_fluents": {"count": 0}}, {"pair_fluents": {"count": 1, "locations": 0}}):
+        config = config_from_mapping(mapping, source="<test>")
+        assert config.parts.attachment == 0 and not config.parts.arrangement_on
+    for name in ("tiny", "default", "tiny_assembly"):
         config = config_from_mapping(_mapping(name))
         assert config.parts.attachment == 1 and config.parts.arrangement_on
         assert config.parts.arrangement_rules == config.parts.arrangement_preconditions == 1
@@ -255,8 +268,8 @@ def test_the_defaults_keep_the_quotas_off_and_the_full_worlds_turn_them_on() -> 
             {"parts": {"attachment": 1}, "pair_fluents": {"locations": 0}},
             "pair_fluents.locations is 0",
         ),
-        ({"parts": {"arrangement_rules": 1}}, "parts.attachment is 0"),
-        ({"parts": {"arrangement_preconditions": 1}}, "parts.attachment is 0"),
+        ({"parts": {"attachment": 0, "arrangement_rules": 1}}, "parts.attachment is 0"),
+        ({"parts": {"attachment": 0, "arrangement_preconditions": 1}}, "parts.attachment is 0"),
     ],
 )
 def test_the_quotas_need_a_pair_fluent_a_location_fluent_and_an_attachment(
@@ -268,38 +281,38 @@ def test_the_quotas_need_a_pair_fluent_a_location_fluent_and_an_attachment(
 
 
 def test_tiny_full_takes_a_symmetric_pair_fluent_for_the_attachment(
-    tiny_full: WorldResult,
+    tiny: WorldResult,
 ) -> None:
-    """Both pair fluents between entities of ``tiny_full`` are symmetric, so no pair fluent
+    """Both pair fluents between entities of ``tiny`` are symmetric, so no pair fluent
     that is not symmetric qualifies, and the quota takes a symmetric one and sets its symmetry
     with the rest of the profile (Jon's ruling WM.144, the stage d5b follow-up): the world has
     an attachment, scoped and carrying always, the draws record the symmetric candidates and
     the profile set, and the world with the quotas off is the world without them (the baseline
     ``attachment_off`` of the snapshot)."""
-    attachment = tiny_full.pair_fluents.attachment
+    attachment = tiny.pair_fluents.attachment
     assert attachment is not None
     assert attachment_problem(attachment) is None
     assert attachment.symmetry == "asymmetric" and attachment.functional
-    off = _world("tiny_full", QUOTAS_OFF)
+    off = _world("tiny", QUOTAS_OFF)
     before = off.pair_fluents[attachment.label]
     assert before.symmetric and not before.attachment
-    block = tiny_full.stats["parts"]["attachment"]
+    block = tiny.stats["parts"]["attachment"]
     assert block["label"] == attachment.label
     assert block["draws"]["candidates"] == 0 and block["draws"]["short"] == 0
     assert block["draws"]["symmetric_candidates"] >= 1
     assert block["draws"]["drawn"] == 1 and block["draws"]["profile_set"] == 1
-    runtime = tiny_full.definition.runtime()
+    runtime = tiny.definition.runtime()
     assert runtime.pair_fluent(attachment.label).attachment
     assert scope_of(attachment.label, runtime.links) is not None
     check_carry(runtime.pair_fluents, runtime.links)
-    assert tiny_full.stats["carry"]["count"] >= 1  # WM.126: the tiny full world carries
+    assert tiny.stats["carry"]["count"] >= 1  # WM.126: the tiny full world carries
     assert off.pair_fluents.attachment is None
-    assert off.rule_set_id != tiny_full.rule_set_id
+    assert off.rule_set_id != tiny.rule_set_id
     assert "attachment" not in off.stats["parts"]
     assert not any(ATTACHMENT_KEY in s for s in off.definition.record()["symbols"])
     # the attachment's initial pairs obey the new profile, and the invariant holds in episodes
     k = runtime.pair_index(attachment.label)
-    for history in _generator(tiny_full, size=(3, 6), steps=(3, 8)).run(3, 200, STATS_STREAM):
+    for history in _generator(tiny, size=(3, 6), steps=(3, 8)).run(3, 200, STATS_STREAM):
         for state in replay(runtime, history):
             pairs = state.pairs[k]
             assert (pairs.sum(axis=1) <= 1).all(), "a component with two hosts"
@@ -337,12 +350,57 @@ def test_a_symmetric_candidate_is_taken_only_when_no_other_qualifies() -> None:
     assert same is symmetric_only and stats["drawn"] == 0 and stats["symmetric_candidates"] == 0
 
 
-def test_tiny_has_no_attachment_and_writes_none_of_the_new_keys() -> None:
-    tiny = define(load_config(DATA / "tiny.yaml"))
+def test_tiny_without_the_quota_has_no_attachment_and_writes_none_of_the_new_keys() -> None:
+    """Since stage d7b ``tiny.yaml`` takes the attachment quota's default of 1; with the quota
+    at 0 the world has no attachment, and the record and the statistics carry none of its
+    keys."""
+    tiny = _world("tiny", {"parts": {"attachment": 0}})
     assert tiny.pair_fluents.attachment is None
-    assert "parts" not in tiny.stats
-    assert "requirement_redraws" not in tiny.stats["episodes"]
+    assert "attachment" not in tiny.stats["parts"] and "arrangement" not in tiny.stats["parts"]
     assert not any(ATTACHMENT_KEY in s for s in tiny.definition.record()["symbols"])
+    real = define(load_config(DATA / "tiny.yaml"))
+    assert real.pair_fluents.attachment is not None
+    assert real.stats["parts"]["attachment"]["label"] == real.pair_fluents.attachment.label
+
+
+def test_the_attachment_rate_sets_the_drawn_attachments_initial_rate(
+    assembly: WorldResult,
+) -> None:
+    """The stage d7b follow-up, Jon's ruling WM.168: ``parts.attachment_rate`` (the code's
+    0.6 in the default world, 0.5 in the tiny world under WM.172) replaces the initial rate
+    the drawn attachment pair fluent drew, and the statistics say whether it did
+    (``rate_set``); with the setting null the drawn rate stays; an attachment an event file
+    gives keeps the file's rate; and the setting changes nothing but the rate and the initial
+    pairs drawn at it."""
+    assert load_config(DATA / "default.yaml").parts.attachment_rate == DEFAULT_ATTACHMENT_RATE
+    assert DEFAULT_ATTACHMENT_RATE == 0.6
+    tiny = _world("tiny")
+    attachment = attachment_of(tiny.definition.runtime().pair_fluents)
+    assert tiny.config.parts.attachment_rate == 0.5
+    assert attachment is not None and attachment.initial_rate == 0.5
+    drawn = _world("tiny", {"parts": {"attachment_rate": None}})
+    drawn_attachment = attachment_of(drawn.definition.runtime().pair_fluents)
+    assert drawn_attachment is not None and drawn_attachment.label == attachment.label
+    assert tiny.stats["parts"]["attachment"]["draws"]["rate_set"] == (
+        drawn_attachment.initial_rate != 0.5
+    )
+    assert drawn.stats["parts"]["attachment"]["draws"]["rate_set"] == 0
+    assert dataclasses.replace(drawn_attachment, initial_rate=0.5) == attachment
+    for on, off in zip(tiny.pair_fluents.fluents, drawn.pair_fluents.fluents, strict=True):
+        if on.label != attachment.label:
+            assert on == off
+    # the file's attachment keeps the file's rate, whatever the setting says (tiny_assembly
+    # keeps the quota at 1, so the parser gives it the code's rate)
+    given = attachment_of(assembly.definition.runtime().pair_fluents)
+    assert given is not None
+    assert assembly.config.parts.attachment_rate == DEFAULT_ATTACHMENT_RATE
+    assert given.initial_rate == _example()["pair_fluents"][given.label]["initial_rate"]
+    assert given.initial_rate != DEFAULT_ATTACHMENT_RATE
+    assert assembly.stats["parts"]["attachment"]["draws"]["rate_set"] == 0
+    # the default of the setting: the code's rate with the quota, none without
+    assert PartsConfig(attachment=1).attachment_rate is None  # the dataclass's default
+    with pytest.raises(ConfigError, match="attachment_rate"):
+        _world("tiny", {"parts": {"attachment_rate": 2}})
 
 
 def test_two_definitions_of_tiny_assembly_are_the_same(assembly: WorldResult) -> None:
@@ -673,6 +731,7 @@ def test_draw_attachment_sets_the_profile_of_a_non_symmetric_candidate() -> None
         "drawn": 0,
         "short": 1,
         "profile_set": 0,
+        "rate_set": 0,
         "scope_added": 0,
         "symmetric_candidates": 0,
         "label": None,
@@ -879,13 +938,13 @@ def test_the_loader_validates_the_attachment_record(
 # ---------------------------------------------------------------------------------------------
 
 
-def test_redraw_requirements_replaces_the_named_requirements_alone(tiny_full: WorldResult) -> None:
-    statics, event_types = tiny_full.statics, tiny_full.event_types
+def test_redraw_requirements_replaces_the_named_requirements_alone(tiny: WorldResult) -> None:
+    statics, event_types = tiny.statics, tiny.event_types
     rules = {r.output.label: r for r in statics.unary.requirement_rules}
     label = next(iter(rules))
     other = next(lab for lab in rules if lab != label)
     new_statics, new_event_types = redraw_requirements(
-        statics, event_types, [label], tiny_full.config, WorldStreams(tiny_full.config.seed)
+        statics, event_types, [label], tiny.config, WorldStreams(tiny.config.seed)
     )
     new_rules = {r.output.label: r for r in new_statics.unary.requirement_rules}
     assert new_rules[other] == rules[other]
@@ -898,18 +957,18 @@ def test_redraw_requirements_replaces_the_named_requirements_alone(tiny_full: Wo
     assert new_statics.taxonomy is statics.taxonomy
     # the same seed draws the same requirement
     again, _ = redraw_requirements(
-        statics, event_types, [label], tiny_full.config, WorldStreams(tiny_full.config.seed)
+        statics, event_types, [label], tiny.config, WorldStreams(tiny.config.seed)
     )
     assert again.unary.requirement_rules == new_statics.unary.requirement_rules
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
 def test_no_one_place_event_type_of_tiny_full_stays_never_legal(seed: int) -> None:
-    """On seeds 1 to 5 of ``tiny_full`` the requirement redraw of WM.141 leaves no one-place
+    """On seeds 1 to 5 of ``tiny`` the requirement redraw of WM.141 leaves no one-place
     event type never legal, only one-place event types are ever redrawn, the world has an
     attachment (WM.144), and no event-type feature's literal is carried by inheritors that
     are all never legal (WM.145 (2))."""
-    result = _world("tiny_full", seed=seed)
+    result = _world("tiny", seed=seed)
     never = result.stats["episodes"]["never_legal"]
     assert not [label for label in never if label.startswith("EVENTTYPE1.")], (seed, never)
     redraws = result.stats["episodes"].get("requirement_redraws", {})
@@ -935,7 +994,7 @@ SAME_HEAVY = {
     },
     "event_types": {"preconditions": {"feature_rate": 1.0, "pair_share": 1.0}},
 }
-"""tiny_full with every pair fluent between entities asymmetric and functional, every drawn
+"""tiny with every pair fluent between entities asymmetric and functional, every drawn
 pair literal ``SAME``, every Boolean literal replaced by a pair literal, and a literal on every
 event-type feature: the draws that could put ``SAME`` on a pair fluent between entities."""
 
@@ -947,7 +1006,7 @@ def test_feature_literals_draw_same_on_the_location_fluents_alone() -> None:
     three seeds)."""
     own_between_entities = 0
     for seed in (1, 2, 3):
-        result = _world("tiny_full", SAME_HEAVY, QUOTAS_OFF, seed=seed)
+        result = _world("tiny", SAME_HEAVY, QUOTAS_OFF, seed=seed)
         pair_fluents = result.pair_fluents
         feature_literals = [
             lit for lit in result.event_types.feature_preconditions.values() if lit is not None
@@ -995,11 +1054,11 @@ def test_random_pair_literal_for_a_feature_never_draws_same_between_entities() -
 
 
 def test_dead_features_are_those_whose_inheritors_are_all_never_legal(
-    tiny_full: WorldResult,
+    tiny: WorldResult,
 ) -> None:
-    event_types = tiny_full.event_types
+    event_types = tiny.event_types
     carried = [f for f in event_types.features if inheritors_of(event_types, f)]
-    assert carried, "tiny_full has a feature literal some leaf carries"
+    assert carried, "tiny has a feature literal some leaf carries"
     feature = carried[0]
     labels = [et.label for et in inheritors_of(event_types, feature)]
     assert all(not et.category for et in inheritors_of(event_types, feature))
@@ -1016,7 +1075,7 @@ def test_dead_features_are_those_whose_inheritors_are_all_never_legal(
 
 
 def test_redraw_feature_literals_replaces_the_inherited_literal_alone(
-    tiny_full: WorldResult,
+    tiny: WorldResult,
 ) -> None:
     """The named feature's literal is drawn again from parts named after the feature; every
     inheritor loses the old literal and gets the new one where it fits; no other event type
@@ -1025,35 +1084,35 @@ def test_redraw_feature_literals_replaces_the_inherited_literal_alone(
     from semantic_world.world.event_types import check_dynamics
     from semantic_world.world.fluents import derived_initial_values
 
-    event_types = tiny_full.event_types
+    event_types = tiny.event_types
     feature = next(f for f in event_types.features if inheritors_of(event_types, f))
     old = event_types.feature_preconditions[feature]
     inheritors = {et.label for et in inheritors_of(event_types, feature)}
-    streams = WorldStreams(tiny_full.config.seed)
+    streams = WorldStreams(tiny.config.seed)
     derived_initial = derived_initial_values(
-        tiny_full.fluents,
-        tiny_full.taxonomy,
-        tiny_full.numeric,
-        tiny_full.pair_fluents,
-        tiny_full.places,
+        tiny.fluents,
+        tiny.taxonomy,
+        tiny.numeric,
+        tiny.pair_fluents,
+        tiny.places,
     )
 
     def redraw() -> EventTypes:
         return redraw_feature_literals(
             event_types,
             [feature],
-            tiny_full.fluents,
-            tiny_full.config,
+            tiny.fluents,
+            tiny.config,
             {feature: streams.part("preconditions", feature)},
             derived_initial,
-            tiny_full.numeric,
+            tiny.numeric,
             {feature: streams.part("numeric_preconditions", feature)},
-            tiny_full.pair_fluents,
+            tiny.pair_fluents,
             {feature: streams.part("pair_preconditions", feature)},
-            [e for et in tiny_full.places.event_types for e in et.effects],
+            [e for et in tiny.places.event_types for e in et.effects],
             {feature: streams.part("computed", feature)},
             None,
-            tiny_full.definition.runtime().links,
+            tiny.definition.runtime().links,
         )
 
     new_types = redraw()
@@ -1070,23 +1129,24 @@ def test_redraw_feature_literals_replaces_the_inherited_literal_alone(
         kept = [lit for lit in et.precondition if lit != new]
         assert kept == [lit for lit in before.precondition if lit != old]
         if isinstance(new, PairLiteral) and new.kind == PAIR_SAME:
-            assert tiny_full.pair_fluents[new.pair_fluent].location  # WM.145 (1)
+            assert tiny.pair_fluents[new.pair_fluent].location  # WM.145 (1)
     assert any(new in et.precondition for et in new_types.event_types if et.label in inheritors)
     initial_present = {
         (f.label, bool(v))
-        for i, f in enumerate(tiny_full.fluents.base)
-        for v in np.unique(tiny_full.fluents.initial_values[:, i])
+        for i, f in enumerate(tiny.fluents.base)
+        for v in np.unique(tiny.fluents.initial_values[:, i])
     } | {(label, bool(v)) for label, col in derived_initial.items() for v in np.unique(col)}
+    initial_present |= set(tiny.event_types.derived_achievable)  # WM.147, WM.164
     check_dynamics(
         new_types,
-        tiny_full.fluents,
+        tiny.fluents,
         initial_present,
-        tuple(f.label for f in tiny_full.taxonomy.features.features),
-        tiny_full.numeric,
-        tiny_full.pair_fluents,
-        [e for et in tiny_full.places.event_types for e in et.effects],
+        tuple(f.label for f in tiny.taxonomy.features.features),
+        tiny.numeric,
+        tiny.pair_fluents,
+        [e for et in tiny.places.event_types for e in et.effects],
         None,
-        tiny_full.definition.runtime().links,
+        tiny.definition.runtime().links,
     )
     again = redraw()
     assert again.feature_preconditions[feature] == new
@@ -1108,7 +1168,7 @@ def test_default_full_attaches_detaches_and_keeps_components_at_their_hosts_plac
     arrangement fact reads it from the host's side, no one-place event type stays never legal
     (WM.141), and over 1,000 episodes every component is at its host's place at every time
     point."""
-    result = _world("default_full", seed=seed)
+    result = _world("default", seed=seed)
     runtime = result.definition.runtime()
     attachment = result.pair_fluents.attachment
     assert attachment is not None, seed

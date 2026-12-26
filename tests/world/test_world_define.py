@@ -46,6 +46,13 @@ DATA = REPO / "data" / "world"
 TAXONOMY_DATA = REPO / "data" / "taxonomy"
 
 
+def tiny_folder_config_taxonomy(folder: Path) -> str:
+    """The taxonomy configuration file a written world run names in its ``config.yaml``."""
+    return yaml.safe_load((folder / "config.yaml").read_text(encoding="utf-8"))["taxonomy"][
+        "config"
+    ]
+
+
 def world_mapping(name: str, **overrides) -> dict:
     # the world of stage c3b: the phase (c) settings the file carries since stage c4a are off,
     # so that the tests of the static side and the Boolean dynamics keep their subject
@@ -154,6 +161,10 @@ def test_default_configuration_lists_every_default() -> None:
     for key in ("taxonomy", "own_constraint", "constraint_families", "rules"):
         binary[key] = defaults["event_types"]["binary"][key]
     resolved["event_types"]["unary"]["rules"] = defaults["event_types"]["unary"]["rules"]
+    # and, since stage d7b, the level of the reachability analysis: the file sets ``individual``
+    # as a measurement (WM.111), while the code's default stays ``symbol``
+    assert resolved["analysis"] == {"reachability": "individual"}
+    resolved["analysis"] = defaults["analysis"]
     assert defaults == {**resolved, "taxonomy": {**resolved["taxonomy"]}}
 
 
@@ -188,8 +199,11 @@ def test_unary_and_binary_blocks_are_the_worlds_own(tmp_path: Path) -> None:
     assert binary is not None and binary.feature_count == 3
     assert binary.feature_labels == ("EVENTFEAT.1", "EVENTFEAT.2", "EVENTFEAT.3")
     assert binary.taxonomy.superordinates == 3  # the default: tiny.yaml's block was replaced
-    standalone = load_taxonomy_config(TAXONOMY_DATA / "tiny_relations.yaml")
-    assert config.taxonomy_config().resolved() == standalone.resolved()
+    # the mapping of the world before phase (c) names the taxonomy without its parts block (a
+    # copy with rich_kinds 0), so the standalone file's parts are turned off for the comparison
+    standalone = load_taxonomy_config(TAXONOMY_DATA / "tiny_relations.yaml").resolved()
+    standalone["parts"] = {**standalone["parts"], "rich_kinds": 0}
+    assert config.taxonomy_config().resolved() == standalone
     off = config_from_mapping(world_mapping("tiny", event_types={"binary": None}))
     assert off.event_types.binary is None
     # The old taxonomy keys name their new place in the world configuration.
@@ -287,6 +301,7 @@ def test_every_rule_of_preconditions_and_effects_holds(default: WorldResult) -> 
         fluents, default.taxonomy, default.numeric, default.pair_fluents
     ).items():
         initial_present |= {(label, bool(v)) for v in np.unique(column)}
+    initial_present |= set(default.event_types.derived_achievable)  # WM.147, WM.164
     check_dynamics(
         default.event_types,
         fluents,
@@ -995,9 +1010,10 @@ def test_taxonomy_folder_is_byte_identical_to_a_standalone_run(
     tiny_folder: Path, tmp_path: Path
 ) -> None:
     """The world's draws never touch the taxonomy: its folder in a world run is the taxonomy
-    run alone with the same configuration and seed, file for file."""
+    run alone with the same configuration and seed, file for file (here the taxonomy without
+    its parts block, which the world before phase (c) names)."""
     standalone = generate_taxonomy(
-        load_taxonomy_config(TAXONOMY_DATA / "tiny_relations.yaml")
+        load_taxonomy_config(Path(tiny_folder_config_taxonomy(tiny_folder)))
     ).write(tmp_path / "t")
     files = sorted(
         p.relative_to(standalone).as_posix() for p in standalone.rglob("*") if p.is_file()

@@ -108,7 +108,7 @@ def chain_folder(chain: WorldResult, tmp_path_factory: pytest.TempPathFactory) -
 
 
 @pytest.fixture(scope="module")
-def tiny_full() -> WorldResult:
+def without_locations() -> WorldResult:
     """The tiny world without its location fluent (since stage c4a ``tiny.yaml`` carries the
     phase (c) settings, WM.63): a world with pair fluents between entities and places, but no
     location fluent, for the checks of such a world."""
@@ -308,19 +308,19 @@ def test_entities_csv_holds_the_initial_places_and_loads_back(
 
 
 def test_a_world_without_location_fluents_writes_none_of_the_new_keys(
-    tiny_full: WorldResult, tmp_path: Path
+    without_locations: WorldResult, tmp_path: Path
 ) -> None:
-    assert not tiny_full.pair_fluents.locations
-    assert all(not s.get("total") for s in tiny_full.definition.record()["symbols"])
-    folder = tiny_full.write(tmp_path / "tiny_full")
+    assert not without_locations.pair_fluents.locations
+    assert all(not s.get("total") for s in without_locations.definition.record()["symbols"])
+    folder = without_locations.write(tmp_path / "tiny")
     entities = pl.read_csv(folder / "entities.csv")
     assert not any(c.startswith("PAIRFL.") for c in entities.columns)
-    definition = tiny_full.definition.runtime()
+    definition = without_locations.definition.runtime()
     assert not definition.has_location_fluents
     for et in definition.event_types:
         if et.place:
             assert not et.performable and not et.precondition and not et.effects
-    history = _generator(tiny_full).run(1, 3, STATS_STREAM)[0]
+    history = _generator(without_locations).run(1, 3, STATS_STREAM)[0]
     assert history.places is None and history.initial_places is None
     data = history.to_json()
     assert "places" not in data and "initial_places" not in data

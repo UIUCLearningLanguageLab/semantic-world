@@ -3,8 +3,8 @@
 One test compares the figures of the tiny world and corpus, regenerated in memory into a
 temporary folder, with the snapshot (the fast tier), and one the figures of the default world and
 corpus (the slow tier); the ``tiny_pairs`` (stage c2b), ``tiny_place_chain`` (stage c3a),
-``tiny_full``, and ``default_full`` (stage d2) worlds are compared the same way, without a
-corpus. The snapshot is rewritten on purpose by
+``tiny_carry`` (stage d3b), and ``tiny_assembly`` (stage d5b) worlds are compared the same way,
+without a corpus. The snapshot is rewritten on purpose by
 ``python -m semantic_world.figures snapshot``, which reads ``runs/`` and prints what moved; the
 tests never read ``runs/``. The baselines of the off settings in the same file are checked by
 ``tests/world/test_world_off_settings.py``.
@@ -41,9 +41,7 @@ WORLD_NAMES = [
     "tiny_pairs",
     "tiny_place_chain",
     "tiny_carry",
-    # stage d2: the worlds with the phase (d) settings (WM.63's pattern, until stage d7)
-    "tiny_full",
-    pytest.param("default_full", marks=SLOW),
+    "tiny_assembly",
 ]
 
 

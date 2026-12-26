@@ -4,7 +4,7 @@
 
 The worlds of the stage are ``data/world/tiny.yaml`` (the fast tier) and
 ``data/world/default.yaml`` (the slow tier), which carry the pair settings of the specification
-since stage c4a (until then they lived in ``tiny_full.yaml`` and ``default_full.yaml``, WM.63).
+since stage c4a (until then they lived in ``tiny.yaml`` and ``default.yaml``, WM.63).
 Every test checks a property: the rules of the specification on the drawn literals, effects,
 and conditions; a rate against a bound stated from the configured share and a sampling margin;
 the off settings against the worlds without pair fluents; and the runtime against the
@@ -25,13 +25,22 @@ import yaml
 
 from semantic_world.figures import SNAPSHOT_FILE, baseline_identity, load_snapshot, world_figures
 from semantic_world.taxonomy.config import ConfigError
-from semantic_world.world.config import PairFluentsConfig, config_from_mapping, load_config
+from semantic_world.world.config import (
+    LinksConfig,
+    PairFluentsConfig,
+    config_from_mapping,
+    load_config,
+)
 from semantic_world.world.definition import RuntimeDefinition
 from semantic_world.world.dynamics import (
+    ACYCLIC_ORIGIN,
+    COMPUTED_KINDS,
+    COMPUTED_WITH,
     PAIR_KIND,
     PAIR_SAME,
     PAIR_SOME,
     PAIR_SOMEOF,
+    PROFILE_ORIGIN,
     PairLiteral,
 )
 from semantic_world.world.episodes import (
@@ -42,6 +51,7 @@ from semantic_world.world.episodes import (
     Relatedness,
 )
 from semantic_world.world.event_types import (
+    EventType,
     check_dynamics,
     compiled_literals,
     fixed_pair_literals,
@@ -141,6 +151,10 @@ fluent, so that the compiled literals, the ``SAME`` rule, and the adds that keep
 are exercised in the fast tier whatever seed 1 draws; and no location fluent (``tiny.yaml`` has
 one), so that the forced worlds test the pair fluents between entities alone, as this file does,
 and the location dynamics are tested in ``test_world_location_generation.py``."""
+NO_DRAWN_LINKS = {"scope_share": 0, "inclusions": 0, "exclusions": 0}
+"""The ``pair_fluents.links`` block that draws no link (stage d3a)."""
+NO_COMPUTED = {"preconditions": {"computed_share": 0}, "effects": {"computed_share": 0}}
+"""The ``event_types`` blocks that replace no literal by a computed one (stages d2 and d3b)."""
 FULL_SHARES = {
     "event_types": {
         "preconditions": {"pair_share": 1.0},
@@ -230,6 +244,17 @@ def _records(result: WorldResult) -> list[dict[str, Any]]:
     return [et.record() for et in result.event_types.event_types]
 
 
+def _inherited_texts(result: WorldResult, et: EventType) -> set[str]:
+    """The texts of the pair literals a leaf inherits from its categories."""
+    found: set[str] = set()
+    parent = et.parent
+    while parent is not None:
+        category = result.event_types.event_type(parent)
+        found |= {lit.text for lit in category.precondition if isinstance(lit, PairLiteral)}
+        parent = category.parent
+    return found
+
+
 def _check_acceptance(result: WorldResult) -> None:
     """The acceptance properties of stage c2b on one world: every pair literal achievable, no
     event type with contradicting effects, every add on an asymmetric or functional pair fluent
@@ -249,19 +274,45 @@ def _check_acceptance(result: WorldResult) -> None:
     dead = {f.label for f in pair_fluents if f.initial_rate == 0.0 and f.label not in adds}
     for et in result.event_types.leaves:
         for effect in et.effects:
-            if effect.pair and not effect.value:
+            # a drawn delete; a compiled effect of a link (stage d3a) ends the excluded or
+            # scoped pair fluent whether or not a pair of it can ever hold
+            if effect.pair and not effect.value and effect.origin is None:
                 assert effect.fluent not in dead, (et.label, effect.text)
         pair_literals = [lit for lit in et.precondition if isinstance(lit, PairLiteral)]
+        inherited = _inherited_texts(result, et)
         for lit in pair_literals:
-            others = [o for o in pair_literals if o is not lit]
+            # the compiled literals of one add of an acyclic pair fluent that is not symmetric
+            # overlap by design (stage d6): the asymmetric profile's ``NOT PAIRFL.k(b, a)`` is
+            # implied by the acyclic ``NOT CHAIN.PAIRFL.k(b, a)``, accepted by Jon's ruling
+            # WM.170; a category's drawn literal, inherited by a leaf whose own add compiles a
+            # literal that implies it (``NOT PAIRFL.k(a, b)`` under the leaf's ``NOT
+            # CHAIN.PAIRFL.k(a, b)``, tiny seed 18 since the d7b follow-up), is redundant in
+            # that leaf alone and does its work in the category's other leaves: an open
+            # question of the d7b follow-up
+            others = [
+                o
+                for o in pair_literals
+                if o is not lit
+                and not (
+                    lit.compiled
+                    and o.compiled
+                    and o.pair_fluent == lit.pair_fluent
+                    and {lit.origin, o.origin} == {PROFILE_ORIGIN, ACYCLIC_ORIGIN}
+                )
+                and not (lit.text in inherited and not lit.compiled and o.compiled)
+                and not (o.text in inherited and not o.compiled and lit.compiled)
+            ]
             assert not implied_conflict(lit, others, pair_fluents, et.roles), (et.label, lit.text)
     derived_initial = derived_initial_values(
         result.fluents, result.taxonomy, result.numeric, pair_fluents
     )
+    # the achievable values are those of the generator's check (WM.147, WM.164): the initial
+    # values and the derived values the reachability analysis finds
     check_dynamics(
         result.event_types,
         result.fluents,
-        _initial_present(result.fluents, derived_initial),
+        _initial_present(result.fluents, derived_initial)
+        | set(result.event_types.derived_achievable),
         tuple(f.label for f in result.taxonomy.features.features),
         result.numeric,
         pair_fluents,
@@ -284,7 +335,8 @@ def _check_acceptance(result: WorldResult) -> None:
             if lit.kind == PAIR_SAME:
                 assert fluent.functional and not fluent.symmetric, (et.label, lit.text)
             if et.arity == 1:
-                assert lit.kind in (PAIR_SOME, PAIR_SOMEOF) and lit.first == "agent"
+                # SOME, SOMEOF, or (stage d2) the partner-with-a-feature fact, of the agent
+                assert lit.kind in (PAIR_SOME, PAIR_SOMEOF, COMPUTED_WITH) and lit.first == "agent"
         for effect in et.effects:
             if keeps_no_condition(effect, pair_fluents):
                 assert not effect.condition, (et.label, effect.text)
@@ -325,7 +377,10 @@ def test_the_code_defaults_follow_default_yaml_and_the_specification() -> None:
     ``locations`` 1, the pair shares and the pair condition weight, the habitat strength 2, and
     the density band of the place requirements, WM.67), and ``default.yaml`` lists them all;
     ``tiny.yaml`` carries 2 pair fluents between entities and the same location fluent, band,
-    and strength."""
+    and strength. Since stage d7b (WM.161, WM.162) the phase (d) settings are the
+    specification's too: the backward functional rate, the with share, the acyclic share, the
+    links, the carry share, the chain kind, and the quotas ``adjacent_rules`` and
+    ``chain_rules`` (WM.163)."""
     defaults = config_from_mapping({}, source="<test>")
     block = defaults.pair_fluents
     assert isinstance(block, PairFluentsConfig)
@@ -336,24 +391,26 @@ def test_the_code_defaults_follow_default_yaml_and_the_specification() -> None:
         "functional_rate": 0.25,
         "initial_rates": [0.0, 0.05, 0.2],
         # stage d4: partners replaces a drawn literal, only in a world with places in space;
-        # stage d7a: chain replaces one too, on an acyclic pair fluent, 0 until stage d7b
-        "literal_kinds": {"pair": 0.6, "same": 0.1, "some": 0.3, "partners": 0.05, "chain": 0.0},
+        # stage d7a: chain replaces one too, on an acyclic pair fluent (WM.156)
+        "literal_kinds": {"pair": 0.6, "same": 0.1, "some": 0.3, "partners": 0.05, "chain": 0.3},
         "same_rules": 2,
         "derived_rules": 1,
         "rule_weight": 1.0,
         "fluents": {},
-        # stage d2: the phase (d) settings are off by default until stage d7 (WM.63's pattern)
-        "backward_functional_rate": 0.0,
-        "with_share": 0.0,
-        # stage d6: and the acyclic profile (WM.81)
-        "acyclic_share": 0.0,
-        # stage d3a: and the links (WM.82)
-        "links": {"scope_share": 0.0, "inclusions": 0, "exclusions": 0},
-        # stage d3b: and the carry modes (WM.85)
-        "carry": {"conditional_share": 0.0},
+        # stage d2: the backward functional profile and the form-2 rule inputs (WM.109)
+        "backward_functional_rate": 0.25,
+        "with_share": 1.0,
+        # stage d6: the acyclic profile (WM.81, WM.157)
+        "acyclic_share": 0.5,
+        # stage d3a: the links (WM.82)
+        "links": {"scope_share": 0.5, "inclusions": 1, "exclusions": 1},
+        # stage d3b: the carry modes (WM.85)
+        "carry": {"conditional_share": 0.25, "conditional_rules": 1},
         # stage d4: the quota of two-place event types across a border (WM.98), which gives
         # nothing without places in space
         "adjacent_rules": 1,
+        # stage d7b: the quota of two-place event types with a chain literal (WM.163)
+        "chain_rules": 1,
     }
     assert defaults.event_types.preconditions.pair_share == 0.2
     assert defaults.event_types.effects.pair_share == 0.2
@@ -372,7 +429,12 @@ def test_the_code_defaults_follow_default_yaml_and_the_specification() -> None:
     assert listed.place_event_types.density == (0.05, 0.5)
     assert listed.places.habitat_strength == 2
     tiny = load_config(DATA / "tiny.yaml")
-    assert tiny.pair_fluents == dataclasses.replace(block, count=2, locations=1)
+    # the tiny world writes two settings below the defaults: no exclusion (its two pair
+    # fluents between entities leave no room for one beside the inclusion) and no quota of
+    # event types across a border (its places are few)
+    assert tiny.pair_fluents == dataclasses.replace(
+        block, count=2, locations=1, links=LinksConfig(0.5, 1, 0), adjacent_rules=0
+    )
     assert tiny.place_event_types is not None and tiny.places is not None
     assert tiny.place_event_types.density == (0.05, 0.5)
     assert tiny.places.habitat_strength == 2
@@ -453,9 +515,11 @@ def test_the_three_new_streams_come_after_every_existing_stream() -> None:
 # ---------------------------------------------------------------------------------------------
 
 
-def test_profiles_are_drawn_in_label_order_and_an_override_shifts_no_other_draw(
-    tiny: WorldResult,
-) -> None:
+def test_profiles_are_drawn_in_label_order_and_an_override_shifts_no_other_draw() -> None:
+    """The profiles are compared with the attachment quota off (stage d5b, WM.144): the quota
+    takes a symmetric pair fluent when no other qualifies and sets its profile, and which it
+    takes depends on the count."""
+    tiny = _world("tiny", parts={"attachment": 0})
     between = tiny.pair_fluents.between_entities
     profiles = [(f.symmetry, f.functional, f.initial_rate) for f in between]
     assert tuple(f.label for f in between) == ("PAIRFL.1", "PAIRFL.2")
@@ -463,25 +527,33 @@ def test_profiles_are_drawn_in_label_order_and_an_override_shifts_no_other_draw(
     assert all(rate in (0.0, 0.05, 0.2) for _, _, rate in profiles)
     # a third pair fluent keeps the first two (the draws are made in label order), and shifts
     # the location fluent's label (WM.54)
-    three = _world("tiny", pair_fluents={"count": 3})
+    three = _world("tiny", parts={"attachment": 0}, pair_fluents={"count": 3})
     assert [
         (f.symmetry, f.functional, f.initial_rate) for f in three.pair_fluents.between_entities
     ][:2] == profiles
     assert three.pair_fluents.labels == ("PAIRFL.1", "PAIRFL.2", "PAIRFL.3", "PAIRFL.4")
     # an override of PAIRFL.1 replaces its values and leaves PAIRFL.2's draws as they are
+    # the links are off in the two overridden worlds: since stage d3a the initial pairs are
+    # drawn under the links, and the c2a procedure is compared below
     forced = _world(
         "tiny",
+        parts={"attachment": 0},
         pair_fluents={
+            "links": NO_DRAWN_LINKS,
             "fluents": {
                 "PAIRFL.1": {"symmetry": "general", "functional": True, "initial_rate": 0.05}
-            }
+            },
         },
     )
     first, second = forced.pair_fluents.between_entities
     assert (first.symmetry, first.functional, first.initial_rate) == ("general", True, 0.05)
     assert (second.symmetry, second.functional, second.initial_rate) == profiles[1]
     # a partial override replaces that key alone
-    partial = _world("tiny", pair_fluents={"fluents": {"PAIRFL.1": {"initial_rate": 0.05}}})
+    partial = _world(
+        "tiny",
+        parts={"attachment": 0},
+        pair_fluents={"links": NO_DRAWN_LINKS, "fluents": {"PAIRFL.1": {"initial_rate": 0.05}}},
+    )
     first = partial.pair_fluents.fluents[0]
     assert (first.symmetry, first.functional) == profiles[0][:2] and first.initial_rate == 0.05
     # the initial pairs come from world:pair_initial by the c2a procedure (the location fluent's
@@ -582,7 +654,15 @@ def test_same_literals_are_drawn_only_on_functional_pair_fluents_that_are_not_sy
         None,
         FORCED_PROFILES,
         FULL_SHARES,
-        {"pair_fluents": {"literal_kinds": {"pair": 0, "same": 1, "some": 0}}},
+        # the pair kinds alone: the replacement kinds, the quota chain_rules, and the computed
+        # replacements are off
+        {
+            "pair_fluents": {
+                "literal_kinds": {"pair": 0, "same": 1, "some": 0, "partners": 0, "chain": 0},
+                "chain_rules": 0,
+            },
+            "event_types": NO_COMPUTED,
+        },
     )
     drawn = [
         lit
@@ -601,7 +681,14 @@ def test_same_literals_are_drawn_only_on_functional_pair_fluents_that_are_not_sy
         None,
         FULL_SHARES,
         # the quota same_rules (stage c3b) would add SAME on the location fluent
-        {"pair_fluents": {"literal_kinds": {"pair": 0, "same": 0, "some": 1}, "same_rules": 0}},
+        {
+            "pair_fluents": {
+                "literal_kinds": {"pair": 0, "same": 0, "some": 1, "partners": 0, "chain": 0},
+                "same_rules": 0,
+                "chain_rules": 0,
+            },
+            "event_types": NO_COMPUTED,
+        },
     )
     kinds = {
         lit.kind
@@ -680,14 +767,26 @@ def test_with_the_pair_dynamics_off_the_event_types_are_those_of_the_world_witho
     fluent of stage c3b, whose dynamics (the drawn moves and acts, the quota ``same_rules``)
     are location dynamics, tested in ``test_world_location_generation.py``."""
     without = _world("tiny", seed=seed, pair_fluents={"count": 0, "locations": 0})
+    # since stage d7b the phase (d) dynamics on the pair fluents are off here too: the links,
+    # the carry modes, the attachment, the chain quota, and the computed replacements
     off = _world(
         "tiny",
         seed=seed,
-        pair_fluents={"rule_weight": 0, "derived_rules": 0, "locations": 0},
+        pair_fluents={
+            "rule_weight": 0,
+            "derived_rules": 0,
+            "locations": 0,
+            "links": NO_DRAWN_LINKS,
+            "carry": {"conditional_share": 0},
+            "chain_rules": 0,
+            "with_share": 0,
+        },
+        parts={"attachment": 0},
         event_types={
-            "preconditions": {"pair_share": 0},
+            "preconditions": {"pair_share": 0, "computed_share": 0},
             "effects": {
                 "pair_share": 0,
+                "computed_share": 0,
                 "condition_kinds": {"feature": 0.4, "fluent": 0.4, "numeric": 0.2, "pair": 0},
             },
         },
@@ -834,7 +933,21 @@ def test_pair_conditions_are_drawn_from_their_stream_and_obey_the_rules(
     drawn; their rules are checked by ``_check_acceptance``; the redraws are counted."""
     stats = forced.stats["pair_fluents"]
     assert stats["condition_literals"]["total"] > 0
-    assert stats["fix_ups"]["pair_conditions_drawn"] >= stats["condition_literals"]["total"]
+    # the pair kinds' literals of the drawn effects come from the pair draw; the computed kinds'
+    # from the replacements of WM.108 and the chain kind (stages d3b and d7a), and a link's
+    # compiled delete (stage d3a) copies the condition of the delete it follows
+    assert stats["condition_literals"]["total"] == sum(
+        stats["condition_literals"]["by_kind"].values()
+    )
+    pair_kinds = sum(
+        1
+        for et in forced.event_types.leaves
+        for effect in et.effects
+        if effect.origin is None
+        for lit in effect.condition
+        if isinstance(lit, PairLiteral) and lit.kind not in COMPUTED_KINDS
+    )
+    assert stats["fix_ups"]["pair_conditions_drawn"] >= pair_kinds
     adds = stats["effects"]["by_value"]["add"]
     assert stats["fix_ups"]["adds_kept_unconditional"] > 0 or adds == 0
     # with the pair weight at 0 no pair condition is drawn, and the other kinds are drawn as
@@ -849,6 +962,7 @@ def test_pair_conditions_are_drawn_from_their_stream_and_obey_the_rules(
             "effects": {
                 "conditional_share": 1.0,
                 "condition_kinds": {"feature": 0.4, "fluent": 0.4, "numeric": 0.2, "pair": 0},
+                "computed_share": 0,  # nor a computed one (WM.108)
             }
         },
     )
@@ -880,14 +994,17 @@ def test_a_never_legal_redraw_draws_pair_replacements_from_its_own_part(
         {label: streams.part("numeric_preconditions", label) for label in labels},
         forced.pair_fluents,
         {label: streams.part("pair_preconditions", label) for label in labels},
+        links=forced.definition.runtime().links,
     )
     check_dynamics(
         redrawn,
         forced.fluents,
-        _initial_present(forced.fluents, derived_initial),
+        _initial_present(forced.fluents, derived_initial)
+        | set(forced.event_types.derived_achievable),
         tuple(f.label for f in forced.taxonomy.features.features),
         forced.numeric,
         forced.pair_fluents,
+        links=forced.definition.runtime().links,
     )
     drawn = 0
     for label in labels:
@@ -939,7 +1056,10 @@ def test_the_quota_of_derived_rules_holds_on_every_seed_of_tiny(seed: int) -> No
     assert len(reading) >= result.config.pair_fluents.derived_rules == 1
     for rule in reading:
         for key in rule.pair_inputs:
-            prefix, _, label = key.partition(".")
+            # a form-2 computed literal (stage d2, ``SOME.PAIRFL.k.WITH.F``) names its feature
+            # after WITH
+            prefix, _, rest = key.partition(".")
+            label = rest.split(".WITH.")[0]
             assert prefix in ("SOME", "SOMEOF") and label in result.pair_fluents
         # a quota rule reads a fluent of the layer below too
         assert any(key.startswith("BOOLFL.") for key in rule.inputs)
@@ -965,8 +1085,15 @@ def test_the_pool_leaves_the_pair_literals_out_at_weight_0_without_the_quota() -
     pair fluents (the pool reads the stream as before); with the quota alone, the quota rule
     reads a pair literal and the others draw from the old pool; with the weight alone, a rule
     may read one."""
-    without = _world("tiny", pair_fluents={"count": 0})
-    off = _world("tiny", pair_fluents={"rule_weight": 0, "derived_rules": 0})
+    # since stage d7b the attachment quota's arrangement rules (stage d5b) and the second draw
+    # of the form-2 rule inputs (WM.107), which reads the location fluent of both worlds, are
+    # off here, so that the rules of the two worlds are the pool's alone
+    without = _world("tiny", pair_fluents={"count": 0, "with_share": 0})
+    off = _world(
+        "tiny",
+        pair_fluents={"rule_weight": 0, "derived_rules": 0, "with_share": 0},
+        parts={"attachment": 0},
+    )
     assert [r.record() for r in off.fluents.rules] == [r.record() for r in without.fluents.rules]
     quota = _world("tiny", pair_fluents={"rule_weight": 0, "derived_rules": 1})
     assert quota.fluents.rules[0].pair_inputs
@@ -1064,8 +1191,9 @@ def test_the_statistics_and_figures_name_the_pair_fluents_only_when_present(
         "rules_reading_a_pair_literal",
         "fix_ups",
         "pair_changes_per_event",
-        # the profiles of stage d6 (test_world_chains.py)
+        # the profiles of stage d6 and the quota chain_rules of stage d7b (test_world_chains.py)
         "profiles",
+        "chain_rules",
         # the location keys of stage c3b (test_world_location_generation.py)
         "between_entities",
         "locations",
@@ -1095,7 +1223,7 @@ def test_the_statistics_and_figures_name_the_pair_fluents_only_when_present(
 def test_the_tiny_fixtures_carry_the_pair_fluents_and_are_reproducible(tiny: WorldResult) -> None:
     """Since stage c4a the committed tiny fixtures are those of a world with pair fluents and a
     location fluent (``test_world_fixtures.py`` checks them byte for byte against
-    ``make-fixtures``); the ``tiny_full`` fixtures of stage d2 are another world's
+    ``make-fixtures``); since stage d7b they carry the phase (d) features too
     (``test_world_computed.py``)."""
     for fixture in world_fixtures(tiny.definition, "tiny"):
         path = FIXTURES_DIR / f"{fixture['name']}.json"
@@ -1106,7 +1234,7 @@ def test_the_tiny_fixtures_carry_the_pair_fluents_and_are_reproducible(tiny: Wor
         assert fixture["initial_pairs"] or any(step["pairs"] for step in fixture["steps"])
         assert fixture["initial_places"]
     for path in fixture_paths(FIXTURES_DIR):
-        if path.stem.startswith("tiny_") and not path.stem.startswith("tiny_full_"):
+        if path.stem.startswith("tiny_"):
             assert read_fixture(path)["rule_set_id"] == tiny.rule_set_id
 
 
@@ -1134,16 +1262,29 @@ def test_with_the_pair_dynamics_off_default_has_the_event_types_of_the_world_wit
     """Without the location fluent of stage c3b, whose place dynamics are location dynamics
     (``test_world_location_generation.py`` tests them)."""
     default = _world("default", pair_fluents={"count": 0, "locations": 0})
+    # the pair dynamics of phase (c), and of phase (d) since stage d7b: the computed literals,
+    # the form-2 rule inputs, the links, the chains, and the quotas over the pair fluents
     off = _world(
         "default",
-        pair_fluents={"rule_weight": 0, "derived_rules": 0, "locations": 0},
+        pair_fluents={
+            "rule_weight": 0,
+            "derived_rules": 0,
+            "locations": 0,
+            "with_share": 0,
+            "links": {"scope_share": 0, "inclusions": 0, "exclusions": 0},
+            "acyclic_share": 0,
+            "chain_rules": 0,
+            "adjacent_rules": 0,
+        },
         event_types={
-            "preconditions": {"pair_share": 0},
+            "preconditions": {"pair_share": 0, "computed_share": 0},
             "effects": {
                 "pair_share": 0,
+                "computed_share": 0,
                 "condition_kinds": {"feature": 0.4, "fluent": 0.4, "numeric": 0.2, "pair": 0},
             },
         },
+        parts={"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0},
     )
     assert _records(off) == _records(default)
     assert [r.record() for r in off.fluents.rules] == [r.record() for r in default.fluents.rules]

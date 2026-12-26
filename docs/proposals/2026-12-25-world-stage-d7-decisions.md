@@ -7,6 +7,7 @@ Stage d7 moves the phase (d) settings into the tiny and default worlds, teaches 
 ## Jon's decisions recorded by this stage
 
 - **WM.161 (December 25, 2026).** The stage is split in two, as stages d3 and d5 were (WM.114, WM.134); the brief allowed the split and asked that it be recorded. The brief proposed the line between moving the settings with the generator changes (d7a) and the oracle with the corpus runs (d7b). The split as built runs the other way ("The split" below): d7a is the code with the settings held apart, and d7b the settings' move with everything that moves with them.
+- **WM.162 to WM.166 (December 26, 2026).** Jon's rulings on the five open questions below, recorded under each question and built by stage d7b ("Stage d7b" below): the split's line accepted; a quota `pair_fluents.chain_rules`, default 1, for a chain literal in the dynamics, with the chain kind's weight at 0.3; one notion of achievability for every draw; the oracle's approximation noted for stage d10; and the tiny world's chain covered by the quota.
 
 ## Orientation
 
@@ -115,10 +116,15 @@ The d7 entry of "Build stages" in `docs/specs/WORLD_PHASE_D.md` gained an as-bui
 ## Open questions for Jon
 
 1. **The split's line.** The brief proposed d7a as the settings' move with the generator changes and d7b as the oracle with the corpus runs; the stage built the code first and left the move to d7b ("The split"), so that every shipped world and corpus stays byte-identical until the settings move, and the corpus's truth tests on the new worlds exist before the default worlds become such worlds. Accept the line as built (A), or move the settings now in a d7a follow-up before the oracle's work is reviewed (B)? Recommendation: A; d7b is the next session.
+   **Ruling (WM.162, December 26, 2026):** option A, accepted as built. The checks exist and are proven on the full worlds before the real worlds change, and every change in the real corpora is then traced to the settings alone. Rejected: B.
 2. **The chain kind's weight.** 0.3 in the full configurations (and so, at d7b, in the default worlds) replaces one drawn pair literal of the default full world's two-place event types at seed 1, which the planner's redraw then takes away again, so that the world reads no chain in the end; 0.1 replaces none, and 0.5 replaces two precondition literals and one condition literal, of which one of each survives ("Findings"). The `partners` kind has 0.05. Is 0.3 the weight for the default worlds, or should the chain be as rare as `partners`, or as common as `same` (0.1)? A chain literal is rare in the episodes for the same reason a positive pair literal on a sparse pair fluent is, and the planner's redraw, which draws an event type's own literals from the kinds without the replacement kinds, removes a chain literal that made its event type never legal. Options: (A) 0.3 as built; (B) 0.5, under which the default full world keeps one chain literal in a precondition and one in a condition at seed 1; (C) a quota `chain_rules` like `same_rules`, which would place a chain literal in a stated number of two-place event types and keep it through the redraws, as the quotas' literals are kept. Recommendation: B for d7b if stage d11's chain statements are to have a chain literal in the default world's dynamics to state, else A; C only if Jon wants the chain in the dynamics whatever the draws. Jon decides.
+   **Ruling (WM.163, December 26, 2026):** option C. A quota, `pair_fluents.chain_rules` (default 1 in the tiny and default worlds), places a chain literal in a stated number of two-place event types and keeps it through the redraws, as `same_rules`, `adjacent_rules`, and `vertical_rules` do, from a stream part of its own; the chain kind's weight stays 0.3. Stage d11's chain statements then have a chain in each world's dynamics. If a world has no acyclic pair fluent for the quota, d7b reports it. Rejected: A and B, which leave the chain to the draws. Built in stage d7b below.
 3. **One notion of achievability for the drawn preconditions.** WM.147 names the quotas' draws and the explicit preconditions; as built the first drawn preconditions keep the start values alone ("what the effects produce or some entity starts with"), so a drawn precondition never reads a derived value that only events make true, while an explicit one and a quota may. One notion for every draw would be cleaner and would let a drawn precondition read such a value, at the cost of moving every world with such a derived fluent at d7b, when the worlds move anyway. Options: (A) as built; (B) the drawn preconditions read the analysis too, built at d7b. Recommendation: B at d7b, if Jon agrees that the drawn preconditions should read what the explicit ones may.
+   **Ruling (WM.164, December 26, 2026):** option B. One notion for every draw: the first drawn preconditions also read the reachability analysis, so that a drawn precondition may read a derived value that only events make true, as the quotas and the explicit preconditions may (WM.147). Built in stage d7b below, when the worlds move anyway.
 4. **An approximation in the oracle's fixed test.** For a determined part property whose rule's value is open at a category while the part is fixed absent, the oracle holds the property fixed false (the gated value), which is right; for a free part property whose bit is fixed true at a category while the part is open and generative there, the oracle treats the property as open, which the taxonomy's fixed test also says. The one corner the oracle and the taxonomy may read differently is a part property whose bit is fixed true and whose part is fixed false by a rule the oracle cannot evaluate at the term (a rule over open inputs beyond the cone limit): the oracle says open, the taxonomy says fixed false. No sentence of the corpus reads a part property until stage d10, so nothing depends on it now; noted so that stage d10's oracle work starts from it.
+   **Ruling (WM.165, December 26, 2026):** noted for stage d10, whose oracle work starts from it; no sentence reads a part property before then.
 5. **`tiny_full` makes no chain replacement draw.** At seed 1 its two-place event types' pair literals are the quota's `SAME` and one-role `SOME`/`SOMEOF` draws, so the chain kind, which replaces a drawn pair literal over the two roles, has nothing to replace, and the tiny full world reads no chain however high the weight. The tests build a world with a general acyclic pair fluent, the quota off, and every precondition literal a pair literal to see the kind land. Fine for the tiny world, whose event types are few; at d7b, the tiny world should be checked for the same, and if the corpus's chain statements (stage d11) need a chain in a tiny precondition, a quota like `same_rules` (`chain_rules`) could place one. Not a question unless Jon wants one.
+   **Ruling (WM.166, December 26, 2026):** covered by WM.163's quota, which places a chain literal in the tiny world too.
 
 ## Notes for stage d7b
 
@@ -126,3 +132,293 @@ The d7 entry of "Build stages" in `docs/specs/WORLD_PHASE_D.md` gained an as-bui
 - Check both carry modes in the tiny and default worlds (WM.126, WM.150): count the carrying pair fluents by mode and the carried changes in the statistics episodes, over seeds 1 to 5, and report the numbers for Jon without changing `conditional_share`.
 - Regenerate every run, record every identity, report the corpus statistics against `pre-d7` through the snapshot, time `define` and `generate` on tiny and default against `pre-d7`, regenerate the fixtures of the tiny world (`make-fixtures data/world/tiny.yaml`), rewrite the snapshot and the guides' figures, and update the spec's "Until stage d7 ..." sentence, the guides, and `CLAUDE.md`.
 - The tests that build `tiny_full` with overrides (`tests/world/test_world_space.py::_world` and its users) become tests of `tiny`; the ones that need a general acyclic pair fluent keep their override.
+
+## Stage d7b (December 26, 2026): the settings into the tiny and default worlds
+
+Built on `world-d7b` from main at `f4bb908` (stage d7a merged), after logging Jon's rulings WM.162 to WM.166 on stage d7a's five questions (above, under each question). The engineering choices are WM.E508 to WM.E526 in `docs/DECISIONS.md`. The record stays in this file, since the stage's notes and the questions it answers are here.
+
+### What was read
+
+`CLAUDE.md`; the d7 entry of `docs/specs/WORLD_PHASE_D.md` and its "Configuration" section; this file ("Notes for stage d7b", the open questions, and the sections of stage d7a); WM.63, WM.94, WM.126, WM.147, WM.150, WM.156, WM.157, and WM.161; `config.py`, `event_types.py`, `generate.py`, `statics.py`, `fluents.py`, `attachment.py`, `constraints.py`, `stats.py`, `figures.py`, and the tests that built `tiny_full` and `default_full`.
+
+### What was built
+
+- **The settings (WM.161, WM.162, WM.E508 to WM.E510).** Every phase (d) setting of `tiny_full.yaml` and `default_full.yaml` moved into `tiny.yaml` and `default.yaml`, with a comment on each, and into the code's defaults; the parts of `tiny_relations_full.yaml` and `relations_full.yaml` into `tiny_relations.yaml` and `relations.yaml`; the four `_full` files are removed, with their mentions in `CLAUDE.md`, the guides, the specification, `figures.py`, and the tests (the mentions in the proposal files and the decisions log stay, as history). The parts quotas' defaults are conditional on the taxonomy and the pair fluents, so that a world without either needs no setting to turn them off. The example worlds of the earlier stages write the values of before out. `tiny_carry.yaml` and `tiny_assembly.yaml` stay.
+- **The quota `chain_rules` (WM.163, WM.E511).** `_Dynamics.apply_chain_quota`, after the `SAME` and adjacency quotas: `pair_fluents.chain_rules` two-place leaves get a chain literal on an acyclic pair fluent between entities from `world:acyclic:chain_rules`, kept through the fix-ups and the redraws; the shortfall is recorded, and is the whole quota in a world without an acyclic pair fluent between entities. Default 1; 1 in the tiny and default worlds; 0 in the example worlds.
+- **One notion of achievability (WM.164, WM.E512).** `_Dynamics.draw_achievable`: the first drawn preconditions and conditions read the reachability analysis's derived values too, as the quotas, the explicit preconditions, and the redraws have since WM.147.
+- **The baselines (WM.E513).** `BASELINE_NAMES` is `tiny` and `default`; `parts_off` and `phase_d_off` swap the taxonomy for a parts-less copy; `chain_rules_off` is new.
+- **Four fix-ups found by the tests on the new worlds (WM.E514 to WM.E518).** A dead input of a rule is never a replacement's slot; the attachment quota refuses an effect whose compiled literal fixes a pair a kept effect writes; the density of every event type's relation is measured again after a requirement redraw (statistics only); `fix_empty_effects` reads the compiled literals of the draft's adds, and `redraw_preconditions` adds an inherited pair literal back only where it makes no own pair effect empty; and the readers of `computed_share` default to the dataclass's 0.1. None moved a shipped identity.
+- **The corpus guide's example `renderings` (WM.E519).** Chosen by a tiered property, since the tiny corpus of this stage has no narrative event sentence whose subject carries an event relative clause at its seed.
+- **The truth oracle and the corpus's readers on the new tiny world (WM.E521, WM.E522).** The oracle's causal check skips the compiled endings and carry effects and treats a computed literal in a condition as a pair literal (no statement); its fixed test decides a count threshold's part by the held values (free) or a guarded fixed test (determined), where it recursed without end on a restriction that read a count threshold; the corpus's local fixed test passes the category's counts to the taxonomy's `compute`.
+- **The corpus tests of moves and pairs on the chain example's world (WM.E523, WM.E524).** The tiny world of this stage rarely moves at seed 1 (open question 6), so the six tests of what the location, pair, and place sentences and items must be run on `tiny_chain`, which joins the corpus tests' worlds; the tests that assumed the tiny world's content (a conditional statement, a condition-change item, a threshold rule in the heavy world, a law-like class set, an object-change event set, a move in the generated fixtures) read the property from the run or the world instead.
+- **The oracle's part properties (WM.E525).** The oracle held a free part property's gated generative value where the roles file marks its raw bit as defining, and so called a rule's output fixed where the taxonomy's and the corpus's tests call it open; it holds the property only where the defining file gives it a value, which is where the gated value is fixed.
+- **The slow tier on the default world (WM.E526).** The tests of the default world's content read the property from the world or the run: the part properties among the rules, the reachable derived values in the conditions (WM.164), the threshold rule with the form-2 replacement off (open question 7), the links' compiled endings, the phase (d) settings in the pair-dynamics-off world, the acts only where the world has one, `event_role_possible` among the sets the default run may leave unfilled, and the comparisons over the class sets together.
+- **The tests (WM.E520).** `tests/world/test_world_chains.py`: the quota's properties (five tests: the literal, its pair fluent, its record, and its statistics; the quota's own stream part, under which the world with the quota at 0 differs by the quota's literals alone; the literal kept through `redraw_preconditions`; the shortfall in a world without an acyclic pair fluent and above the candidates; the configuration's checks and the defaults of every world file); `tests/world/test_world_derived_achievable.py`: WM.164 on the tiny and (slow) default worlds, every drawn Boolean literal naming a value the effects produce, an entity starts with, or the analysis finds; the suites of stages d2 to d7a on the tiny world in place of the tiny full world, with the settings they need written off; the taxonomy-matrix, sorts, relation-file, parts, and location tests on a taxonomy with parts and a world that carries.
+
+### The reference runs
+
+| Run | Identity at `pre-d7` | Identity on the branch | Note |
+| --- | --- | --- | --- |
+| `tiny` | `0f2964479c4d` | `587098c5486c` | Every phase (d) setting on: the taxonomy's 2 rich kinds of part, the attachment `PAIRFL.2` (asymmetric, functional, acyclic, carrying always, scoped by `LINK.1`) beside the symmetric `PAIRFL.1` and the location fluent `PAIRFL.3`, two coordinates and the adjacency, the quota `chain_rules` on `EVENTTYPE2.1.1`. With every phase (d) setting off: `0f2964479c4d`, the world of `pre-d7` (the baseline `phase_d_off`). |
+| `default` | `cb5ae5a41235` | `19c8ea7f8f0a` | Every phase (d) setting on. With every phase (d) setting off: `6956717a53dc`, which differs from `pre-d7`'s world by WM.164 alone (WM.E512). |
+| `tiny_pairs` | `ca2076661fc8` | `e0dc987675ff` | The taxonomy's parts (the entities table); the dynamics unchanged (WM.E510). |
+| `tiny_place_chain` | `1217a425d95f` | `b401b654772b` | The same. |
+| `tiny_carry` | `e3b70c8e4e17` | `5f67909b8e19` | The same. |
+| `tiny_assembly` | `1fdbff81d3fc` | `61ba3d6dba8a` | The same. |
+| `tiny_chain` | `ff0a92ba4271` | `bc293d2ffcc0` | The same; not in the snapshot. |
+| `tiny_full`, `default_full` | `46937ce2cf8e`, `185e816e4702` | removed | Their settings live in `tiny.yaml` and `default.yaml`. |
+
+The snapshot (`tests/figures/snapshot.yaml`) was rewritten: the worlds `tiny_full` and `default_full` and their baselines are gone, the baseline `chain_rules_off` is new (tiny `46937ce2cf8e`, the world of stage d7a's `tiny_full`, since the quota is the one change between them; default `430b33ab2351`), every baseline of the tiny and default worlds moved with the worlds, and every world and corpus figure of the two moved. The figures module fills every constraint family into a world's figures, 0 where the run drew none (the default world of this stage drew no key-lock constraint among its 12, where the world of `pre-d7` drew 1), so that the guide's figure of a family is 0 rather than missing; until then the command failed on the new default world.
+
+### The corpora against `pre-d7`
+
+Through the snapshot, against the tag `pre-d7` (the same code for the corpus; the worlds differ by the phase (d) settings):
+
+| Figure | `tiny`, `pre-d7` | `tiny`, d7b | `default`, `pre-d7` | `default`, d7b |
+| --- | --- | --- | --- | --- |
+| Documents | 20 | 20 | 10,000 | 10,000 |
+| Sentences | 197 | 197 | 100,107 | 100,481 |
+| Tokens | 1,043 | 973 | 499,852 | 480,391 |
+| Scenes | 17 | 18 | 10,091 | 10,074 |
+| Events in the scenes | 135 | 144 | 83,413 | 83,079 |
+| Lexemes (content) | 79 (60) | 79 (60) | 257 (238) | 258 (239) |
+| Sentences by level: class, instance, event, state, change, able_now | 125, 7, 39, 5, 16, 5 | 115, 9, 49, 4, 17, 3 | 49,183, 6,578, 29,871, 4,270, 7,468, 2,737 | 49,257, 6,171, 29,327, 3,915, 9,136, 2,675 |
+| Test sets, pairs, items | 56, 633, 1,266 | 56, 650, 1,300 | 56, 18,968, 37,936 | 56, 18,236, 36,472 |
+| Seen share of the true items: least, greatest | 0.05 (`instance_role`), 1.0 | 0.0 (`instance_role`), 1.0 | 0.012 (`instance_role`), 1.0 | 0.01 (`instance_role`), 1.0 |
+
+What moved a lot, and why:
+
+- **Pairs hold far less often in the default world.** Two of its four pair fluents between entities are scoped to the location fluent (`LINK.1` on `PAIRFL.2`, `LINK.2` on the attachment `PAIRFL.4`), so a pair holds only between entities at the same place and every move ends the mover's pairs: `PAIRFL.2` starts with 1,804 pairs against 16,288 at `pre-d7`, and `PAIRFL.4`, now asymmetric, functional, and the attachment, with 56 against 15,929. So the pair state items fell from 1,197 to 102 and the pair state sentences from 957 to 688, and the test sets that swap the roles of a pair state item have 1 pair each where `state_role_unchanged` had 500 and `state_role_changed` 21. The pair changes fell from 8,860 to 6,771, with 42 scope endings among them.
+- **The default world's four place event types are all moves.** The move-or-act draw gave 4 moves and 0 acts at this seed under the settings (as stage d7a's `default_full` had), where `pre-d7`'s default world had 3 moves and 1 act; so the act sentences fell from 595 to 0. The moves need a neighbor since every move has the adjacency literal, so the object-changed event items are oftener blocked (`event_object_blocked` 54 to 328, `event_object_possible` 500 to 173) and the blocked move sentences rose from 225 to 569.
+- **The results and changes rose.** The result sentences rose from 7,468 to 9,136 (the change level), with the endings and the carried changes among the results, and the numeric change sentences from 1,933 to 2,441.
+- **The law-like causal sets grew** (`causal_effect_event_lawlike` 73 to 123, `causal_precondition_event_lawlike` 83 to 141, `causal_precondition_predicate_lawlike` 17 to 50, `class_predicate_lawlike` 323 to 433), since the world has more precondition literals of more kinds (20 against 18; `with`, `chain`, and `partners` among them) and the derived rules read computed facts.
+- **The tiny corpus** has the same 20 documents and 197 sentences with 70 fewer tokens: its scenes have 144 events against 135, more event sentences and fewer class sentences, and the small test sets moved by a few pairs each; `event_role_possible` has 0 pairs (8 before) and `event_role_impossible` 20 (6 before), since the two-place event types of the tiny world now need `SAME` on the location fluent and the chain literal, which the role swap breaks. The comparisons of the default corpus fell (pole modifiers 3,723 to 2,802; comparative descriptions 1,219 to 930), because the place descriptions, which take the place poles, are fewer (305 to 171) with the acts gone.
+
+### Both carry modes in the tiny and default worlds (WM.126, WM.150)
+
+Counted over seeds 1 to 5 of each world, from `world_stats.yaml` (`carry` and `episodes.carried_changes_per_move`), with `conditional_share` left at 0.25:
+
+| World | Seed | Identity | Carrying always | Carrying conditionally | Candidates for the conditional draw | Carried changes per move |
+| --- | --- | --- | --- | --- | --- | --- |
+| `tiny` | 1 | `587098c5486c` | 1 (the attachment `PAIRFL.2`) | 0 | 0 | 0.0248 |
+| `tiny` | 2 | — | 1 (the attachment `PAIRFL.1`) | 0 | 1 (drew `never`) | 0 |
+| `tiny` | 3 | — | 1 (the attachment `PAIRFL.1`) | 0 | 0 | 0 |
+| `tiny` | 4 | — | 1 (the attachment `PAIRFL.2`) | 0 | 0 | 0 |
+| `tiny` | 5 | — | 1 (the attachment `PAIRFL.1`) | 0 | 0 | 0 |
+| `default` | 1 | `19c8ea7f8f0a` | 1 (the attachment `PAIRFL.4`) | 0 | 0 | 0 |
+| `default` | 2 | `df59a12a78b2` | 1 (the attachment `PAIRFL.2`) | 1 (`PAIRFL.4`, the carrier first, under `carrier.NUMFL.2 <= 0.25`) | 3 | 0 |
+| `default` | 3 | `e91adbbae558` | 1 (the attachment `PAIRFL.1`) | 0 | 0 | 0 |
+| `default` | 4 | `a4d5dc71b013` | 1 (the attachment `PAIRFL.4`) | 0 | 0 | 0.0038 |
+| `default` | 5 | `6b7d6ac1eb0a` | 1 (the attachment `PAIRFL.3`) | 0 | 1 | 0 |
+
+Every world carries always through its attachment, which the quota sets. The conditional mode is rare: the tiny world has two pair fluents between entities, one of which the attachment takes, and the other is symmetric at four seeds of five (a symmetric pair fluent cannot carry); the default world's candidates (scoped pair fluents between entities that are not symmetric, the attachment aside) number 0 to 3 a seed, and the one conditional carrier is at seed 2. Carried changes are rare in the statistics episodes at both scales (0 at eight seeds of ten), because the attachment holds at its initial rate under its scope and few attaches occur before a move of the host. The quota `chain_rules` placed its literal at every seed of both worlds (`chain_rules_added` 1, `chain_rules_short` 0): every world has an acyclic pair fluent, the attachment, which carries and so is acyclic (WM.120, stage d6). The numbers are reported for Jon without a change to `conditional_share` (open question 2).
+
+### Run times
+
+Timed on December 26, 2026, on the same machine in the same hour, with nothing else running; the `pre-d7` column is the tag's code in a worktree, on the worlds and corpora of before:
+
+| Run | `pre-d7` | d7b | Growth |
+| --- | --- | --- | --- |
+| `world define data/world/tiny.yaml` | 2.4 s | 4.6 s | +92%, flagged |
+| `world define data/world/default.yaml` | 11.3 s | 25.4 s | +125%, flagged |
+| `corpus generate data/corpus/tiny.yaml` | 2.7 s | 5.3 s | +96%, flagged |
+| `corpus generate data/corpus/default.yaml` | 183.2 s | 266.7 s | +46% |
+
+The growth is the phase (d) features themselves, which the held-apart full worlds already paid (stage d7a timed `default_full` at 24.5 s and `tiny_full` at 4.4 s): the reachability analysis by individual (`analysis.reachability: individual`, a measurement Jon asked for in WM.111), the links and the carrying in every step of the statistics episodes, the adjacency, and the parts of the taxonomy. The corpus's growth is the world's definition (about 14 s of the 84 s) and the scenes' histories with the endings, the carrying, and the adjacency, with the oracle's checks over them. No step was made cheaper by changing what it produces (CLAUDE.md, "Record the run times"); a study that needs the time back can set `analysis.reachability: symbol`, which leaves the identity as it is. The example worlds define in 2.1 to 2.5 s each; the tiny word forms with audio took 6.6 s and the rendering 0.4 s.
+
+### Test results
+
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and `cargo test --workspace --all-features`: clean (the Rust engine is untouched).
+- `ruff check python tests` and `ruff format --check python tests`: clean, 233 files.
+- The fast tier (`pytest -n auto`): 6 minutes 33 seconds for 2,500 tests, 2,497 passed and 3 skipped with a stated reason (4 minutes 44 seconds on December 25, 2026, stage d7a, for 2,537 tests). The tiny world that many tests build carries every phase (d) feature and takes 4.6 s to define in place of 2.2 s, and the 37 tests of the removed `tiny_full` world are gone.
+- The slow tier (`pytest --slow -n auto`): 13 minutes 53 seconds for 385 tests, 3 of them skipped with a stated reason (10 minutes 17 seconds on December 25, 2026, stage d7a, for 403 tests); the default world's run grew with its phase (d) features (25 s to define in place of 11 s).
+- Both tiers at once (`pytest --all -n auto`), the final run on the committed code: 20 minutes 47 seconds, 2,885 tests, 2,879 passed and 6 skipped with a stated reason, none failed.
+- `python -m semantic_world.world check-fixtures`: 67 fixtures passed the runtime and the brute-force evaluator.
+- `python -m semantic_world.figures guides --check`: nothing would move.
+
+The first runs of the tiers on the branch found what WM.E521 to WM.E526 fix: the fast tier failed 33 tests on the new tiny world (the oracle on endings, carry effects, and computed condition literals; its count-part fixed test recursing; the corpus's local fixed test without counts; and tests that assumed the tiny world's moves, pairs, conditional statements, threshold rule, and law-like sets), and the slow tier 12 on the default world (the oracle holding a part property's gated value, which judged a law-like false item true; and tests that assumed the default world's acts, threshold rule, filled event-role set, present condition values, drawn deletes alone, and the pair dynamics of phase (c) alone). One of the 12 was a finding about the world rather than the test (open question 7, the threshold rule); the rest were tests pinning content, replaced by properties, and the two oracle bugs.
+
+### Acceptance
+
+The d7 entry's acceptance clauses, now on the tiny and default worlds:
+
+- The oracle's replay agrees with `history.replay` at every time point of every scene of the tiny and default corpora: `test_the_oracles_replay_agrees_with_history_replay_at_every_time_point` on `tiny` (and `tiny_carry` and `tiny_assembly`), and the phase (c) test on `tiny` and (slow) `default`, both worlds now with the attachment's carrying, the links' endings, the adjacency, the chain literal, and the counts.
+- Every sentence is true by the oracle and every false item false, on the real worlds: the truth tests of `test_corpus_documents.py` and `test_corpus_testsets.py` on `tiny`, with `tiny_carry` and `tiny_assembly`.
+- No sentence names a new symbol: `test_no_sentence_or_item_names_a_new_symbol` on the tiny world; the corpus of this stage says nothing about parts, counts, links, carrying, coordinates, or chains (stages d8 to d11).
+- Turning every phase (d) setting off reproduces the pre-d7 tiny world exactly (`phase_d_off`, `0f2964479c4d`), tested against the snapshot by `tests/world/test_world_off_settings.py` and `test_world_computed.py`; the default world differs by WM.164 alone (WM.E512).
+- WM.163: the quota's tests above; WM.164: `test_one_notion_of_achievability_holds_for_every_drawn_literal`.
+- The full check list: below.
+
+### Specification edits
+
+The "Until stage d7 ..." sentence of `docs/specs/WORLD_PHASE_D.md` was rewritten to say where the settings live since stage d7b, and the d7 entry of "Build stages" gained the as-built note for d7b; nothing else in the specification changed.
+
+### Documents changed
+
+- `docs/specs/WORLD_PHASE_D.md`: the "Until stage d7" sentence and the d7 entry's as-built note for d7b.
+- `docs/DECISIONS.md`: WM.162 to WM.166 (Jon's rulings), and WM.E508 to WM.E520.
+- `docs/guides/WORLD.md`: the configurations table without the `_full` files; the settings table's defaults; the paragraph on the phase (d) features of the default world, with its figures from `world_stats.yaml`; the fixture count; the recipes; the run times.
+- `docs/guides/TAXONOMY.md`: the relations configurations with their parts.
+- `docs/guides/CORPUS.md`: the run times, the example `renderings` and its prose, and the figures between the markers.
+- `docs/guides/README.md`: the run times of the full chain.
+- `CLAUDE.md`: item 11 (stage d7b built), the command lines without the `_full` files, and the fast tier's time.
+- `data/world/tiny.yaml` and `default.yaml`, `data/taxonomy/tiny_relations.yaml` and `relations.yaml`: the settings, with comments; `data/world/tiny_full.yaml`, `default_full.yaml`, `data/taxonomy/tiny_relations_full.yaml`, and `relations_full.yaml`: removed; the example worlds: the values of before written out.
+- `tests/fixtures/world/`: the tiny fixtures regenerated, the `tiny_full` fixtures removed, the README updated; `tests/figures/snapshot.yaml` rewritten.
+- `tests/corpus/truth_oracle.py`, `corpus_support.py`, `conftest.py`, and the corpus test files named in WM.E521 to WM.E524; `python/semantic_world/corpus/world.py` (the local fixed test's counts); `python/semantic_world/figures.py` (every constraint family in the figures).
+- This file: the rulings under stage d7a's questions, and this section.
+
+### Open questions for Jon
+
+1. **The default world with every phase (d) setting off is not `pre-d7`'s world.** WM.164 (one notion of achievability) has no setting, as WM.141's requirement redraw has none (WM.151), so the baseline `phase_d_off` of the default world is `6956717a53dc`, not `cb5ae5a41235`; the tiny world's is `pre-d7`'s. Options: (A) accept, as built, as WM.151 accepted the requirement redraw; (B) a setting that keeps the first draws at the start values, for the identity tests. Recommendation: A. **Jon's ruling (WM.167, December 26, 2026): A, accepted.** The baseline differs from `pre-d7` by WM.164 alone.
+2. **Carrying is rare in both worlds (WM.126, WM.150).** The table above: every world carries always through its attachment, one conditional carrier at seed 2 of the default world, and carried changes at two seeds of ten. Options: (A) accept, as the settings stand; (B) raise `carry.conditional_share` (0.25) so that a conditional carrier is likelier where a candidate exists, which changes nothing where none does; (C) raise the attachment's initial rate or the weight of the attaches, so that more components ride along; (D) a quota of one conditional carrier when a candidate exists, in the pattern of the other quotas. Recommendation: Jon decides; the stage changed nothing, as the brief asked. **Jon's ruling (WM.168, December 26, 2026): C and D, measured.** A quota of one conditional carrier wherever a candidate exists (`pair_fluents.carry.conditional_rules`, from its own stream part), and a higher initial rate for the attachment pair fluent (`parts.attachment_rate`), both chosen by measurement so that carried changes occur in the default world's statistics episodes at every seed from 1 to 5; built in the follow-up below.
+3. **The tiny world's only acyclic pair fluent is the attachment.** Its other pair fluent between entities is symmetric at seed 1, so the chain literal of the quota and every chain the corpus will state (stage d11) are chains of attachment in the tiny world. Options: (A) accept; (B) `pair_fluents.count` 3 in the tiny world, so that a general acyclic pair fluent is likelier. Recommendation: A for now; stage d11 can revisit. **Jon's ruling (WM.169, December 26, 2026): A, accepted for now;** stage d11 can revisit.
+4. **The compiled acyclic literal implies the profile literal.** An add of `A(u, v)` on an asymmetric acyclic pair fluent compiles both `NOT A(v, u)` (the profile) and `NOT CHAIN.A(v, u)` (acyclicity), and the second implies the first, which the acceptance test's rule that no literal of a precondition implies another now exempts (WM.E520). Options: (A) accept; (B) drop the profile literal when the chain literal is compiled, since the chain fact's value implies it. Recommendation: A; the two literals name different facts, and the runtime's check reads both. **Jon's ruling (WM.170, December 26, 2026): A, accepted.**
+5. **The corpus guide's example `renderings` is tiered (WM.E519).** The tiny corpus at seed 1 has no narrative event sentence whose definite subject carries an event relative clause (seeds 2 to 5 have several), so the example falls back to a subject with two or more modifiers, and the guide's prose describes both forms. Options: (A) accept; (B) change the tiny corpus's seed so that the example of before is shown. Recommendation: A, since a seed chosen for one example is a figure typed by hand in another form. **Jon's ruling (WM.171, December 26, 2026): A, accepted:** no seed is chosen for one example.
+6. **The tiny world rarely moves at seed 1 (WM.E523).** Its two drawn moves are legal for no binding at `TIME.1` and make 1.5 percent of the events of its statistics episodes, against 15 percent for the world of `pre-d7`, and its two pair fluents between entities hold for few pairs (one has no initial pair, the other is the attachment, scoped to its place), so the shipped tiny corpus states no location, pair, or `SAME` and one move. The adjacency is not the main cause: with `adjacent_share` 0.5 or 0 the move share is 1.8 percent, with the vertical share and quota at 0 it is 6.3 percent, and the rest is the fluent literals and the requirements the two moves drew. The corpus tests of what moves and pairs give run on the chain example's world since this stage. Options: (A) accept: the tiny world is a test world, the default world's moves are 7.6 percent of its events, and the tests have a lively world; (B) a tiny seed or a setting (`place_event_types.count` 3, or a lower `vertical_share`) under which the tiny world's moves are legal more often, which moves its identity once more; (C) a floor on the move share in the statistics episodes, as a check that draws a move's literals again, which is a world rule and a design question. Recommendation: A for this stage, B at the start of stage d8 if Jon wants the tiny corpus to show places, since d8 moves the tiny identity anyway. **Jon's ruling (WM.172, December 26, 2026): B, now.** Settings of the tiny world chosen by measurement, so that the shipped tiny corpus states locations, pairs, and `SAME` again, before stage d7b is merged; built in the follow-up below.
+7. **The default world has no derived fluent over a numeric threshold (WM.E526).** The form-2 replacement of a rule input (WM.109) at `pair_fluents.with_share` 1 took the threshold input of every derived rule of the default world at seed 1, so the pattern of "hungry" as `NUMFL.1 > 0.75` (Jon's ruling 4 on stage b2, which set `numeric_fluents.rule_weight` to 21 for it) is gone from the shipped world: `rules_reading_a_threshold` is 0 (it was 0 in stage d7a's `default_full` too). With the replacement off the default world draws the threshold rule again, which the test now checks. The default world also drew four moves and no act among its place event types at seed 1 (one chance in sixteen at `move_share` 0.5), so the shipped default corpus has no act sentence. Options for the thresholds: (A) accept, since a study that wants the pattern sets `with_share` lower; (B) the replacement spares a rule's threshold input, taking a feature input or a fact input instead, so that both patterns stay; (C) `with_share` 0.5 in the default world. Recommendation: B, as a change of the draw's pool that keeps WM.109's share and Jon's ruling on stage b2 together, at the start of stage d8, which moves the default identity anyway; the acts are a draw outcome to accept, or a second seed to look at then. **Jon's ruling (WM.173, December 26, 2026): B, with an act quota.** The form-2 replacement spares a rule's numeric threshold input, and a quota `place_event_types.act_rules` (default 1) guarantees an act, from a stream part of its own; built in the follow-up below.
+
+## Stage d7b follow-up (December 26, 2026): Jon's rulings WM.167 to WM.173
+
+Built on `world-d7b` on top of the stage's commit `f00cee7`, after logging Jon's rulings on the seven open questions (above, under each question, and WM.167 to WM.173 in `docs/DECISIONS.md`). Questions 1, 3, 4, and 5 are accepted as built. The engineering choices are WM.E527 to WM.E533.
+
+### What was built
+
+- **The threshold input spared (WM.173 (1), WM.E530).** `fluents.rule_slots` is the one place that names a rule's replaceable inputs: an input that is a variable of the expression, not the kept input, not a form-2 literal under the quota rule, and since this follow-up not a numeric threshold input. The form-2 replacement of WM.109 and the arrangement quota's slots read it. `computed.rule_replacements.threshold_spared` counts the rules whose threshold input the draw could have taken and passed over. The default world at seed 1 keeps its threshold rule (`rules_reading_a_threshold` 1, where stage d7b had 0); seeds 4 and 5 keep theirs; seeds 2 and 3 have none with the replacement off as well, since the draw made none, which the slow test `test_the_default_world_keeps_its_derived_fluents_over_a_numeric_threshold` reports by a skip at those seeds.
+- **The quota `place_event_types.act_rules` (WM.173 (2), WM.E527).** After the move-or-act draws: where the acts (an event file's counted) are fewer than the quota, that many drawn moves, chosen uniformly without replacement from the part `world:place_dynamics:act_rules`, have their dynamics drawn again as acts; the shortfall is recorded. Default 1; 1 in `tiny.yaml` and `default.yaml`; 0 in the example worlds. The default world at seed 1 had drawn four moves: the quota made `PLACEEVENTTYPE.1` an act (3 moves, 1 act), and the default corpus states acts again (`act_share` 0.022 in its scenes, 0 at stage d7b). The tiny world at seed 1 had drawn two moves: the quota made `PLACEEVENTTYPE.2` an act, and the one move is legal often enough for the tiny corpus to state locations, pairs, and `SAME` (below, question 6).
+- **The quota `pair_fluents.carry.conditional_rules` (WM.168 (1), WM.E528).** Inside `draw_carry_modes`, after the share's draws: where fewer pair fluents carry conditionally than the quota (an event file's counted), that many candidates (scoped, between entities, not symmetric, not carrying, no entry) are chosen uniformly without replacement from the part `world:carry:conditional_rules` and carry conditionally, the carrier drawn from the same part where the profile fixes neither side or both, the condition drawn with the share's; the shortfall is recorded only where a candidate exists. Default 1; 1 in both worlds; 0 in the example worlds. It made the one conditional carrier of the default world at seed 5 (`PAIRFL.1`, the carrier second, under `NOT carried.PART.18`) and of the tiny world at seed 2 (`PAIRFL.2`, under `NOT carrier.PROPERTY.1`); seeds 1 and 3 of the default world and seeds 1, 3, 4, and 5 of the tiny world have no candidate, since the attachment took the one pair fluent between entities that is scoped and not symmetric.
+- **The attachment's rate `parts.attachment_rate` (WM.168 (2), WM.E529).** Inside `draw_attachment`, the drawn attachment pair fluent's `initial_rate` becomes the setting's value (`parts.attachment.draws.rate_set` records whether it changed); an attachment an event file gives keeps the file's rate; null keeps the drawn rate. The parser's default is the code's 0.6 with the attachment quota above 0 and null without. The value was chosen by measurement (the table below): 0.6 in the default world, the smallest rate of the grid at which four seeds carry, and 0.5 in the tiny world (question 6).
+- **The off settings (WM.E531).** `act_rules_off` is a new baseline; `carry_off` and `phase_d_off` turn the quota `conditional_rules` off with the share, `phase_d_off` turns `act_rules` off too, and the attachment's rate goes off with the attachment quota. With every phase (d) setting off the tiny world is still `pre-d7`'s world, `0f2964479c4d`, and the default world is still `6956717a53dc` (WM.167). The example worlds write `act_rules: 0` and `conditional_rules: 0` out and are byte-identical to stage d7b's.
+- **The tests.** `test_world_location_generation.py`: the act quota is a floor drawn from its own part (with the share at 0 it adds nothing, with the share at 1 it alone makes its number of acts, its shortfall is reported, a redrawn act has a drawn act's form, and it converts only the moves it chose), an act an event file gives counts toward it, and the tiny (fast) and default (slow) worlds have an act at seeds 1 to 5; `test_world_carry.py`: the carrier quota is a floor drawn from its own part (the main stream untouched, every candidate and the shortfall, the share's carriers and an explicit conditional entry counted, nothing without the quota's generator, no shortfall without a candidate) and holds in a world where a candidate exists (seeds 1 to 5 and 8 of the tiny world with three scoped pair fluents and the share at 0); `test_world_attachment.py`: the rate sets the drawn attachment's initial rate and nothing else, the file's attachment keeps its rate, and the configuration checks the value; `test_world_numeric.py`: the replacement spares a rule's threshold input on the tiny world with every rule drawn again, and the default world keeps its threshold rules at seeds 1 to 5 (slow, skipping where the draw made none); the tests of the move share's own stream, of the carry draw's statistics, and of the attachment draw's statistics read the new keys; `test_world_off_settings.py` checks the new baseline.
+- **The place drawer's check of a drawn condition (WM.E534).** `_condition_ok` in `place_dynamics.py` read a condition literal's own key against the precondition's fixed values; the final check `fixed_condition_problem` reads the derived values of `fixed_value_of` too, so an act's computed condition `VIA.PAIRFL.loc.R(agent, patient)`, whose read the act's location literal fixes (the agent's one place), passed the drawer and failed the world at `check_place_dynamics`. The drawer reads `fixed_value_of` now and draws such a literal again. Found when the quota `act_rules` made such an act in the worlds of two tests; no shipped world changes.
+- **Two findings in the slow tests (WM.E536).** At seed 1 of the default world the attaching event type `EVENTTYPE2.5.2` is legal in about a percent of the bindings and is never chosen in 1,000 statistics episodes at any rate from 0.5 up, so the episodes add no pair on an acyclic pair fluent, and `test_no_loop_forms_in_episodes_of_the_full_worlds` asserts the adds on `tiny` and `tiny_carry` alone, and on every world that some state holds such a pair (open question 5). The default corpus's state test sets hold no pair state item with the subject or the object changed, since the two pair fluents that can hold are scoped to the place and the moves end their pairs before a scene's final time; `test_the_test_sets_hold_pair_location_same_and_place_event_items` asserts those items on `tiny_chain`, whose pair fluents are not scoped (open question 6).
+- **The corpus tests back on the tiny world (WM.E533).** Of the six tests that stage d7b moved to `tiny_chain`, three are back on `tiny` (the descriptions and comparisons of places, and the blocked sentences); the result sentences (no result sentence of the tiny corpus states a place left), the initial states (none states a pair between entities), and the test sets (no possible object-changed event item) stay on `tiny_chain`.
+
+### The measurements
+
+**The attachment's rate (WM.168).** Carried changes per move in the statistics episodes of the default world, by the attachment's initial rate, seeds 1 to 5; the quota `conditional_rules` on throughout (the conditional carrier at seed 5 holds for no pair in the episodes, as the one at seed 2 did at stage d7b):
+
+| `parts.attachment_rate` | Seed 1 | Seed 2 | Seed 3 | Seed 4 | Seed 5 | Seeds with carried changes |
+| --- | --- | --- | --- | --- | --- | --- |
+| null (the drawn rates: 0.2 at seed 1, 0.05 at the others) | 0 | 0 | 0 | 0.0038 | 0 | 1 |
+| 0.2 | 0 | 0 | 0 | 0.0115 | 0.0058 | 2 |
+| 0.5 | 0 | 0.0068 | 0 | 0.0143 | 0.0089 | 3 |
+| **0.6** | 0.0057 | 0.0067 | 0 | 0.0143 | 0.0090 | 4 |
+| 0.75 | 0.0057 | 0.0068 | 0 | 0.0179 | 0.0060 | 4 |
+| 1.0 | 0.0192 | 0.0204 | 0.0909 | 0.0246 | 0.0150 | 5 |
+
+Why seeds 1 and 3 resist. At seed 1 with the rate 0.5, 521 moves happen in the 1,000 episodes (8,355 events), an attachment pair holds among the participants of 33 episodes (35 pairs: the scenes are 3 to 8 of 285 entities, so a component rarely has its host beside it), and no host holding a pair in its scene moves; at 0.6 and at 0.75 three do, at 1.0 five. At seed 3 the two moves are legal in a quarter of a percent of the events (22 moves in 8,250), so no rate below 1.0 carries, and 1.0 carries once (2 carried changes), with every entity a component. 0.6 is the smallest measured rate at which every seed whose moves are legal more often carries; 1.0 was not chosen, since it attaches every entity to a host, and seed 3's one carried move is noise (open question 1 below).
+
+**The carry table again (WM.126, WM.150, WM.168).** Over seeds 1 to 5, from `world_stats.yaml`, with `conditional_share` 0.25, `conditional_rules` 1, and the rates above:
+
+| World | Seed | Identity | Carrying always | Carrying conditionally | Candidates for the draw | By the quota | Carried changes per move |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `tiny` | 1 | `9c1cd5d796b3` | 1 (the attachment `PAIRFL.2`, 4 initial pairs) | 0 | 0 | 0 | 0 |
+| `tiny` | 2 | `7a307e66151a` | 1 (the attachment `PAIRFL.1`) | 1 (`PAIRFL.2`, the carrier second, under `NOT carrier.PROPERTY.1`) | 1 | 1 | 0 |
+| `tiny` | 3 | `286623987d8a` | 1 (the attachment `PAIRFL.1`) | 0 | 0 | 0 | 0 (the move is never legal) |
+| `tiny` | 4 | `65ad7bf40aad` | 1 (the attachment `PAIRFL.2`) | 0 | 0 | 0 | 0 (the move is never legal) |
+| `tiny` | 5 | `1a774e1ddc68` | 1 (the attachment `PAIRFL.1`) | 0 | 0 | 0 | 0 |
+| `default` | 1 | `c30ef0e524a5` | 1 (the attachment `PAIRFL.4`, 162 initial pairs) | 0 | 0 | 0 | 0.0057 |
+| `default` | 2 | `75a9269b5d74` | 1 (the attachment `PAIRFL.2`) | 1 (`PAIRFL.4`, the carrier first, under `carrier.NUMFL.2 <= 0.25`, by the share) | 3 | 0 | 0.0067 |
+| `default` | 3 | `21ddf5898d21` | 1 (the attachment `PAIRFL.1`) | 0 | 0 | 0 | 0 (23 moves in 8,250 events) |
+| `default` | 4 | `fbd32d09b2ba` | 1 (the attachment `PAIRFL.4`) | 0 | 0 | 0 | 0.0143 |
+| `default` | 5 | `f3db9e5a773d` | 1 (the attachment `PAIRFL.3`) | 1 (`PAIRFL.1`, the carrier second, under `NOT carried.PART.18`) | 1 | 1 | 0.0090 |
+
+The tiny world carries nothing in its statistics episodes at the rate 0.5 (stage d7b's tiny world carried 0.0248 changes per move at seed 1, at its drawn rate 0.2 with two moves): its 12 entities make 4 attachment pairs, and its one move is legal in 3 percent of the events. The carrying runtime is exercised by `tiny_carry` and `tiny_assembly` in the tests (open question 2).
+
+**The tiny world's settings (WM.172).** At seed 1, each setting on top of `tiny.yaml` with the quota `act_rules` 1; the move share is the statistics episodes' and the counts are the tiny corpus's sentences:
+
+| Setting | Move share | Location sentences | Pair states | Pair changes | `SAME` sentences | Tokens |
+| --- | --- | --- | --- | --- | --- | --- |
+| The rate 0.75 (the code's default while it was measured) | 0.026 | 1 | 1 | 0 | 0 | 912 |
+| The code's rate 0.6 | 0.025 | 2 | 2 | 1 | 1 | 931 |
+| **`parts.attachment_rate: 0.5`** | 0.032 | 2 | 2 | 1 | 1 | 929 |
+| The drawn rate 0.2 (null) | 0.039 | 2 | 2 | 1 | 1 | 928 |
+| `vertical_share` 0.1 or 0.0 | the same world: the quota `vertical_rules` makes the one move vertical whatever the share | | | | | |
+| `vertical_rules: 0`, rate 0.5 | 0.052 | 1 | 1 | 1 | 1 | 926 |
+| `place_event_types.count: 3`, rate 0.2 or 0.75 | 0.014 | 1 | 1 | 0 | 0 | 1,050 |
+| `place_event_types.count: 4`, rate 0.75 | 0.053 | 1 | 2 | 1 | 2 | 952 |
+
+Stage d7b's tiny corpus had none of the four kinds; `pre-d7`'s had 3 location sentences, 2 pair states, 2 pair changes, and no `SAME`. The quota `act_rules` of question 7 is what restored them: it made one of the two moves an act, and the remaining move is legal often enough. The attachment's rate decides the rest, since under `always` a component cannot move by itself: at 0.75 nearly every entity of the tiny world is a component. `tiny.yaml` sets `parts.attachment_rate: 0.5` and nothing else: the code's 0.6 was settled after the tiny world was measured, keeps all four kinds there too (one word more), and was not taken into the tiny world, whose rate is Jon's ruling WM.172's measured value; `vertical_share` is not a lever in the tiny world, a third place event type halves the move share, and a fourth needs more words than the tiny bank budget allows (WM.E532).
+
+**The thresholds (WM.173).** `rules_reading_a_threshold` of the default world, seeds 1 to 5, with the replacement on (`with_share` 1) and off: 1 and 1, 0 and 0, 0 and 0, 1 and 1, 1 and 1; `threshold_spared` 1 at seeds 1, 4, and 5. The attachment's rate changes none of this, and none of the never-legal event types of seeds 3 and 5 (which are never legal at every rate measured, the drawn rate included). The tiny world at seed 1: 1 and 1, spared 1.
+
+**The acts (WM.173).** Default seeds 1 to 5: 3 moves and 1 act (the quota added it), 1 and 3, 2 and 2, 1 and 3, 1 and 3; the tiny world: 1 move and 1 act at every seed, the quota adding it at seeds 1 and 3.
+
+### The reference runs
+
+| Run | Identity at `pre-d7` | Identity at stage d7b | Identity on the branch | Note |
+| --- | --- | --- | --- | --- |
+| `tiny` | `0f2964479c4d` | `587098c5486c` | `9c1cd5d796b3` | `PLACEEVENTTYPE.2` an act by the quota; the attachment `PAIRFL.2` at the rate 0.5. With every phase (d) setting off: `0f2964479c4d`, the world of `pre-d7`. |
+| `default` | `cb5ae5a41235` | `19c8ea7f8f0a` | `c30ef0e524a5` | `PLACEEVENTTYPE.1` an act by the quota; the attachment `PAIRFL.4` at the rate 0.6 (162 initial pairs); its threshold rule kept. With every phase (d) setting off: `6956717a53dc`, as at stage d7b. |
+| `tiny_pairs`, `tiny_place_chain`, `tiny_carry`, `tiny_assembly`, `tiny_chain` | | `e0dc987675ff`, `b401b654772b`, `5f67909b8e19`, `61ba3d6dba8a`, `bc293d2ffcc0` | the same | The quotas written out at 0; byte-identical. |
+
+The snapshot was rewritten: the baseline `act_rules_off` is new (tiny `4b320ebb9cdc`, default `193019397789`), `phase_d_off` is unchanged (tiny `0f2964479c4d`, default `6956717a53dc`), every other baseline of the two worlds moved with them (the new quotas and the rate are on in each), and every world and corpus figure of the two moved. The guides' figures were rewritten (110 figures in `CORPUS.md`, `README.md`, and `WORLD.md` at the rate 0.75, 28 more when the rate became 0.6). The tiny world's fixtures were regenerated.
+
+### The corpora against `pre-d7`
+
+| Figure | `tiny`, `pre-d7` | `tiny`, d7b | `tiny`, follow-up | `default`, `pre-d7` | `default`, d7b | `default`, follow-up |
+| --- | --- | --- | --- | --- | --- | --- |
+| Documents | 20 | 20 | 20 | 10,000 | 10,000 | 10,000 |
+| Sentences | 197 | 197 | 185 | 100,107 | 100,481 | 99,566 |
+| Tokens | 1,043 | 973 | 929 | 499,852 | 480,391 | 476,276 |
+| Scenes | 17 | 18 | 17 | 10,091 | 10,074 | 10,089 |
+| Events in the scenes | 135 | 144 | 131 | 83,413 | 83,079 | 83,150 |
+| Lexemes (content) | 79 (60) | 79 (60) | 79 (60) | 257 (238) | 258 (239) | 258 (239) |
+| Sentences by level: class, instance, event, state, change, able_now | 125, 7, 39, 5, 16, 5 | 115, 9, 49, 4, 17, 3 | 114, 7, 41, 7, 12, 4 | 49,183, 6,578, 29,871, 4,270, 7,468, 2,737 | 49,257, 6,171, 29,327, 3,915, 9,136, 2,675 | 49,236, 6,136, 28,723, 3,780, 9,072, 2,619 |
+| Test sets, pairs, items | 56, 633, 1,266 | 56, 650, 1,300 | 56, 652, 1,304 | 56, 18,968, 37,936 | 56, 18,236, 36,472 | 56, 18,366, 36,732 |
+| Location, pair-state, pair-change, and `SAME` sentences | 3, 2, 2, 0 | 0, 0, 0, 0 | 2, 2, 1, 1 | 1,701, 957, 1,404, 116 | 1,454, 688, 969, 95 | 1,267, 623, 834, 84 |
+| Move share, act share of the scenes' events | 0.126, 0 | 0.021, 0 | 0.061, 0.076 | 0.093, 0.026 | 0.076, 0 | 0.064, 0.023 |
+| Seen share of the true items: least, greatest | 0.05 (`instance_role`), 1.0 | 0.0 (`instance_role`), 1.0 | 0.0 (`instance_role`), 1.0 | 0.012 (`instance_role`), 1.0 | 0.01 (`instance_role`), 1.0 | 0.012 (`instance_role`), 1.0 |
+
+What moved: the acts are back in both corpora (the quota); the default corpus states fewer locations and pairs than at stage d7b, since one move of four became an act and the attachment at the rate 0.6 keeps more than half of the entities from moving by themselves; the tiny corpus states locations, pairs, and `SAME` again, with 12 fewer sentences and 44 fewer tokens, since its scenes have 131 events against 144.
+
+### Run times
+
+Timed on December 26, 2026, on the same machine in the same hour, with nothing else running; the `pre-d7` column is the tag's code in a worktree, on the worlds and corpora of before:
+
+| Run | `pre-d7` | Follow-up | Growth | Stage d7b, for comparison |
+| --- | --- | --- | --- | --- |
+| `world define data/world/tiny.yaml` | 1.9 s | 4.6 s | +142%, flagged | 4.6 s against 2.4 s |
+| `world define data/world/default.yaml` | 10.7 s | 23.2 s | +117%, flagged | 25.4 s against 11.3 s |
+| `corpus generate data/corpus/tiny.yaml` | 2.5 s | 5.1 s | +104%, flagged | 5.3 s against 2.7 s |
+| `corpus generate data/corpus/default.yaml` | 168.9 s | 236.9 s | +40% | 266.7 s against 183.2 s |
+
+The growth is stage d7b's, explained in its section above (the phase (d) features themselves, above all the reachability analysis by individual); the follow-up adds three quota draws and a rate, which take no measurable time, and the ratios are those of stage d7b within the hour's noise (the machine was faster in this hour by about a tenth on every run; the default runs were timed again after the rate became 0.6, the tiny runs at the rate 0.75's hour, since the tiny world did not change).
+
+### Test results
+
+The full check list, run on December 26, 2026, after the rate became 0.6:
+
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and `cargo test --workspace --all-features`: clean (no Rust file changed in the follow-up).
+- `ruff check python tests` and `ruff format --check python tests`: clean, 233 files.
+- `pytest -n auto` (the fast tier): 2,512 tests, 2,507 passed and 5 skipped with a stated reason, in 6 minutes 44 seconds; the skips are the space test's plain-move property at the five seeds of the tiny world, where the one move left by the act quota is vertical by the quota `vertical_rules`, so that no plain move is possible.
+- `pytest --slow -n auto` (the slow tier): 395 tests, 390 passed and 5 skipped with a stated reason, in 13 minutes 42 seconds; the skips are the threshold test at seeds 2 and 3 of the default world (no derived rule over a numeric threshold was drawn, open question 3) and the space test's plain-move property at seeds 2, 4, and 5 of the default world, where the one drawn move is vertical (by the quota `vertical_rules` at seeds 2 and 5, by the share at seed 4), so that no plain move is possible.
+- `python -m semantic_world.world check-fixtures`: every fixture passes on the Python runtime and the brute-force evaluator.
+- `python -m semantic_world.figures guides --check`: nothing would move.
+
+Before the rate changed, the first full run found two failures of slow tests on the default world (WM.E536) and nine of the fast tier, every one fixed above (the tests' hand worlds turn the new quotas off where a quota would break the property under test, the place drawer's check of WM.E534, the acceptance test's exclusion of WM.E535, and the expected dictionaries with the new settings).
+
+### Acceptance
+
+- Turning every phase (d) setting off still reproduces the `pre-d7` tiny world exactly (`phase_d_off`, `0f2964479c4d`), and the default world as WM.167 accepts (`6956717a53dc`, WM.164 alone); `test_world_off_settings.py` against the snapshot.
+- The stage d7 acceptance on the real tiny and default worlds: the oracle's replay agrees with `history.replay` at every time point of every scene (`test_the_oracles_replay_agrees_with_history_replay_at_every_time_point` on `tiny`, the phase (c) test on `tiny` and the slow `default`); every sentence true and every false item false (`test_corpus_documents.py`, `test_corpus_testsets.py`); no sentence names a new symbol (`test_no_sentence_or_item_names_a_new_symbol`).
+- WM.168: the quota's and the rate's tests above, and the carry table; WM.172: the tiny corpus's counts above (`stats.yaml`); WM.173: the threshold and act tests above.
+- Tests check properties, never counts: the quotas are tested as floors with their shortfalls, the threshold as kept inputs, the acts as present, and the seeds that cannot are reported by skips with the reason.
+
+### Documents changed
+
+- `docs/DECISIONS.md`: WM.167 to WM.173 (Jon's rulings) and WM.E527 to WM.E536.
+- `docs/specs/WORLD_PHASE_D.md`: the carrying bullet's defaults (the quota and the rate), a bullet "Acts guaranteed" under places in space, the configuration block, the off-settings bullet, and the note on stage d7b's follow-up, because the follow-up adds settings the specification lists.
+- `docs/guides/WORLD.md`: rows for `place_event_types.act_rules`, `pair_fluents.carry.conditional_rules`, and `parts.attachment_rate`, notes in the `with_share` row and the carrying bullet, and the rewritten figures.
+- `docs/guides/CORPUS.md` and `docs/guides/README.md`: the rewritten figures and run times.
+- `CLAUDE.md`: item 11's note on the follow-up and the run times.
+- This file: the rulings under each question and this section.
+
+### Open questions for Jon
+
+1. **Seed 3 of the default world never carries below the rate 1.0.** Its two moves are legal in a quarter of a percent of its statistics episodes' events (22 moves in 8,250), so no attachment rate below 1.0 gives a carried change there, and 1.0 (every entity a component) gives one carried move. The rate is 0.6, which carries at the other four seeds (0.75 carries at the same four, with more carried changes at seed 4 and fewer at seed 5). Options: (A) accept, as measured; (B) 1.0; (C) a lever outside the world's settings for stage d8 or later: the statistics episodes' participant draw bringing a component's host along (the thematic weights), or the attaching event types weighted in the episodes. Recommendation: A, with C considered when the corpus states carrying.
+2. **The tiny world carries nothing at the rate 0.5.** Stage d7b's tiny world carried 0.0248 changes per move at seed 1; at the rate 0.5 and with one move its 4 attachment pairs never ride along in 1,000 episodes (at 0.75 they would not either: the move share falls to 0.026 and the corpus loses `SAME`). The carrying runtime is tested on `tiny_carry` and `tiny_assembly`. Options: (A) accept; (B) a third pair fluent between entities in the tiny world (question 3 of stage d7b, which Jon deferred to stage d11). Recommendation: A.
+3. **Seeds 2 and 3 of the default world draw no derived rule over a numeric threshold,** with the replacement off as well: the draw of the derived rules made none, so the sparing has nothing to spare, and the slow test reports the two seeds by a skip. Options: (A) accept as a draw outcome (the shipped seed 1 has one); (B) a quota `numeric_fluents.threshold_rules` in the pattern of the others. Recommendation: A.
+4. **A category's drawn literal that a leaf's compiled literal implies.** At seed 18 of the tiny world the quota `conditional_rules` makes `PAIRFL.1` carry, so acyclic (WM.E487), and the category `EVENTTYPE2.1`'s drawn literal `NOT PAIRFL.1(agent, patient)` is implied in its leaf `EVENTTYPE2.1.1` by the compiled `NOT CHAIN.PAIRFL.1(agent, patient)` of the leaf's add, while it does its work in the category's other leaf. The generator checks a category's literals against the category's own effects and never against a leaf's compiled literals, so the literal stands, redundant in one leaf and not wrong. The acceptance test leaves such a pair out (WM.E535), as it leaves out the profile literal the acyclic literal implies (WM.170). Options: (A) accept: a redundant inherited literal costs nothing and the runtime reads both; (B) the generator checks every category literal against each leaf's compiled literals and draws the category's literal again when a leaf makes it redundant, which moves the identities of the worlds where it happens; (C) the leaf drops the inherited literal, which breaks the rule that a leaf keeps its category's literals. Recommendation: A.
+5. **The attaching event type never occurs at seed 1 of the default world.** `EVENTTYPE2.5.2` is legal in about a percent of the bindings (the component must be unattached, at the host's place, and the host's part slot free) and the uniform policy never picks it in 1,000 episodes, at the rate 0.6 as at 0.5 and 0.75; the detaching event types occur (8 percent of the events), so the attachment pairs only fall in the episodes and the chains there are the initial pairs'. At seeds 2 to 5 the attaching event types occur. Options: (A) accept, as a property of seed 1; (B) the statistics episodes' policy weighting the rarely legal event types, which changes every statistic; (C) a floor on the attaching event type's legality in the redraws of WM.141, which would move identities. Recommendation: A, since stage d8's corpus states attaching only where it happens, and the measurement of WM.168 counts carried changes, not attachments.
+6. **The default corpus's state test sets hold no pair state item with a referent changed.** The sets draw a pair predicate toward another referent of the scene that holds at the scene's final time; the default world's two pair fluents that can hold (`PAIRFL.2`, `PAIRFL.4`) are both scoped to the place, so every move of a partner ends the pair, and with 2,451 of 10,089 scenes starting with such a pair none of the 1,500 drawn items landed on one that survived (stage d7b's corpus had a few). The documents state 622 pair states, so the oracle and the lexicon are exercised; only the test sets lack the kind. Options: (A) accept as a draw outcome, with the test on `tiny_chain`; (B) the state sets stratified by predicate kind, so that a pair state item is drawn whenever the final state holds a pair, which changes the sets' composition; (C) `SAME.PAIRFL.5` counted as a pair kind in the sets (it is counted as `same` now). Recommendation: A for this follow-up, with B considered when a study needs pair items.

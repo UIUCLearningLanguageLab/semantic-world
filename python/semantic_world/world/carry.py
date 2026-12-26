@@ -82,6 +82,9 @@ WM.108): the entity event types read it directly, the place event types its part
 and the carry conditions its part ``carry``."""
 PLACES_PART = "places"
 CARRY_PART = "carry"
+CONDITIONAL_RULES_PART = "conditional_rules"
+"""The part of ``world:carry`` the quota ``conditional_rules`` draws from (the stage d7b
+follow-up, WM.168)."""
 MAX_TRIES = 100
 CARRY_ROLE_SORTS = dict.fromkeys(CARRY_ROLES, ENTITY_SORT)
 """The sorts of a carry condition's roles: two entities."""
@@ -321,6 +324,7 @@ def draw_carry_modes(
     rng: np.random.Generator,
     explicit: Mapping[str, Mapping[str, Any]] | None = None,
     explicit_source: str | None = None,
+    quota_rng: np.random.Generator | None = None,
 ) -> tuple[PairFluents, dict[str, int]]:
     """The pair fluents with their carry modes (WM.85): an event file's entries first
     (``explicit``: ``{label: {"mode", "carrier", "condition"}}``, checked against the profile
@@ -328,30 +332,69 @@ def draw_carry_modes(
     per scoped pair fluent between entities that is not symmetric and has no entry, in label
     order, conditional with probability ``conditional_share``; the carrier of a drawn
     conditional pair fluent by its profile, or drawn uniformly when the profile fixes neither
-    side or both, the profile then set to what the carrier needs. Returns the pair fluents and
-    the counts of the draws (``candidates``, ``conditional``, ``carriers_drawn``,
-    ``profiles_set``). With the share at 0 and no entry nothing is drawn, and the pair fluents
-    are returned as they are."""
-    stats = {"candidates": 0, "conditional": 0, "carriers_drawn": 0, "profiles_set": 0}
+    side or both, the profile then set to what the carrier needs. Then the quota
+    ``conditional_rules`` (the stage d7b follow-up, Jon's ruling WM.168) is a floor: where
+    fewer pair fluents than the quota carry conditionally (the file's counted), that many of
+    the candidates the share left (scoped, not symmetric, not carrying, no entry) get the mode,
+    chosen uniformly without replacement from ``quota_rng`` (the part
+    ``world:carry:conditional_rules``) in label order, the carrier drawn from the same part as
+    the share's is; nothing where no candidate exists. Returns the pair fluents and the counts
+    of the draws (``candidates``, ``conditional``, ``carriers_drawn``, ``profiles_set``,
+    ``conditional_rules_added``, and ``conditional_rules_short``, the quota's shortfall where a
+    candidate exists). With the share and the quota at 0 and no entry nothing is drawn, and the
+    pair fluents are returned as they are."""
+    stats = {
+        "candidates": 0,
+        "conditional": 0,
+        "carriers_drawn": 0,
+        "profiles_set": 0,
+        "conditional_rules_added": 0,
+        "conditional_rules_short": 0,
+    }
     explicit = dict(explicit or {})
     share = float(getattr(config, "conditional_share", 0.0))
-    if not explicit and share <= 0:
+    quota = int(getattr(config, "conditional_rules", 0)) if quota_rng is not None else 0
+    if not explicit and share <= 0 and quota <= 0:
         return pair_fluents, stats
     fluents = list(pair_fluents)
     changed = False
+
+    def candidate(fluent: PairFluent) -> bool:
+        return not (
+            fluent.label in explicit
+            or fluent.location
+            or fluent.symmetric
+            or fluent.carries
+            or scope_of(fluent.label, links) is None
+        )
+
+    def conditional(fluent: PairFluent, draw: np.random.Generator) -> PairFluent:
+        if fluent.functional and not fluent.backward_functional:
+            carrier = "second"
+        elif fluent.backward_functional and not fluent.functional:
+            carrier = "first"
+        else:
+            carrier = CARRIERS[int(draw.integers(2))]
+            stats["carriers_drawn"] += 1
+        functional = fluent.functional or carrier == "second"
+        backward = fluent.backward_functional or carrier == "first"
+        if functional != fluent.functional or backward != fluent.backward_functional:
+            stats["profiles_set"] += 1
+        return dataclasses.replace(
+            fluent,
+            functional=functional,
+            backward_functional=backward,
+            carry=CARRY_CONDITIONAL,
+            carrier=carrier,
+        )
+
     for k, fluent in enumerate(fluents):
         entry = explicit.get(fluent.label)
         if entry is not None:
             fluents[k] = _explicit_carry(fluent, entry, links, explicit_source or "<event file>")
             changed = True
             continue
-        if (
-            share <= 0
-            or fluent.location
-            or fluent.symmetric
-            or fluent.carries
-            or scope_of(fluent.label, links) is None
-        ):
+        if share <= 0 or not candidate(fluent):
             # a pair fluent that carries already is the attachment pair fluent (stage d5b),
             # which carries always: no draw
             continue
@@ -359,25 +402,25 @@ def draw_carry_modes(
         if rng.random() >= share:
             continue
         stats["conditional"] += 1
-        if fluent.functional and not fluent.backward_functional:
-            carrier = "second"
-        elif fluent.backward_functional and not fluent.functional:
-            carrier = "first"
-        else:
-            carrier = CARRIERS[int(rng.integers(2))]
-            stats["carriers_drawn"] += 1
-        functional = fluent.functional or carrier == "second"
-        backward = fluent.backward_functional or carrier == "first"
-        if functional != fluent.functional or backward != fluent.backward_functional:
-            stats["profiles_set"] += 1
-        fluents[k] = dataclasses.replace(
-            fluent,
-            functional=functional,
-            backward_functional=backward,
-            carry=CARRY_CONDITIONAL,
-            carrier=carrier,
-        )
+        fluents[k] = conditional(fluent, rng)
         changed = True
+    # the quota conditional_rules (the stage d7b follow-up, WM.168), from its own part
+    if quota > 0:
+        assert quota_rng is not None
+        have = sum(1 for f in fluents if f.carry == CARRY_CONDITIONAL)
+        remaining = [k for k, f in enumerate(fluents) if candidate(f)]
+        count = min(max(quota - have, 0), len(remaining))
+        if remaining:
+            stats["conditional_rules_short"] = max(quota - have - count, 0)
+        if count:
+            chosen = sorted(
+                int(i) for i in quota_rng.choice(len(remaining), size=count, replace=False)
+            )
+            for c in chosen:
+                k = remaining[c]
+                fluents[k] = conditional(fluents[k], quota_rng)
+                stats["conditional_rules_added"] += 1
+                changed = True
     if not changed:
         return pair_fluents, stats
     return PairFluents(tuple(fluents), pair_fluents.initial_pairs), stats
@@ -804,6 +847,7 @@ __all__ = [
     "direction_facts",
     "CARRY_STREAM",
     "COMPUTED_CONDITIONS_STREAM",
+    "CONDITIONAL_RULES_PART",
     "PLACES_PART",
     "carried_partners",
     "carry_candidates",

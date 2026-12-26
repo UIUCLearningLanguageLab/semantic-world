@@ -388,7 +388,7 @@ def test_constraint_expressions_parse_back_and_records_are_consistent() -> None:
         )
         for item in constraint.literals:
             if isinstance(item, RoleFeature):
-                assert item.feature.type in ("property", "part")
+                assert item.feature.type in ("property", "part", "part_property")
                 assert item.key == f"{item.role}.{item.feature.label}"
             elif isinstance(item, RoleThreshold):
                 assert item.threshold.threshold == round(item.threshold.threshold, 4)
@@ -562,7 +562,11 @@ def test_explicit_requirements_replace_the_own_constraint_and_keep_the_base_rela
     non-defining true features; the constraints of the features defining at an ancestor (the
     parent's base relation) stay (REL.10)."""
     chain = statics_of(load_config(DATA / "tiny_chain.yaml"))
-    sampled = define(load_config(DATA / "tiny.yaml")).statics
+    # the same world without the event file (tiny_chain.yaml writes the phase (d) settings
+    # of before stage d7b out, so tiny.yaml is no longer that world)
+    mapping = yaml.safe_load((DATA / "tiny_chain.yaml").read_text(encoding="utf-8"))
+    del mapping["event_types"]["event_file"]
+    sampled = define(config_from_mapping(mapping, source=str(DATA / "tiny_chain.yaml"))).statics
     relations = chain.relations
     assert relations.explicit == frozenset({"EVENTTYPE2.1.1", "EVENTTYPE2.1.2"})
     for label in sorted(relations.explicit):

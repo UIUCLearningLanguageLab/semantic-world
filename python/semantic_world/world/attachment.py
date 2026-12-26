@@ -16,7 +16,7 @@ every linked pair fluent's are, so that they obey the new profile and have no cy
 file marks the attachment pair fluent instead with ``attachment: true`` in its entry, which must
 then say ``symmetry: asymmetric``, ``functional: true``, and ``carry: {mode: always, carrier:
 second}`` and be scoped by the file's links. When no pair fluent that is not symmetric qualifies
-(``tiny_full``, whose two pair fluents between entities are symmetric), a symmetric one is taken
+(the tiny world, whose two pair fluents between entities are symmetric), a symmetric one is taken
 and its symmetry set to asymmetric with the rest of the profile (Jon's ruling WM.144, the stage
 d5b follow-up): symmetry is a draw, not a fact of the world's design. The shortfall is reported,
 and nothing drawn, only when no pair fluent between entities qualifies at all.
@@ -60,6 +60,7 @@ from semantic_world.world.fluents import (
     WithRuleInput,
     _canonical,
     _substitute,
+    rule_slots,
     with_rule_inputs,
 )
 from semantic_world.world.links import SCOPE, Link, Links, check_links, link_label
@@ -94,22 +95,26 @@ def draw_attachment(
     rng: np.random.Generator | None,
     explicit: Mapping[str, Mapping[str, Any]] | None = None,
     explicit_source: str | None = None,
+    rate: float | None = None,
 ) -> tuple[PairFluents, Links, dict[str, Any]]:
     """The pair fluents with the attachment pair fluent (WM.84), before the links are drawn:
     an event file's marked entry first (``explicit``: the file's pair fluent entries by label;
     the one with ``attachment`` is checked against the file's ``links``, the file named in an
     error), else, with ``quota`` positive, one drawn from ``rng``
-    (``world:part_quota:attachment``) as the module docstring says. Returns the pair fluents,
-    the links as given, and the counts: ``explicit``, ``candidates``, ``drawn``, ``short``,
-    ``profile_set``, ``scope_added`` (0 here; ``scope_attachment`` sets it), and ``label``
-    (None when there is none). With the quota at 0 and no marked entry nothing is drawn and the
-    inputs are returned as they are."""
+    (``world:part_quota:attachment``) as the module docstring says; a drawn attachment pair
+    fluent takes ``rate`` (``parts.attachment_rate``, the stage d7b follow-up, WM.168) as its
+    initial rate in place of the one it drew, when given. Returns the pair fluents, the links
+    as given, and the counts: ``explicit``, ``candidates``, ``drawn``, ``short``,
+    ``profile_set``, ``rate_set``, ``scope_added`` (0 here; ``scope_attachment`` sets it), and
+    ``label`` (None when there is none). With the quota at 0 and no marked entry nothing is
+    drawn and the inputs are returned as they are."""
     stats: dict[str, Any] = {
         "explicit": 0,
         "candidates": 0,
         "drawn": 0,
         "short": 0,
         "profile_set": 0,
+        "rate_set": 0,
         "scope_added": 0,
         "symmetric_candidates": 0,
         "label": None,
@@ -202,6 +207,9 @@ def draw_attachment(
     old = fluents[k]
     if old.symmetry != new.symmetry or old.functional != new.functional:
         stats["profile_set"] = 1
+    if rate is not None and new.initial_rate != rate:
+        new = dataclasses.replace(new, initial_rate=float(rate))
+        stats["rate_set"] = 1
     fluents[k] = new
     stats["drawn"] = 1
     stats["label"] = new.label
@@ -377,17 +385,14 @@ def apply_arrangement_rules(
 
 def _slots(rule: FluentRule, fluents: Fluents, quota_rule: bool) -> list[str]:
     """The inputs of a rule that a replacement may take, as ``replace_rule_inputs`` chooses
-    them: every input but one fluent of the layer below and, in a rule of the pair quota, the
-    pair literals."""
+    them (``rule_slots``): every input but one fluent of the layer below, a numeric threshold
+    input (WM.173), and, in a rule of the pair quota, the pair literals; never an input the
+    simplified expression no longer reads (stage d7b)."""
     output = fluents[rule.output]
     kept = next(
         (k for k in rule.inputs if k in fluents and fluents[k].layer == output.layer - 1), None
     )
-    return [
-        k
-        for k in rule.inputs
-        if k != kept and not (quota_rule and (k.startswith("SOME.") or k.startswith("SOMEOF.")))
-    ]
+    return rule_slots(rule, kept, quota_rule)
 
 
 # ---------------------------------------------------------------------------------------------

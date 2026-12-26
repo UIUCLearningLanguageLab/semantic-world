@@ -2,12 +2,13 @@
 WM.83, WM.98, WM.85, WM.112).
 
 What the tests check, as properties: the stream ``world:coordinates`` comes after every other
-stream, and with ``places.space`` null ``tiny_full`` and ``default_full`` are the worlds of
-stage d3b (the identities are kept in ``tests/figures/snapshot.yaml`` as ``baselines.space_off``
-and checked by ``test_world_off_settings.py``); the adjacency of a world agrees with a
-recomputation from its coordinates, in the generator, in ``derived/adjacency.csv``, and in the
-runtime; with ``distance: connect`` the adjacency graph is connected on every seed 1 to 5 of
-the tiny full world, and of the default full world (slow), at the least distance that connects
+stream, and with ``places.space`` null the tiny and default worlds are the worlds of stage d3b
+(the identities are kept in ``tests/figures/snapshot.yaml`` as ``baselines.space_off`` and
+checked by ``test_world_off_settings.py``; since stage d7b ``tiny.yaml`` and ``default.yaml``
+carry the space, until then the held-apart full configurations did); the adjacency of a world
+agrees with a recomputation from its coordinates, in the generator, in ``derived/adjacency.csv``,
+and in the runtime; with ``distance: connect`` the adjacency graph is connected on every seed 1
+to 5 of the tiny world, and of the default world (slow), at the least distance that connects
 it; every move that needs adjacency goes to a neighbor, and every vertical move up or down, in
 every step of 1,000 episodes; the expected coordinate distance within a leaf category is
 smaller than across superordinates, computed from the configured spreads, and the draws agree
@@ -122,17 +123,17 @@ def _deep_update(data: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any
 ATTACHMENT_OFF = {
     "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0}
 }
-"""Since the stage d5b follow-up (WM.144) the attachment quota takes one of ``tiny_full``'s two
+"""Since the stage d5b follow-up (WM.144) the attachment quota takes one of ``tiny``'s two
 symmetric pair fluents between entities and makes it asymmetric, functional, and carrying always,
 which changes the draws these tests of an earlier stage were written against (its moves carry,
 and the arrangement quotas read it). The module's tiny full worlds are the world with the
-attachment off; ``test_world_attachment.py`` tests ``tiny_full`` itself, and the tests of the
+attachment off; ``test_world_attachment.py`` tests ``tiny`` itself, and the tests of the
 committed fixtures below read the real world."""
 
 
 def _world(name: str, *settings: dict[str, Any], seed: int | None = None) -> WorldResult:
     data = _mapping(name)
-    if name == "tiny_full":
+    if name == "tiny":
         _deep_update(data, json.loads(json.dumps(ATTACHMENT_OFF)))
     for setting in settings:
         _deep_update(data, json.loads(json.dumps(setting)))
@@ -142,18 +143,20 @@ def _world(name: str, *settings: dict[str, Any], seed: int | None = None) -> Wor
 
 
 @pytest.fixture(scope="module")
-def tiny_full() -> WorldResult:
-    return _world("tiny_full")
+def no_attachment() -> WorldResult:
+    return _world("tiny")
 
 
 @pytest.fixture(scope="module")
 def vertical() -> WorldResult:
-    return _world("tiny_full", VERTICAL)
+    return _world("tiny", VERTICAL)
 
 
 @pytest.fixture(scope="module")
-def tiny_full_folder(tiny_full: WorldResult, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return tiny_full.write(tmp_path_factory.mktemp("world") / "tiny_full")
+def no_attachment_folder(
+    no_attachment: WorldResult, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    return no_attachment.write(tmp_path_factory.mktemp("world") / "tiny")
 
 
 @pytest.fixture(scope="module")
@@ -193,33 +196,39 @@ def _space_literals(result: WorldResult) -> dict[str, list[PairLiteral]]:
 # ---------------------------------------------------------------------------------------------
 
 
-def test_the_coordinates_stream_comes_after_every_existing_stream(tiny_full: WorldResult) -> None:
+def test_the_coordinates_stream_comes_after_every_existing_stream(
+    no_attachment: WorldResult,
+) -> None:
     # stages d5 and d6 added world:part_quota and world:acyclic after it (WM.94's build order)
     assert STREAM_NAMES.index("coordinates") == len(STREAM_NAMES) - 3
     assert list(WorldStreams(1).seeds())[-3] == "world:coordinates"
-    assert "world:coordinates" in tiny_full.stream_seeds
+    assert "world:coordinates" in no_attachment.stream_seeds
 
 
-def test_the_defaults_keep_space_off_and_the_full_worlds_turn_it_on() -> None:
-    for name in ("tiny", "default", "tiny_carry", "tiny_pairs", "tiny_place_chain"):
+def test_the_default_space_is_the_specifications_and_the_example_worlds_turn_it_off() -> None:
+    for name in ("tiny_carry", "tiny_pairs", "tiny_place_chain", "tiny_assembly"):
         config = load_config(DATA / f"{name}.yaml")
         assert config.places is None or config.places.space is None
-    tiny_full = load_config(DATA / "tiny_full.yaml")
-    assert tiny_full.places is not None and tiny_full.places.space == SpaceConfig(dimensions=2)
-    assert tiny_full.places.space.height is None
-    assert tiny_full.pair_fluents is not None and tiny_full.pair_fluents.adjacent_rules == 0
-    assert tiny_full.place_event_types is not None
-    assert tiny_full.place_event_types.adjacent_share == 1.0
-    assert tiny_full.place_event_types.vertical_share == 0.25
-    default_full = load_config(DATA / "default_full.yaml")
-    assert default_full.places is not None and default_full.places.space == SpaceConfig()
-    assert default_full.places.space.height == "PLACECOORDINATE.3"
-    assert default_full.pair_fluents is not None
-    assert default_full.pair_fluents.adjacent_rules == 1
-    assert default_full.pair_fluents.literal_kinds["partners"] == 0.05
-    assert default_full.event_types.effects.condition_kinds["direction"] == 0.2
-    # the defaults of the code: no space, and the quota 1 for a world that turns space on
-    plain = config_from_mapping(_mapping("tiny"), source="<test>")
+    # since stage d7b an absent block is the specification's space, and null turns it off
+    assert config_from_mapping({}, source="<test>").places.space == SpaceConfig()
+    assert config_from_mapping({"places": {"space": None}}, source="<test>").places.space is None
+    tiny = load_config(DATA / "tiny.yaml")
+    assert tiny.places is not None and tiny.places.space == SpaceConfig(dimensions=2)
+    assert tiny.places.space.height is None
+    assert tiny.pair_fluents is not None and tiny.pair_fluents.adjacent_rules == 0
+    assert tiny.place_event_types is not None
+    assert tiny.place_event_types.adjacent_share == 1.0
+    assert tiny.place_event_types.vertical_share == 0.25
+    assert tiny.place_event_types.vertical_rules == 1
+    default = load_config(DATA / "default.yaml")
+    assert default.places is not None and default.places.space == SpaceConfig()
+    assert default.places.space.height == "PLACECOORDINATE.3"
+    assert default.pair_fluents is not None
+    assert default.pair_fluents.adjacent_rules == 1
+    assert default.pair_fluents.literal_kinds["partners"] == 0.05
+    assert default.event_types.effects.condition_kinds["direction"] == 0.2
+    # the quota's default is 1, which the tiny world lowers to 0 for its four places
+    plain = config_from_mapping(_mapping("tiny_carry"), source="<test>")
     assert plain.places is not None and plain.places.space is None
     assert plain.pair_fluents is not None and plain.pair_fluents.adjacent_rules == 1
     assert plain.pair_fluents.literal_kinds["partners"] == 0.05
@@ -235,28 +244,30 @@ def test_the_defaults_keep_space_off_and_the_full_worlds_turn_it_on() -> None:
     ):
         with pytest.raises(ConfigError, match="space"):
             config_from_mapping(
-                _deep_update(_mapping("tiny_full"), {"places": {"space": bad}}), source="<test>"
+                _deep_update(_mapping("tiny"), {"places": {"space": bad}}), source="<test>"
             )
     with pytest.raises(ConfigError, match="adjacent_rules"):
         config_from_mapping(
-            _deep_update(_mapping("tiny_full"), {"pair_fluents": {"adjacent_rules": -1}}),
+            _deep_update(_mapping("tiny"), {"pair_fluents": {"adjacent_rules": -1}}),
             source="<test>",
         )
     with pytest.raises(ConfigError, match="adjacent_share"):
         config_from_mapping(
-            _deep_update(_mapping("tiny_full"), {"place_event_types": {"adjacent_share": 2}}),
+            _deep_update(_mapping("tiny"), {"place_event_types": {"adjacent_share": 2}}),
             source="<test>",
         )
 
 
-def test_with_space_off_tiny_full_writes_none_of_the_new_keys(tiny_full: WorldResult) -> None:
+def test_with_space_off_tiny_full_writes_none_of_the_new_keys(
+    no_attachment: WorldResult,
+) -> None:
     """Space draws from a stream created after every other stream, so with it off every record
     is the one of stage d3b: no coordinate symbol, no space block, no space literal, no fact
     over adjacency, no ``space`` statistics, and no adjacency table. The identity of that
     world is kept in the snapshot as ``baselines.space_off`` and checked by
     ``test_world_off_settings.py``."""
-    off = _world("tiny_full", SPACE_OFF)
-    assert off.rule_set_id != tiny_full.rule_set_id
+    off = _world("tiny", SPACE_OFF)
+    assert off.rule_set_id != no_attachment.rule_set_id
     record = off.definition.record()
     assert "space" not in record
     assert not any(s["kind"] == "place_coordinate" for s in record["symbols"])
@@ -271,21 +282,21 @@ def test_with_space_off_tiny_full_writes_none_of_the_new_keys(tiny_full: WorldRe
     assert off.places is not None and off.places.space is None
     assert not any(k.startswith(("partners_", "adjacent_")) for k in off.event_types.pair_stats)
     # and with space on, every new key is written
-    on = tiny_full.definition.record()
+    on = no_attachment.definition.record()
     assert on["space"]["dimensions"] == 2 and on["space"]["distance_setting"] == "connect"
     assert [s["label"] for s in on["symbols"] if s["kind"] == "place_coordinate"] == [
         "PLACECOORDINATE.1",
         "PLACECOORDINATE.2",
     ]
-    assert ADJACENCY_FILE in tiny_full.derived_frames()
-    assert tiny_full.stats["space"]["dimensions"] == 2
+    assert ADJACENCY_FILE in no_attachment.derived_frames()
+    assert no_attachment.stats["space"]["dimensions"] == 2
 
 
-def test_two_definitions_of_tiny_full_are_the_same(tiny_full: WorldResult) -> None:
-    again = _world("tiny_full")
-    assert again.rule_set_id == tiny_full.rule_set_id
-    assert again.places is not None and tiny_full.places is not None
-    assert np.array_equal(again.places.space.coordinates, tiny_full.places.space.coordinates)
+def test_two_definitions_of_tiny_full_are_the_same(no_attachment: WorldResult) -> None:
+    again = _world("tiny")
+    assert again.rule_set_id == no_attachment.rule_set_id
+    assert again.places is not None and no_attachment.places is not None
+    assert np.array_equal(again.places.space.coordinates, no_attachment.places.space.coordinates)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -294,9 +305,9 @@ def test_two_definitions_of_tiny_full_are_the_same(tiny_full: WorldResult) -> No
 
 
 def test_adjacency_agrees_with_a_recomputation_from_the_coordinates(
-    tiny_full: WorldResult, tiny_full_folder: Path
+    no_attachment: WorldResult, no_attachment_folder: Path
 ) -> None:
-    places = tiny_full.places
+    places = no_attachment.places
     assert places is not None and places.space is not None
     space = places.space
     coordinates = space.coordinates
@@ -314,7 +325,7 @@ def test_adjacency_agrees_with_a_recomputation_from_the_coordinates(
     assert not space.adjacency.diagonal().any()
     assert np.array_equal(adjacency_matrix(coordinates, space.distance), expected)
     # the table: every unordered neighboring pair once, with its Chebyshev distance
-    table = tiny_full.derived_frames()[ADJACENCY_FILE]
+    table = no_attachment.derived_frames()[ADJACENCY_FILE]
     labels = list(places.labels)
     rows = {(row["first"], row["second"]): row["distance"] for row in table.to_dicts()}
     assert len(rows) == int(expected.sum()) // 2
@@ -323,11 +334,11 @@ def test_adjacency_agrees_with_a_recomputation_from_the_coordinates(
         i, j = labels.index(a), labels.index(b)
         assert i < j and expected[i, j]
         assert d == pytest.approx(distances[i, j], abs=1e-6)
-    written = (tiny_full_folder / "derived" / ADJACENCY_FILE).read_text(encoding="utf-8")
+    written = (no_attachment_folder / "derived" / ADJACENCY_FILE).read_text(encoding="utf-8")
     assert written.splitlines()[0] == "first,second,distance"
     assert len(written.splitlines()) == len(rows) + 1
     # the runtime, from the written definition and places table
-    runtime = tiny_full.definition.runtime()
+    runtime = no_attachment.definition.runtime()
     assert runtime.space is not None and runtime.adjacency_distance == space.distance
     assert np.array_equal(runtime.coordinate_values, coordinates)
     assert np.array_equal(relation_matrix(runtime, ADJACENT), expected)
@@ -335,20 +346,20 @@ def test_adjacency_agrees_with_a_recomputation_from_the_coordinates(
     # the coordinates are place scalars in every other respect: in the scalar table of the
     # definition and in the comparison classes
     assert runtime.is_place_scalar("PLACECOORDINATE.1")
-    classes = tiny_full.derived_frames()["comparison_classes.csv"]
+    classes = no_attachment.derived_frames()["comparison_classes.csv"]
     assert "PLACECOORDINATE.1" in set(classes["scalar"].to_list())
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
 def test_distance_connect_connects_the_tiny_full_world_at_the_least_distance(seed: int) -> None:
-    result = _world("tiny_full", seed=seed)
+    result = _world("tiny", seed=seed)
     _check_connected(result)
 
 
 @SLOW
 @pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
 def test_distance_connect_connects_the_default_full_world_at_the_least_distance(seed: int) -> None:
-    result = _world("default_full", seed=seed)
+    result = _world("default", seed=seed)
     _check_connected(result)
 
 
@@ -366,12 +377,14 @@ def _check_connected(result: WorldResult) -> None:
     assert result.stats["space"]["components"] == 1
 
 
-def test_a_fixed_distance_is_kept_and_may_leave_islands(tiny_full: WorldResult) -> None:
-    places = tiny_full.places
+def test_a_fixed_distance_is_kept_and_may_leave_islands(
+    no_attachment: WorldResult,
+) -> None:
+    places = no_attachment.places
     assert places is not None and places.space is not None
     # no two places are neighbors at this distance, so the moves cannot require adjacency
     fixed = _world(
-        "tiny_full",
+        "tiny",
         {"places": {"space": {"dimensions": 2, "distance": 0.001}}},
         {"place_event_types": {"adjacent_share": 0}},
     )
@@ -388,14 +401,14 @@ def test_a_fixed_distance_is_kept_and_may_leave_islands(tiny_full: WorldResult) 
 
 
 def test_expected_distance_within_a_leaf_is_smaller_than_across_superordinates(
-    tiny_full: WorldResult,
+    no_attachment: WorldResult,
 ) -> None:
-    places = tiny_full.places
+    places = no_attachment.places
     assert places is not None and places.space is not None
     config = places.space.config
     expected = expected_distances(places.taxonomy, config)
     assert 0 < expected["within_leaf"] < expected["across_superordinates"]
-    assert tiny_full.stats["space"]["expected_distance"] == {
+    assert no_attachment.stats["space"]["expected_distance"] == {
         k: round(v, 6) for k, v in expected.items()
     }
     # the formula agrees with the draws: the mean over many draws of the coordinates is within
@@ -415,18 +428,20 @@ def test_expected_distance_within_a_leaf_is_smaller_than_across_superordinates(
         margin = 4 * values.std(ddof=1) / np.sqrt(len(values))
         assert abs(values.mean() - expected[key]) < margin + 0.02, (key, values.mean(), expected)
     # the default full configuration, by its place taxonomy's shape, has the same order
-    default = load_config(DATA / "default_full.yaml")
+    default = load_config(DATA / "default.yaml")
     assert default.places is not None and default.places.space is not None
     assert default.places.space.category_spread > default.places.space.place_spread
 
 
-def test_the_vertical_scalars_leave_the_two_map_coordinates_out(tiny_full: WorldResult) -> None:
-    places = tiny_full.places
+def test_the_vertical_scalars_leave_the_two_map_coordinates_out(
+    no_attachment: WorldResult,
+) -> None:
+    places = no_attachment.places
     assert places is not None and places.space is not None
     # two dimensions: no height, the ordinary place scalar alone
     assert vertical_scalars(places) == tuple(places.taxonomy.features.scalar_labels)
-    assert tiny_full.stats["space"]["vertical_scalars"] == list(vertical_scalars(places))
-    three = _world("tiny_full", THREE)
+    assert no_attachment.stats["space"]["vertical_scalars"] == list(vertical_scalars(places))
+    three = _world("tiny", THREE)
     assert three.places is not None and three.places.space is not None
     assert three.places.space.height == "PLACECOORDINATE.3"
     scalars = vertical_scalars(three.places)
@@ -436,7 +451,7 @@ def test_the_vertical_scalars_leave_the_two_map_coordinates_out(tiny_full: World
     # two-dimensional world? No: a draw of three normals per category is one draw, so the
     # coordinates differ; what is kept is everything before the coordinates
     assert three.places.space.coordinates.shape == (three.places.count, 3)
-    assert three.event_types.pair_stats == tiny_full.event_types.pair_stats
+    assert three.event_types.pair_stats == no_attachment.event_types.pair_stats
 
 
 # ---------------------------------------------------------------------------------------------
@@ -473,7 +488,7 @@ def test_every_drawn_move_carries_the_space_literals_after_its_location_literal(
                 relation = lit.fact.removeprefix(f"VIA.{et.location}.")
                 head, _, scalar = relation.partition(".")
                 assert head in ("LOWER", "HIGHER") and scalar in vertical_scalars(places)
-        # after the compiled move literal, before the carry literals (none in tiny_full)
+        # after the compiled move literal, before the carry literals (none in no_attachment)
         keys = [lit.key for lit in et.precondition]
         move_at = next(
             i
@@ -530,28 +545,30 @@ def test_every_move_that_needs_adjacency_goes_to_a_neighbor_in_every_episode(
     assert 0 <= stats["moves_up_share"] <= 1 and 0 <= stats["moves_down_share"] <= 1
 
 
-def test_the_space_literals_are_drawn_from_their_own_stream(tiny_full: WorldResult) -> None:
+def test_the_space_literals_are_drawn_from_their_own_stream(
+    no_attachment: WorldResult,
+) -> None:
     """Turning the shares and the quota to 0 removes the literals and changes nothing else:
     every record but the moves' preconditions is the same, and a move's precondition is the
     other world's plus the space literals."""
     none = _world(
-        "tiny_full",
+        "tiny",
         {"place_event_types": {"adjacent_share": 0, "vertical_share": 0, "vertical_rules": 0}},
     )
     assert none.places is not None and none.places.space is not None
     assert not any(_space_literals(none).values())
     # the quota alone adds one vertical literal (WM.131), from its own part
     quota_only = _world(
-        "tiny_full",
+        "tiny",
         {"place_event_types": {"adjacent_share": 0, "vertical_share": 0, "vertical_rules": 1}},
     )
     added = [lit for lits in _space_literals(quota_only).values() for lit in lits]
     assert len(added) == 1 and added[0].origin == VERTICAL_ORIGIN
     assert quota_only.stats["space"]["draws"]["vertical_rules_added"] == 1
     assert quota_only.stats["space"]["draws"]["vertical_rules_short"] == 0
-    assert tiny_full.places is not None and tiny_full.places.space is not None
-    assert np.array_equal(none.places.space.coordinates, tiny_full.places.space.coordinates)
-    on = {et["label"]: et for et in tiny_full.definition.record()["event_types"]}
+    assert no_attachment.places is not None and no_attachment.places.space is not None
+    assert np.array_equal(none.places.space.coordinates, no_attachment.places.space.coordinates)
+    on = {et["label"]: et for et in no_attachment.definition.record()["event_types"]}
     off = {et["label"]: et for et in none.definition.record()["event_types"]}
     assert set(on) == set(off)
     for label, record in on.items():
@@ -593,10 +610,10 @@ def _adjacent_partners(result: WorldResult) -> dict[str, list[PairLiteral]]:
 
 
 def test_the_quota_gives_adjacent_rules_two_place_event_types_the_adjacent_literal(
-    tiny_full: WorldResult,
+    no_attachment: WorldResult,
 ) -> None:
-    assert not tiny_full.event_types.adjacent_quota  # adjacent_rules 0 in tiny_full
-    one = _world("tiny_full", {"pair_fluents": {"adjacent_rules": 1}})
+    assert not no_attachment.event_types.adjacent_quota  # adjacent_rules 0 in no_attachment
+    one = _world("tiny", {"pair_fluents": {"adjacent_rules": 1}})
     assert len(one.event_types.adjacent_quota) == 1
     location = one.pair_fluents.locations[0]
     by_label = {et.label: et for et in one.event_types.event_types}
@@ -615,7 +632,7 @@ def test_the_quota_gives_adjacent_rules_two_place_event_types_the_adjacent_liter
     # the quota draws from its own part and changes nothing else (WM.109's pattern): every
     # other event type's record is the same, and the quota's event type gained one literal
     on = {et["label"]: et for et in one.definition.record()["event_types"]}
-    off = {et["label"]: et for et in tiny_full.definition.record()["event_types"]}
+    off = {et["label"]: et for et in no_attachment.definition.record()["event_types"]}
     assert set(on) == set(off)
     for label, record in on.items():
         if label in one.event_types.adjacent_quota:
@@ -626,7 +643,7 @@ def test_the_quota_gives_adjacent_rules_two_place_event_types_the_adjacent_liter
         else:
             assert record == off[label], label
     # a quota the candidates cannot fill is reported as short
-    many = _world("tiny_full", {"pair_fluents": {"adjacent_rules": 50}})
+    many = _world("tiny", {"pair_fluents": {"adjacent_rules": 50}})
     added = many.event_types.pair_stats["adjacent_rules_added"]
     assert added == len(many.event_types.adjacent_quota) >= 1
     assert many.event_types.pair_stats["adjacent_rules_short"] == 50 - added
@@ -634,15 +651,15 @@ def test_the_quota_gives_adjacent_rules_two_place_event_types_the_adjacent_liter
 
 
 def test_the_partners_kind_replaces_pair_literals_at_its_share_from_its_own_part(
-    tiny_full: WorldResult,
+    no_attachment: WorldResult,
 ) -> None:
     # the quota same_rules runs first (WM.132) and gives both of the tiny full world's two-place
     # event types with a pair literal SAME on the location fluent, which the partners literal
     # contradicts; so this test turns the quota off to see the kind land
-    # the overrides merge key by key into tiny_full.yaml's weights, which since stage d7a
+    # the overrides merge key by key into no_attachment.yaml's weights, which since stage d7a
     # carry partners and chain, so both replacement kinds are written at 0 here
     zero = _world(
-        "tiny_full",
+        "tiny",
         {
             "pair_fluents": {
                 "same_rules": 0,
@@ -653,7 +670,7 @@ def test_the_partners_kind_replaces_pair_literals_at_its_share_from_its_own_part
     assert zero.event_types.pair_stats["partners_replacement_draws"] == 0
     assert not any(_adjacent_partners(zero).values())
     high = _world(
-        "tiny_full",
+        "tiny",
         {
             "pair_fluents": {
                 "same_rules": 0,
@@ -695,7 +712,7 @@ def test_the_key_of_partners_over_the_symmetric_relation_is_unordered() -> None:
     """WM.112: ``PARTNERS.PAIRFL.k.ADJACENT(agent, patient)`` and the same fact over
     ``(patient, agent)`` are one literal, as ``SAME`` is; over a comparison they are two, and a
     ``VIA`` literal stays ordered."""
-    result = _world("tiny_full", {"pair_fluents": {"adjacent_rules": 1}})
+    result = _world("tiny", {"pair_fluents": {"adjacent_rules": 1}})
     location = result.pair_fluents.locations[0]
     fact = partners_label(location.label, ADJACENT)
     forward = PairLiteral(COMPUTED_PARTNERS, location.label, "agent", "patient", True, fact=fact)
@@ -723,9 +740,9 @@ def test_the_key_of_partners_over_the_symmetric_relation_is_unordered() -> None:
 
 
 def test_an_episodes_extra_places_are_the_neighbors_of_the_participants_places(
-    tiny_full: WorldResult,
+    no_attachment: WorldResult,
 ) -> None:
-    generator = _generator(tiny_full, size=(1, 3), steps=(1, 3))
+    generator = _generator(no_attachment, size=(1, 3), steps=(1, 3))
     definition = generator.definition
     assert generator.extra_places == NEIGHBORS
     adjacency = relation_matrix(definition, ADJACENT)
@@ -743,7 +760,7 @@ def test_an_episodes_extra_places_are_the_neighbors_of_the_participants_places(
         assert set(history.places) == {labels[q] for q in expected}
         assert list(history.places) == sorted(history.places, key=labels.index)
     # a number keeps the old behavior
-    one = _generator(tiny_full, extra_places=1, size=(1, 1), steps=(1, 1))
+    one = _generator(no_attachment, extra_places=1, size=(1, 1), steps=(1, 1))
     assert one.extra_places == 1
     for history in one.run(11, 50, STATS_STREAM):
         assert history.places is not None
@@ -752,8 +769,9 @@ def test_an_episodes_extra_places_are_the_neighbors_of_the_participants_places(
             place for places_of in history.initial_places.values() for place in places_of.values()
         }
         assert len(history.places) == min(len(at) + 1, definition.place_count)
-    # without adjacency the default is one extra place, and neighbors is refused
-    tiny = define(load_config(DATA / "tiny.yaml"))
+    # without adjacency (the tiny world with ``places.space`` null) the default is one extra
+    # place, and neighbors is refused
+    tiny = _world("tiny", {"places": {"space": None}})
     plain = _generator(tiny, size=(1, 1), steps=(1, 1))
     assert plain.extra_places == 1
     with pytest.raises(WorldError, match="neighbors"):
@@ -849,31 +867,31 @@ def _check_plain_and_vertical_moves(result: WorldResult, name: str, seed: int) -
 
 @pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
 def test_the_tiny_full_world_has_a_plain_move_and_a_move_up_or_down(seed: int) -> None:
-    _check_plain_and_vertical_moves(_world("tiny_full", seed=seed), "tiny_full", seed)
+    _check_plain_and_vertical_moves(_world("tiny", seed=seed), "tiny", seed)
 
 
 @SLOW
 @pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
 def test_the_default_full_world_has_a_plain_move_and_a_move_up_or_down(seed: int) -> None:
-    _check_plain_and_vertical_moves(_world("default_full", seed=seed), "default_full", seed)
+    _check_plain_and_vertical_moves(_world("default", seed=seed), "default", seed)
 
 
 def test_the_quota_vertical_rules_is_a_floor_drawn_from_its_own_part(
-    tiny_full: WorldResult,
+    no_attachment: WorldResult,
 ) -> None:
     """With the share at 1 every move is vertical and the quota adds nothing; with the share at
     0 the quota alone adds its number; the quota's shortfall is reported; the quota's literal
     has the form of the share's; and the quota changes nothing but what it adds."""
-    all_by_share = _world("tiny_full", VERTICAL)
+    all_by_share = _world("tiny", VERTICAL)
     draws = all_by_share.stats["space"]["draws"]
     assert draws["vertical_rules_added"] == 0 and draws["vertical_rules_short"] == 0
     assert all(lit is not None for lit in _vertical_by_move(all_by_share).values())
-    two = _world("tiny_full", {"place_event_types": {"vertical_share": 0, "vertical_rules": 2}})
+    two = _world("tiny", {"place_event_types": {"vertical_share": 0, "vertical_rules": 2}})
     draws = two.stats["space"]["draws"]
     moves = len(_vertical_by_move(two))
     assert draws["vertical_rules_added"] == min(2, moves)
     assert draws["vertical_rules_short"] == 2 - min(2, moves)
-    many = _world("tiny_full", {"place_event_types": {"vertical_share": 0, "vertical_rules": 50}})
+    many = _world("tiny", {"place_event_types": {"vertical_share": 0, "vertical_rules": 50}})
     draws = many.stats["space"]["draws"]
     assert draws["vertical_rules_added"] == moves and draws["vertical_rules_short"] == 50 - moves
     places = many.places
@@ -884,12 +902,12 @@ def test_the_quota_vertical_rules_is_a_floor_drawn_from_its_own_part(
         relation = (lit.fact or "").removeprefix(f"VIA.{lit.pair_fluent}.")
         head, _, scalar = relation.partition(".")
         assert head in ("LOWER", "HIGHER") and scalar in vertical_scalars(places)
-    # the quota draws from its own part: the world with the quota at 0 differs from tiny_full
+    # the quota draws from its own part: the world with the quota at 0 differs from no_attachment
     # (quota 1) only by the literal the quota added
-    none = _world("tiny_full", {"place_event_types": {"vertical_rules": 0}})
+    none = _world("tiny", {"place_event_types": {"vertical_rules": 0}})
     on = {
         et["label"]: et
-        for et in tiny_full.definition.record()["event_types"]
+        for et in no_attachment.definition.record()["event_types"]
         if et["kind"] != "place_event_type"
     }
     off = {
@@ -898,7 +916,7 @@ def test_the_quota_vertical_rules_is_a_floor_drawn_from_its_own_part(
         if et["kind"] != "place_event_type"
     }
     assert on == off
-    on_places = {et.label: et for et in tiny_full.places.event_types}  # type: ignore[union-attr]
+    on_places = {et.label: et for et in no_attachment.places.event_types}  # type: ignore[union-attr]
     off_places = {et.label: et for et in none.places.event_types}  # type: ignore[union-attr]
     added = 0
     for label, et in on_places.items():
@@ -910,7 +928,7 @@ def test_the_quota_vertical_rules_is_a_floor_drawn_from_its_own_part(
         assert et.precondition[:-1] == other.precondition
         assert isinstance(et.precondition[-1], PairLiteral)
         assert et.precondition[-1].origin == VERTICAL_ORIGIN
-    assert added == tiny_full.stats["space"]["draws"]["vertical_rules_added"]
+    assert added == no_attachment.stats["space"]["draws"]["vertical_rules_added"]
 
 
 def _quota_choices(result: WorldResult) -> dict[str, Any]:
@@ -931,12 +949,12 @@ def test_the_quotas_run_before_the_replacement_draws() -> None:
     partners kind, stage d3b's computed conditions) leaves every quota's choice where it was,
     and a replacement never lands on a quota's literal or against it."""
     base = {"pair_fluents": {"adjacent_rules": 1}}
-    plain = _world("tiny_full", base, {"event_types": {"preconditions": {"computed_share": 0}}})
-    configured = _world("tiny_full", base)
-    partners = _world("tiny_full", base, PARTNERS_HIGH)
-    conditions_off = _world("tiny_full", base, {"event_types": {"effects": {"computed_share": 0}}})
+    plain = _world("tiny", base, {"event_types": {"preconditions": {"computed_share": 0}}})
+    configured = _world("tiny", base)
+    partners = _world("tiny", base, PARTNERS_HIGH)
+    conditions_off = _world("tiny", base, {"event_types": {"effects": {"computed_share": 0}}})
     everything = _world(
-        "tiny_full",
+        "tiny",
         base,
         {
             "event_types": {
@@ -1148,11 +1166,11 @@ def test_a_carry_condition_with_a_target_needs_the_target(carry_space: WorldResu
 # ---------------------------------------------------------------------------------------------
 
 
-def test_the_loader_validates_the_space_block(tiny_full: WorldResult) -> None:
-    record = tiny_full.definition.record()
-    _, entities, _ = fixture_inputs(tiny_full.definition)
-    pairs = fixture_initial_pairs(tiny_full.definition)
-    places = fixture_places(tiny_full.definition)
+def test_the_loader_validates_the_space_block(no_attachment: WorldResult) -> None:
+    record = no_attachment.definition.record()
+    _, entities, _ = fixture_inputs(no_attachment.definition)
+    pairs = fixture_initial_pairs(no_attachment.definition)
+    places = fixture_places(no_attachment.definition)
     assert places is not None
 
     def load(changed: dict[str, Any], rows=places):
@@ -1192,7 +1210,7 @@ def test_the_loader_validates_the_space_block(tiny_full: WorldResult) -> None:
         load(record, stripped)
     # the hash leaves the space block out: the same identity with another distance setting
     other = dict(record, space={**record["space"], "distance_setting": record["space"]["distance"]})
-    assert load(other).rule_set_id == tiny_full.rule_set_id
+    assert load(other).rule_set_id == no_attachment.rule_set_id
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1200,10 +1218,12 @@ def test_the_loader_validates_the_space_block(tiny_full: WorldResult) -> None:
 # ---------------------------------------------------------------------------------------------
 
 
-def test_the_statistics_describe_the_space(tiny_full: WorldResult, vertical: WorldResult) -> None:
-    places = tiny_full.places
+def test_the_statistics_describe_the_space(
+    no_attachment: WorldResult, vertical: WorldResult
+) -> None:
+    places = no_attachment.places
     assert places is not None and places.space is not None
-    stats = tiny_full.stats["space"]
+    stats = no_attachment.stats["space"]
     assert stats["coordinates"] == ["PLACECOORDINATE.1", "PLACECOORDINATE.2"]
     assert stats["distance"] == places.space.distance
     assert stats["distance_setting"] == "connect"
@@ -1231,7 +1251,9 @@ def test_the_statistics_describe_the_space(tiny_full: WorldResult, vertical: Wor
         == vertical.stats["space"]["moves_vertical"]
     )
     # the dynamics statistics carry the draws too
-    assert tiny_full.stats["places"]["dynamics"]["adjacent_added"] == stats["moves_to_neighbors"]
+    assert (
+        no_attachment.stats["places"]["dynamics"]["adjacent_added"] == stats["moves_to_neighbors"]
+    )
 
 
 def test_the_analyses_read_the_space_literals(vertical: WorldResult) -> None:
@@ -1282,21 +1304,23 @@ def test_the_hand_fixtures_cover_the_space_cases() -> None:
             assert "PLACECOORDINATE.1" in row and "PLACECOORDINATE.2" in row
 
 
-def test_generated_fixtures_of_tiny_full_pass_both_checkers(tiny_full: WorldResult) -> None:
-    fixtures = world_fixtures(tiny_full.definition, "tiny_full", count=3, steps=6)
+def test_generated_fixtures_of_tiny_full_pass_both_checkers(
+    no_attachment: WorldResult,
+) -> None:
+    fixtures = world_fixtures(no_attachment.definition, "tiny", count=3, steps=6)
     for fixture in fixtures:
         assert fixture["definition"]["space"]["dimensions"] == 2
         check_fixture(fixture)
         check_fixture_brute(fixture)
 
 
-def test_the_committed_tiny_full_fixtures_carry_the_space() -> None:
-    tiny_full = define(load_config(DATA / "tiny_full.yaml"))  # the real world, attachment on
-    paths = sorted(FIXTURES_DIR.glob("tiny_full_*.json"))
+def test_the_committed_tiny_fixtures_carry_the_space() -> None:
+    tiny = define(load_config(DATA / "tiny.yaml"))  # the real world, attachment on
+    paths = sorted(FIXTURES_DIR.glob("tiny_*.json"))
     assert paths
     for path in paths:
         fixture = read_fixture(path)
-        assert fixture["rule_set_id"] == tiny_full.rule_set_id
+        assert fixture["rule_set_id"] == tiny.rule_set_id
         assert fixture["definition"]["space"]["dimensions"] == 2
 
 
@@ -1307,7 +1331,7 @@ def test_the_committed_tiny_full_fixtures_carry_the_space() -> None:
 
 @SLOW
 def test_default_full_moves_go_to_neighbors_in_1000_episodes() -> None:
-    result = define(load_config(DATA / "default_full.yaml"))
+    result = define(load_config(DATA / "default.yaml"))
     runtime = result.definition.runtime()
     assert runtime.space is not None and runtime.space["dimensions"] == 3
     adjacency = relation_matrix(runtime, ADJACENT)

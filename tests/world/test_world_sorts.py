@@ -88,6 +88,7 @@ def test_the_sorts_block_declares_the_two_sorts_and_is_not_hashed(record: dict) 
         "property": "PROPERTY",
         "part": "PART",
         "scalar": "SCALARDIM",
+        "count": "COUNT",  # the counts of parts (stage d5a), in a world with rich kinds of part
     }
     assert place.prefixes == {
         "category": "PLACECATEGORY",
@@ -102,7 +103,8 @@ def test_the_sorts_block_declares_the_two_sorts_and_is_not_hashed(record: dict) 
     assert entity.fluents and entity.located and entity.roles == ("agent", "patient")
     assert not place.fluents and not place.located and place.roles == ("patient",)
     # the block round-trips, and is the sorts the code knows
-    assert Sorts.from_record(sorts.record()) == sorts == world_sorts(True)
+    # the tiny taxonomy has rich kinds of part since stage d7b, so the entity sort counts
+    assert Sorts.from_record(sorts.record()) == sorts == world_sorts(True, counts=True)
     # the identity hashes the four tables alone: the block is outside it
     assert record["rule_set_id"] == rule_set_id(
         record["symbols"], record["literals"], record["rules"], record["event_types"]
@@ -117,15 +119,18 @@ def test_every_symbol_has_the_signature_of_its_kind(record: dict, pairs_world: W
     expected = {
         "property": [ENTITY_SORT],
         "part": [ENTITY_SORT],
+        "part_property": [ENTITY_SORT],
+        "count": [ENTITY_SORT],
         "scalar": [ENTITY_SORT],
         "fluent": [ENTITY_SORT],
         "numeric_fluent": [ENTITY_SORT],
         "event_type_category": [ENTITY_SORT, ENTITY_SORT],
+        "link": [ENTITY_SORT, ENTITY_SORT],
         "place_property": [PLACE_SORT],
         "place_part": [PLACE_SORT],
         "place_scalar": [PLACE_SORT],
+        "place_coordinate": [PLACE_SORT],
         "place_event_type": [ENTITY_SORT, PLACE_SORT],
-        "computed": [ENTITY_SORT, ENTITY_SORT],
     }
     seen = set()
     for symbol in record["symbols"]:
@@ -139,6 +144,11 @@ def test_every_symbol_has_the_signature_of_its_kind(record: dict, pairs_world: W
         elif kind == "pair_fluent":
             wanted = [ENTITY_SORT, PLACE_SORT if symbol["total"] else ENTITY_SORT]
             assert signature == wanted, symbol["label"]
+        elif kind == "computed":
+            # an entity's partners (SAME, VIA over a location fluent toward a place, CHAIN), or
+            # the entity alone (a form-2 fact, stage d2)
+            assert signature[0] == ENTITY_SORT, symbol["label"]
+            assert signature[1:] in ([], [ENTITY_SORT], [PLACE_SORT]), symbol["label"]
         else:
             assert signature == expected[kind], symbol["label"]
         # the key follows arity, as the specification orders the record
@@ -170,7 +180,7 @@ def test_a_world_with_parts_declares_the_count_prefix(tmp_path: Path) -> None:
     """Stage d5: the entity sort of a world whose taxonomy has rich kinds of part declares the
     prefix of the counts, ``count: COUNT``, after the scalar prefix; a world without them
     declares the five prefixes alone, so that every world of stage d4 reads as before."""
-    world = define(load_config(DATA / "tiny_full.yaml"))
+    world = define(load_config(DATA / "tiny.yaml"))
     world.write(tmp_path)
     record = read_json(tmp_path / "definition.json")
     sorts = Sorts.from_record(record[SORTS_KEY])
@@ -302,7 +312,13 @@ def test_same_is_a_declared_computed_fact_on_every_functional_pair_fluent(
     record: dict, pairs_world: WorldResult
 ) -> None:
     pair_symbols = [s for s in record["symbols"] if s["kind"] == "pair_fluent"]
-    computed = [s for s in record["symbols"] if s["kind"] == "computed"]
+    # the SAME facts among the computed symbols (the others, since stage d2, are the drawn
+    # computed facts and the chain facts)
+    computed = [
+        s
+        for s in record["symbols"]
+        if s["kind"] == "computed" and s["rule"]["form"] == "partners_related"
+    ]
     functional = [s for s in pair_symbols if s["functional"]]
     assert functional
     assert [c["label"] for c in computed] == [same_label(s["label"]) for s in functional]
@@ -336,7 +352,13 @@ def test_same_is_a_declared_computed_fact_on_every_functional_pair_fluent(
 
 
 def test_the_loader_checks_the_declared_computed_facts(pairs_folder: Path, record: dict) -> None:
-    label = next(s["label"] for s in record["symbols"] if s["kind"] == "computed")
+    # a SAME fact: a two-argument fact with a declared symmetry (the one-argument form-2
+    # facts of stage d2 declare none)
+    label = next(
+        s["label"]
+        for s in record["symbols"]
+        if s["kind"] == "computed" and s["label"].startswith("SAME.")
+    )
     for change, message in (
         ({"symmetry": "general"}, "symmetric"),
         ({"functional": True}, "functional"),

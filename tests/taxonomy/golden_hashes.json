@@ -48,22 +48,6 @@
   "tree.csv": "90c7d29054c3e408dd179c5e849bc88f9b839253d1691684808a280257f09a3d"
  },
  "relations": {
-  "base.csv": "99ee558a419e31d1e360538c678900669080a63a48e2dc9119636e6f64e78aaf",
-  "categories_defining.csv": "ba1041cf3b07d2b3b906d0a5deaca8e0f26486deb6cd5b329d5acd73f4a16c10",
-  "categories_generative.csv": "5c51996a95b5541ccf6ae7148819cc528207d078d23a9804e34a5f1f0eec7104",
-  "categories_mean.csv": "9df9ae002910b6c046bc9325e70e4e88508d1dfd6433c5ebe1c7d8b206295ffa",
-  "derived/manifest.yaml": "08221ba7af36a77fcd9c33548d5700ef39899c0105c8a52ed88d3280fd15d167",
-  "derived/static_features.csv": "bcdf4d3098616ea847d04f9392a5ff689863c134d2d52a4363338dfe05e0c466",
-  "feature_stats.csv": "cb3c7a04a47c5fb95fdabd51f2bce38fd9196f06ffa56ed315af2ceafda98b3f",
-  "features.csv": "1d7c4e06e493341b972b5e894f38d6f986ee1aab826394db9e784804e213ade6",
-  "roles.csv": "6196d94a279c4246ce881650ced3154eb3166777537027786b5a93b9f23168fa",
-  "rule_matrices.json": "10db43409d16b11b8f6b9f1526c1453ba765c261eacf4a0b965e977ccccad383",
-  "rules.yaml": "96a8805545f1691e148284297ae7f6a19f7169dbf30c776d34bf531fe7fd5287",
-  "similarity.csv": "d1ec8fecf9bb671aebe021ced2e37befaf0f2c06c8bc1dc454354dad4b212e51",
-  "summary.yaml": "a7f3c68634a76d50bc0994096b7eb4ca505f7b2403b8c613e2f64cf2d2a02811",
-  "tree.csv": "650da2315cee21a8e1c34e3f3cc55e280de6ed38d2d5b95809dd3213f135c007"
- },
- "relations_full": {
   "base.csv": "b21343e05ea748dbe9711e05156d449e3cc20f03157955b0d9ec1a34ffd7b004",
   "categories_defining.csv": "271c87e3a5750a1b5177573d384990d267ce53b91d5c9c0ea187436d362a4377",
   "categories_generative.csv": "e803faccc5ff68c22893657ac872e068df2a50631f01c147f5362a19662e01ad",
@@ -113,22 +97,6 @@
   "tree.csv": "026c1ced1a73307f14625e706675f7f422f37fe708dcc04c727842a211c3c5c9"
  },
  "tiny_relations": {
-  "base.csv": "40fcbcc5c78616824e2874b6b3573571bec3a0220ff0ca0f56fbbd0165ed5268",
-  "categories_defining.csv": "4e7444de37fc666269f3d467de09d61fb3de960acdf9a90e09486eedbab3265c",
-  "categories_generative.csv": "ecefd0d7ffccca780cdd709025f71af05d2e8a443bb7307910a6113f67143d55",
-  "categories_mean.csv": "ef6a9f6d23d32a66115c4e3c3db8ea09450bd5f3437ed96aace7b7ea190dcd95",
-  "derived/manifest.yaml": "a88f4825c08a58fe12f160ef9a42d8406ee4d104254372f4fec6501b8fac5a7e",
-  "derived/static_features.csv": "38e2863ae54c6426a9c0268a034cc8285c608ef031e98120ab2ce7d4928bc3fe",
-  "feature_stats.csv": "61e77fc230e19860b609adf05cd9bdc3e173b1be73f322f0c148de37059f6cdf",
-  "features.csv": "da126175d2f72203f65ea751566cb80900ce887b32c1930de0300c8a2adeb53e",
-  "roles.csv": "8c0f39033f22e81da96cbdc04947eabc71207711279984926352f806a3feb580",
-  "rule_matrices.json": "c5ffcc064c256ebb433f7b73decf19debb2d9f64ebf2492a71572a7c81ebdda2",
-  "rules.yaml": "d432300f120e89f5ea473cb0de4dab6e03f399c83735e86bd5ecdbdbe8baa9f3",
-  "similarity.csv": "e5341a391b9e015f6bbdcf2caa9283c9e6331b608e53cbf27ed14fd621f9bce8",
-  "summary.yaml": "2d1e22f4bd9fced3fdfc1642aaea8f456e38ac761c84859477eac8cba6ef9805",
-  "tree.csv": "026c1ced1a73307f14625e706675f7f422f37fe708dcc04c727842a211c3c5c9"
- },
- "tiny_relations_full": {
   "base.csv": "364ef27d88e06401c0d6a9867832520862bb9a36f5058131499e049a6348e734",
   "categories_defining.csv": "8280afc79abde7dd35e76730a275c280af9069b31aa138bc8ae4188c5f5c01a5",
   "categories_generative.csv": "662c10e61e229dc5d12e21a267a484e335b2742af9d574f835ace7d1df03eb7d",

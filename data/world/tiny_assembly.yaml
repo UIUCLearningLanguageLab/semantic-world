@@ -15,8 +15,8 @@
 name: tiny_assembly
 seed: 1
 taxonomy: {config: data/taxonomy/tiny_relations.yaml}
-places: {taxonomy: {config: data/taxonomy/places_tiny.yaml}, habitat_strength: 2}
-place_event_types: {count: 2, constraint_families: {patient: 1, cross: 1, key_lock: 1}, density: [0.05, 0.5]}
+places: {taxonomy: {config: data/taxonomy/places_tiny.yaml}, habitat_strength: 2, space: null}
+place_event_types: {count: 2, constraint_families: {patient: 1, cross: 1, key_lock: 1}, density: [0.05, 0.5], vertical_rules: 0, act_rules: 0}
 
 fluents:
   count: 4
@@ -26,15 +26,28 @@ event_types:
   binary:
     features: {count: 4, expected_true: 2}
     taxonomy: {superordinates: 2, depth: 2, branching: 2}
+  preconditions: {computed_share: 0}
+  effects: {computed_share: 0}
   event_file: events/assembly_example.yaml
 
 pair_fluents:
   count: 1
   locations: 1
   links: {scope_share: 0, inclusions: 0, exclusions: 0}   # the file's scope is the link
-  carry: {conditional_share: 0}               # the file's carry mode is the carry mode
+  carry: {conditional_share: 0, conditional_rules: 0}               # the file's carry mode is the carry mode
+  backward_functional_rate: 0
+  with_share: 0
+  acyclic_share: 0
+  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3, partners: 0.05, chain: 0}
+  chain_rules: 0
 
 parts:
+  requirement_rules: 0                        # the parts of the tiny taxonomy (stage d7b) stay out of this world's requirements
+  requirement_weights: {part_property: 0, count: 0}
   attachment: 1                               # the attachment pair fluent (stage d5b, WM.84): the file's marked PAIRFL.1
   arrangement_rules: 1                        # the arrangement facts (WM.99): the file's BOOLFL.4 is one
   arrangement_preconditions: 1                # their readers (WM.99): the file's EVENTTYPE1.1 is one
+
+# Stage d7b moved the phase (d) settings into the code's defaults (WM.161, WM.162); this world keeps
+# the values they had before, written out, so that it stays the world of its stage apart from the
+# parts of the tiny taxonomy, which it shares with tiny.yaml (the count columns and the part symbols).

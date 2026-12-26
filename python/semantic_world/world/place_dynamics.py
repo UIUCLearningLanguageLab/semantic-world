@@ -107,6 +107,7 @@ from semantic_world.world.event_types import (
     dead_boolean_values,
     fixed_condition_problem,
     fixed_pair_literals,
+    fixed_value_of,
     implied_conflict,
     link_facts,
     pair_effect_key,
@@ -655,6 +656,10 @@ def place_signs(places: Places | None) -> set[tuple[str, int]]:
 # Drawn dynamics (stage c3b)
 # ---------------------------------------------------------------------------------------------
 
+ACT_RULES_PART = "act_rules"
+"""The part of ``world:place_dynamics`` the quota ``act_rules`` draws from (the stage d7b
+follow-up, WM.173)."""
+
 PLACE_DYNAMICS_STATS = (
     "drawn",
     "moves",
@@ -676,6 +681,8 @@ PLACE_DYNAMICS_STATS = (
     "conditions_redrawn",
     "conditions_dropped",
     "pair_conditions_drawn",
+    "act_rules_added",
+    "act_rules_short",
 )
 PLACE_COMPUTED_STATS = (
     "computed_replacement_draws",
@@ -711,12 +718,14 @@ WM.108), added to the dynamics statistics only when ``effects.computed_share`` i
 """The counts of the computed literal draws of the place event types (stage d2), added to
 ``places.dynamics`` when ``computed_share`` is positive."""
 """The counts of the drawn place dynamics (``places.dynamics`` of ``world_stats.yaml``): the
-place event types drawn, the moves and the acts among them, the effects and literals drawn and
-drawn again (a slot taken, a Boolean effect that can never change the state, WM.70, counted apart
-under ``effects_redrawn_dead``, an empty effect, an unachievable or implied literal), the Boolean
-effects and literals replaced by numeric ones and the literals replaced by pair literals (the
-draws against the share, the replacements, and the ones that found no pair literal), the pair
-literal candidates drawn again, and the conditions drawn, drawn again, and dropped."""
+place event types drawn, the moves and the acts among them (after the quota ``act_rules``), the
+effects and literals drawn and drawn again (a slot taken, a Boolean effect that can never change
+the state, WM.70, counted apart under ``effects_redrawn_dead``, an empty effect, an unachievable
+or implied literal), the Boolean effects and literals replaced by numeric ones and the literals
+replaced by pair literals (the draws against the share, the replacements, and the ones that
+found no pair literal), the pair literal candidates drawn again, the conditions drawn, drawn
+again, and dropped, and the acts the quota ``act_rules`` made of drawn moves with its shortfall
+(the stage d7b follow-up, WM.173)."""
 
 
 def random_place_pair_literal(
@@ -1097,10 +1106,12 @@ class _PlaceDrawer:
             if isinstance(lit, PairLiteral):
                 fluent = self.pair_fluents[lit.pair_fluent]
                 key = pair_literal_key(lit, fluent)
+                # ``fixed_value_of`` reads the derived values too (a computed literal whose
+                # read is fixed), as ``fixed_condition_problem`` does in the final check
                 if (
                     not pair_literal_achievable(lit, fluent, adds, deletes)
                     or pair_literal_names(lit, fluent) & names
-                    or key in fixed
+                    or fixed_value_of(lit, fluent, fixed) is not None
                 ):
                     return False
             else:
@@ -1227,14 +1238,17 @@ class _PlaceDrawer:
 
     # One place event type --------------------------------------------------------------------
 
-    def draw(self, et: PlaceEventType, rng: np.random.Generator) -> PlaceEventType:
+    def draw(
+        self, et: PlaceEventType, rng: np.random.Generator, kind: str | None = None
+    ) -> PlaceEventType:
         """The place event type with its dynamics drawn from ``rng``: the kind, the location
         fluent, the effects (a move's add first), the further literals, and the conditions, in
         that order; the compiled ``move`` literal or the ``act`` literal last in the
-        precondition."""
+        precondition. With ``kind`` (``move`` or ``act``) the kind is fixed and not drawn: the
+        quota ``act_rules`` draws a move again as an act (WM.173)."""
         cfg = self.effects_config
         self.stats["drawn"] += 1
-        move = bool(rng.random() < self.move_share)
+        move = kind == "move" if kind is not None else bool(rng.random() < self.move_share)
         location = self.locations[int(rng.integers(len(self.locations)))]
         fluent = self.pair_fluents[location]
         self.stats["moves" if move else "acts"] += 1
@@ -1530,13 +1544,21 @@ def draw_place_dynamics(
     pool: ComputedPool | None = None,
     computed_rng: np.random.Generator | None = None,
     links: Links = NO_LINKS,
+    quota_rng: np.random.Generator | None = None,
 ) -> Places | None:
     """The places with the dynamics of every place event type without an event-file entry
     drawn from ``rng`` (``world:place_dynamics``), in label order (stage c3b); nothing is drawn
     in a world without location fluents, or without places. ``entity_effects`` are the effects
     of the entity event types; the explicit entries' effects are read off ``places``. The
     counts of the draws go to ``Places.dynamics_stats``. ``computed_rng`` (stage d3b, WM.108)
-    is the part ``world:computed_conditions:places``, read at ``effects.computed_share``."""
+    is the part ``world:computed_conditions:places``, read at ``effects.computed_share``.
+    Then the quota ``place_event_types.act_rules`` (the stage d7b follow-up, Jon's ruling
+    WM.173) is a floor: where fewer place event types than the quota are acts after the kind
+    draws (the event file's acts counted), that many drawn moves, chosen uniformly without
+    replacement from ``quota_rng`` (the part ``world:place_dynamics:act_rules``) in label
+    order, have their dynamics drawn again from the same part with the kind fixed to act; the
+    shortfall is recorded when fewer drawn moves exist, and the share's kind draws of the other
+    place event types do not change."""
     if places is None or pair_fluents is None or not pair_fluents.locations:
         return places
     explicit = [e for et in places.event_types for e in et.effects]
@@ -1554,8 +1576,33 @@ def draw_place_dynamics(
         computed_rng,
         links=links,
     )
-    event_types = tuple(et if et.performable else drawer.draw(et, rng) for et in places.event_types)
-    return dataclasses.replace(places, event_types=event_types, dynamics_stats=dict(drawer.stats))
+    event_types = [et if et.performable else drawer.draw(et, rng) for et in places.event_types]
+    # the quota act_rules (the stage d7b follow-up, WM.173), from its own part
+    quota = config.place_event_types.act_rules if config.place_event_types is not None else 0
+    if quota > 0 and quota_rng is not None:
+        acts = sum(1 for et in event_types if et.act)
+        drawn_moves = [
+            index
+            for index, (before, et) in enumerate(zip(places.event_types, event_types, strict=True))
+            if not before.performable and et.move
+        ]
+        count = min(max(quota - acts, 0), len(drawn_moves))
+        drawer.stats["act_rules_short"] = max(quota - acts - count, 0)
+        if count:
+            chosen = sorted(
+                int(i) for i in quota_rng.choice(len(drawn_moves), size=count, replace=False)
+            )
+            for c in chosen:
+                index = drawn_moves[c]
+                event_types[index] = drawer.draw(places.event_types[index], quota_rng, kind="act")
+                # the move's draw is replaced, not added: the counts of place event types drawn
+                # and of moves give the kinds the world ends with
+                drawer.stats["drawn"] -= 1
+                drawer.stats["moves"] -= 1
+                drawer.stats["act_rules_added"] += 1
+    return dataclasses.replace(
+        places, event_types=tuple(event_types), dynamics_stats=dict(drawer.stats)
+    )
 
 
 def redraw_place_preconditions(
@@ -1599,6 +1646,7 @@ def redraw_place_preconditions(
 
 
 __all__ = [
+    "ACT_RULES_PART",
     "PLACE_CONDITION_STATS",
     "PLACE_DYNAMICS_STATS",
     "PLACE_SPACE_STATS",

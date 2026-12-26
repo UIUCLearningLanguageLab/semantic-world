@@ -1,5 +1,9 @@
 # The tiny taxonomy with 1 scalar dimension: small enough to check by brute force over every pair
-# of instances. The tiny world (data/world/tiny.yaml) builds on it.
+# of instances. The tiny world (data/world/tiny.yaml) builds on it. Since stage d7b of
+# docs/specs/WORLD_PHASE_D.md it carries the parts block of stage d5 (until then in the held-apart
+# tiny_relations_full.yaml, the pattern of Jon's ruling WM.63): the parts draw from streams of their
+# own, created after the taxonomy's existing streams, so with rich_kinds 0 the run is the run without
+# the block.
 
 name: tiny_relations
 seed: 1
@@ -20,3 +24,10 @@ instances:
 
 scalars:
   count: 1
+
+parts:
+  rich_kinds: 2                  # the kinds of part (PART.<n>) that get part properties and a count, drawn uniformly from taxonomy:parts (the specification's tiny value: 2 of 8); 0 gives the taxonomy without parts, byte for byte
+  properties: 2                  # the shared part properties PARTPROPERTY.1 and 2; each combination with a rich kind is a feature of the whole, PART.<n>.PARTPROPERTY.<m>
+  proportion_determined: 0.25    # the share of the combinations determined by rules, drawn from taxonomy:part_rules
+  counts: [1, 2, 4]              # the typical counts a category draws from, with equal weights, from taxonomy:part_tree
+  count_exception_rate: 0.05     # the rate at which an instance with the part has one fewer than its category's typical count, never below 1, from taxonomy:part_instances

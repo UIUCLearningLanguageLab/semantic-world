@@ -27,7 +27,7 @@ from semantic_world.world.constraints import (
     Relations,
     constraint_label,
     generate_relations,
-    leaf_pair_density,
+    relations_with_own,
 )
 from semantic_world.world.event_file import EventFile
 from semantic_world.world.event_tree import EventTree
@@ -226,31 +226,10 @@ def apply_part_quota(
     new_relations = relations
     if changed_two_place:
         assert relations is not None
-        density = relations.constraint_density
-        if density is not None:
-            leaves = taxonomy.tree.leaves
-            leaf_values = np.stack([leaf.values for leaf in leaves])
-            leaf_scalars = np.stack([leaf.scalars for leaf in leaves])
-            leaf_counts = np.stack([leaf.counts for leaf in leaves])
-            density = dict(density)
-            for label in chosen:
-                if label in own and not label.startswith(f"{ONE_PLACE}."):
-                    density[own[label].label] = leaf_pair_density(
-                        [own[label]], leaf_values, leaf_scalars, leaf_counts
-                    )
-        new_relations = Relations(
-            relations.event_tree,
-            relations.feature_constraints,
-            own,
-            relations.instances,
-            constraint_density=density,
-            event_type_density=relations.event_type_density,
-            event_type_tries=relations.event_type_tries,
-            outside_range=relations.outside_range,
-            warnings=relations.warnings,
-            category_redraws=relations.category_redraws,
-            explicit=relations.explicit,
-        )
+        redrawn = [
+            label for label in chosen if label in own and not label.startswith(f"{ONE_PLACE}.")
+        ]
+        new_relations = relations_with_own(relations, own, taxonomy.tree, redrawn)
     return new_unary, new_relations, stats
 
 
@@ -304,28 +283,8 @@ def _with_own_constraints(
                 "unknown event type; the world has none with this label",
             )
         own[label] = constraint
-    density = relations.constraint_density
-    if density is not None:
-        leaf_values = np.stack([leaf.values for leaf in taxonomy.tree.leaves])
-        leaf_scalars = np.stack([leaf.scalars for leaf in taxonomy.tree.leaves])
-        leaf_counts = np.stack([leaf.counts for leaf in taxonomy.tree.leaves])
-        density = dict(density)
-        for label in explicit:
-            density[own[label].label] = leaf_pair_density(
-                [own[label]], leaf_values, leaf_scalars, leaf_counts
-            )
-    return Relations(
-        relations.event_tree,
-        relations.feature_constraints,
-        own,
-        relations.instances,
-        constraint_density=density,
-        event_type_density=relations.event_type_density,
-        event_type_tries=relations.event_type_tries,
-        outside_range=relations.outside_range,
-        warnings=relations.warnings,
-        category_redraws=relations.category_redraws,
-        explicit=frozenset(explicit),
+    return relations_with_own(
+        relations, own, taxonomy.tree, list(explicit), explicit=frozenset(explicit)
     )
 
 
