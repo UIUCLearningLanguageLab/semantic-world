@@ -96,7 +96,7 @@ pair_fluents:
   functional_rate: 0.25
   backward_functional_rate: 0.25              # the probability that a pair fluent that is not symmetric is backward functional (stage d2, WM.80)
   initial_rates: [0.0, 0.05, 0.2]
-  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3, partners: 0.05}   # partners (stage d4, WM.98): a two-place event type's pair literal replaced by PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT, the two at neighboring places, from world:coordinates
+  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3, partners: 0.05, chain: 0.3}   # partners (stage d4, WM.98): a two-place event type's pair literal replaced by PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT, the two at neighboring places, from world:coordinates; chain (stage d7, WM.156): a drawn pair literal, in a precondition or a condition, replaced by CHAIN.PAIRFL.k(x, y) on an acyclic pair fluent, a chain of its pairs leading from one participant to the other, from the parts world:acyclic:chain and world:acyclic:chain_conditions; 0 outside the full worlds until stage d7b
   same_rules: 2
   derived_rules: 1
   rule_weight: 1.0

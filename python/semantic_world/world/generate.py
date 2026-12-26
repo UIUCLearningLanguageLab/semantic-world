@@ -443,7 +443,11 @@ def define(config: Config) -> WorldResult:
     if replaced:
         fluents = replaced["fluents"]
         derived_initial = replaced["derived_initial"]
-    initial_present = _initial_present(fluents, derived_initial)
+    # the values present at the start, and (Jon's ruling WM.147, stage d7) the derived
+    # fluents' values the reachability analysis over the effects finds reachable
+    initial_present = _initial_present(fluents, derived_initial) | set(
+        event_types.derived_achievable
+    )
     features = tuple(f.label for f in taxonomy.features.features)
     _check(
         event_types,

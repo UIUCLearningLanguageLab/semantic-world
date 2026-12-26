@@ -219,6 +219,8 @@ def fixed_by_rule(
             return None
         if has == 0:
             return 0
+        if category.typical.size == 0:
+            return None  # a stand-in category without typical counts (the generic noun): open
         typical = int(category.typical[c.column])
         lowest = max(typical - 1, 1) if exception_rate > 0 else typical
         if (typical >= c.threshold) == (lowest >= c.threshold):

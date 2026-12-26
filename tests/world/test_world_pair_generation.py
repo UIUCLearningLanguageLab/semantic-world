@@ -335,8 +335,9 @@ def test_the_code_defaults_follow_default_yaml_and_the_specification() -> None:
         "symmetry": {"symmetric": 1.0, "asymmetric": 1.0, "general": 1.0},
         "functional_rate": 0.25,
         "initial_rates": [0.0, 0.05, 0.2],
-        # stage d4: partners replaces a drawn literal, only in a world with places in space
-        "literal_kinds": {"pair": 0.6, "same": 0.1, "some": 0.3, "partners": 0.05},
+        # stage d4: partners replaces a drawn literal, only in a world with places in space;
+        # stage d7a: chain replaces one too, on an acyclic pair fluent, 0 until stage d7b
+        "literal_kinds": {"pair": 0.6, "same": 0.1, "some": 0.3, "partners": 0.05, "chain": 0.0},
         "same_rules": 2,
         "derived_rules": 1,
         "rule_weight": 1.0,

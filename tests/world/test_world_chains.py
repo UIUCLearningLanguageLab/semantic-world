@@ -1148,3 +1148,165 @@ def test_generation_draws_conditions_on_adds_on_acyclic_pair_fluents() -> None:
                 assert profile_violations(fluent, matrix) == []
         break
     assert found, "no conditional add on the acyclic pair fluent in five seeds"
+
+
+# ---------------------------------------------------------------------------------------------
+# The chain kind in the drawn pool (stage d7a, Jon's ruling WM.156)
+# ---------------------------------------------------------------------------------------------
+
+CHAIN_KINDS = {"pair": 0.6, "same": 0.1, "some": 0.3, "partners": 0.05, "chain": 20}
+"""Kind weights under which nearly every drawn pair literal of a two-place event type is
+replaced by a chain literal."""
+CHAIN_POOL = {
+    "pair_fluents": {"same_rules": 0, "literal_kinds": CHAIN_KINDS},
+    "event_types": {"preconditions": {"pair_share": 1.0}},
+}
+"""The quota ``same_rules`` runs first and fills the two-place event types' pair slots with
+``SAME`` on the location fluent (WM.132), so the tests turn it off, and draw every precondition
+literal as a pair literal, to see the kind land."""
+
+
+def _drawn_chain_literals(result: WorldResult) -> dict[str, list[PairLiteral]]:
+    """The chain literals of the preconditions that are not compiled, by leaf event type."""
+    return {
+        et.label: [
+            lit
+            for lit in et.precondition
+            if isinstance(lit, PairLiteral) and lit.kind == COMPUTED_CHAIN and not lit.compiled
+        ]
+        for et in result.event_types.leaves
+    }
+
+
+def _chain_conditions(result: WorldResult) -> list[tuple[str, PairLiteral]]:
+    return [
+        (et.label, lit)
+        for et in result.event_types.leaves
+        for effect in et.effects
+        for lit in effect.condition
+        if isinstance(lit, PairLiteral) and lit.kind == COMPUTED_CHAIN
+    ]
+
+
+def test_the_defaults_keep_the_chain_kind_off_and_the_full_worlds_turn_it_on() -> None:
+    for name in ("tiny", "default"):
+        assert load_config(DATA / f"{name}.yaml").pair_fluents.literal_kinds.get("chain", 0) == 0
+    for name in ("tiny_full", "default_full"):
+        assert load_config(DATA / f"{name}.yaml").pair_fluents.literal_kinds["chain"] == 0.3
+    with pytest.raises(ConfigError, match="literal_kinds"):
+        config_from_mapping(
+            _deep_update(_mapping("tiny"), {"pair_fluents": {"literal_kinds": {"chains": 1}}}),
+            source="<test>",
+        )
+
+
+def test_without_an_acyclic_pair_fluent_the_chain_kind_reads_nothing() -> None:
+    plain = _world("tiny")
+    weighted = _world("tiny", {"pair_fluents": {"literal_kinds": CHAIN_KINDS}})
+    assert weighted.rule_set_id == plain.rule_set_id
+    assert not any(k.startswith("chain") for k in weighted.event_types.pair_stats)
+
+
+def test_the_chain_kind_replaces_pair_literals_at_its_share_from_its_own_part() -> None:
+    zero = _world(
+        "tiny_full",
+        GENERAL_ACYCLIC,
+        CHAIN_POOL,
+        {"pair_fluents": {"literal_kinds": {**CHAIN_KINDS, "chain": 0}}},
+    )
+    assert "chain_replacement_draws" not in zero.event_types.pair_stats
+    assert not any(_drawn_chain_literals(zero).values())
+    high = _world("tiny_full", GENERAL_ACYCLIC, CHAIN_POOL)
+    stats = high.event_types.pair_stats
+    assert stats["chain_replacement_draws"] > 0
+    assert stats["chain_replacements"] > 0
+    found = {label: lits for label, lits in _drawn_chain_literals(high).items() if lits}
+    assert found
+    # an event-type feature's literal, inherited by every event type with the feature, is
+    # never replaced by a chain literal (as WM.145 keeps SAME between entities out of them)
+    assert not any(
+        isinstance(lit, PairLiteral) and lit.kind == COMPUTED_CHAIN
+        for lit in high.event_types.feature_preconditions.values()
+        if lit is not None
+    )
+    runtime = high.definition.runtime()
+    acyclic = {f.label for f in runtime.pair_fluents if f.acyclic}
+    by_label = {et.label: et for et in high.event_types.event_types}
+    for label, literals in found.items():
+        assert by_label[label].arity == 2
+        for lit in literals:
+            assert lit.pair_fluent in acyclic
+            assert lit.fact == chain_label(lit.pair_fluent)
+            assert set(lit.roles) == {"agent", "patient"}
+            assert lit.origin is None
+    assert high.stats["computed"]["literals"]["preconditions"]["chain"] >= sum(
+        len(lits) for lits in found.values()
+    )
+    # the kind draws from the part world:acyclic:chain: the event types that got no replacement
+    # are those of the world with the weight 0 (the pair literal drawn before the replacement
+    # is the same draw), but for the fix-ups a changed precondition sets off
+    on = {et["label"]: et for et in high.definition.record()["event_types"]}
+    off = {et["label"]: et for et in zero.definition.record()["event_types"]}
+    unchanged = [label for label in on if label not in found and on[label] == off[label]]
+    assert len(unchanged) >= len(on) - len(found) - 4
+    # the runtime and the brute-force evaluator agree on the legal bindings of the event types
+    # that read a drawn chain literal, in random states
+    record, entities, _ = fixture_inputs(high.definition)
+    brute = BruteForce(record, entities, fixture_places(high.definition) or ())
+    rng = np.random.default_rng(20261226)
+    legal = 0
+    for _ in range(40):
+        state = _random_state(runtime, rng)
+        brute_state = _brute_state(runtime, state)
+        numeric = _brute_numeric(runtime, state)
+        pairs = _brute_pairs(runtime, state)
+        for label in found:
+            got = [_labels(runtime, label, b) for b in legal_bindings(runtime, state, label)]
+            assert got == brute.legal_bindings(label, brute_state, None, numeric, pairs), label
+            legal += len(got)
+    assert legal > 0
+
+
+def test_the_chain_kind_replaces_condition_literals_from_its_own_part() -> None:
+    """With every effect conditional and every condition literal a pair literal, some condition
+    of some seed gets a chain literal over the event type's two roles, from
+    ``world:acyclic:chain_conditions``."""
+    every = {
+        "event_types": {
+            "effects": {
+                "conditional_share": 1.0,
+                "condition_kinds": {"feature": 0, "fluent": 0, "numeric": 0, "pair": 1.0},
+            }
+        }
+    }
+    draws = replacements = 0
+    for seed in (1, 2, 3, 4, 5):
+        result = _world("tiny_full", GENERAL_ACYCLIC, CHAIN_POOL, every, seed=seed)
+        stats = result.event_types.pair_stats
+        draws += stats["chain_condition_replacement_draws"]
+        replacements += stats["chain_condition_replacements"]
+        conditions = _chain_conditions(result)
+        # a replaced condition on an event-type feature's effect reaches the leaves that
+        # keep the effect, and a dropped effect takes its condition with it
+        on_features = [
+            lit
+            for effect in result.event_types.feature_effects.values()
+            if effect is not None
+            for lit in effect.condition
+            if isinstance(lit, PairLiteral) and lit.kind == COMPUTED_CHAIN
+        ]
+        dropped = sum(
+            v
+            for k, v in result.event_types.stats.items()
+            if k.startswith("effects_dropped") or k == "conditions_dropped"
+        )
+        assert len(conditions) + len(on_features) >= stats["chain_condition_replacements"] - dropped
+        runtime = result.definition.runtime()
+        acyclic = {f.label for f in runtime.pair_fluents if f.acyclic}
+        for label, lit in conditions:
+            assert result.event_types.event_type(label).arity == 2
+            assert lit.pair_fluent in acyclic and lit.fact == chain_label(lit.pair_fluent)
+            assert set(lit.roles) == {"agent", "patient"}
+        assert result.stats["computed"]["literals"]["conditions"]["chain"] == len(conditions)
+    assert draws > 0
+    assert replacements > 0

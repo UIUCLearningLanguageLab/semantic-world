@@ -92,6 +92,11 @@ from semantic_world.world.fixtures import BruteEvent, BruteForce, BrutePairs
 from semantic_world.world.sorts import PLACE_SORT, Sorts
 
 THING = "THING"
+PART_PROPERTY = "part_property"
+PART_PROPERTY_INFIX = ".PARTPROPERTY."
+COUNT = "count"
+COUNT_PREFIX = "COUNT."
+COUNT_THRESHOLD = "count_threshold"
 PLACE_EVENT_TYPE = "place_event_type"
 EVENT_TYPE_KINDS = ("event_type", PLACE_EVENT_TYPE)
 """The kinds of event-type record that name events: an entity event type, and (stage c3a) a
@@ -142,7 +147,25 @@ class Oracle:
         self.free = {
             s["label"]
             for s in self.record["symbols"]
-            if s["kind"] in ("property", "part") and not s["derived"]
+            if s["kind"] in ("property", "part", PART_PROPERTY) and not s["derived"]
+        }
+        # The parts of stage d5 of phase (d) (``docs/specs/WORLD_PHASE_D.md``, "Parts"): a
+        # part property ``PART.<n>.PARTPROPERTY.<m>`` is a feature of the whole gated by its
+        # part (free: its bit and the part; determined: its rule, which reads the part), and a
+        # count ``COUNT.PART.<n>`` is an integer of the entity that rules read at thresholds,
+        # ``COUNT.PART.<n> >= k``; an entity has its category's typical count with the part, or
+        # one fewer at the exception rate (``taxonomy/parts.csv``, ``taxonomy/config.yaml``).
+        # The corpus states neither (stage d7); the oracle reads them in the fixed test and,
+        # through the brute-force evaluator, in the requirements.
+        self.gate = {
+            s["label"]: s["label"].split(PART_PROPERTY_INFIX, 1)[0]
+            for s in self.record["symbols"]
+            if s["kind"] == PART_PROPERTY
+        }
+        self.count_part = {
+            s["label"]: s["label"][len(COUNT_PREFIX) :]
+            for s in self.record["symbols"]
+            if s["kind"] == COUNT
         }
         self.derived = {
             s["label"]
@@ -223,6 +246,17 @@ class Oracle:
         config = yaml.safe_load((folder / "taxonomy" / "config.yaml").read_text(encoding="utf-8"))
         self.drift = config["scalars"]["drift"]["values"]
         self.instance_drift = config["scalars"]["instance_drift"]
+        # the typical counts of every category (stage d5), by category and count label, and
+        # the exception rate; a taxonomy without rich kinds of part writes no parts.csv
+        self.typical: dict[str, dict[str, int]] = {}
+        self.count_exception_rate = 0.0
+        parts_file = folder / "taxonomy" / "parts.csv"
+        if parts_file.is_file():
+            for row in pl.read_csv(parts_file, infer_schema_length=None).iter_rows(named=True):
+                self.typical[str(row["label"])] = {
+                    str(k): int(v) for k, v in row.items() if k != "label"
+                }
+            self.count_exception_rate = float(config["parts"]["count_exception_rate"])
         # The place taxonomy (stage c5b), read from the place run the world wrote to places/:
         # its tree, its defining features, its generative values, and its scalar settings, for
         # the class-level facts about categories of places and their fixed test. The labels of
@@ -419,7 +453,8 @@ class Oracle:
         return self.rules[feature]
 
     def _inputs(self, feature: str) -> list[tuple]:
-        """A rule's inputs: ``("feature", label)``, ``("threshold", scalar, threshold)``, or
+        """A rule's inputs: ``("feature", label)``, ``("threshold", scalar, threshold)``,
+        ``("count", count, threshold)`` (a count threshold, stage d5), or
         ``("constraint", output)``."""
         found = []
         for index in self._rule_of(feature)["inputs"]:
@@ -428,36 +463,65 @@ class Oracle:
                 found.append(("feature", literal["feature"]))
             elif literal["kind"] == "threshold":
                 found.append(("threshold", literal["scalar"], literal["threshold"]))
+            elif literal["kind"] == COUNT_THRESHOLD:
+                found.append(("count", literal["count"], int(literal["threshold"])))
             elif literal["kind"] == "constraint":
                 found.append(("constraint", literal["constraint"]))
             else:
                 raise AssertionError(f"a static rule reads {literal['kind']}")
         return found
 
-    def _cone(self, feature: str, free: set[str], thresholds: set[tuple[str, float]]) -> None:
+    def _cone(
+        self,
+        feature: str,
+        free: set[str],
+        thresholds: set[tuple[str, float]],
+        counts: set[tuple[str, int]] | None = None,
+    ) -> None:
+        """The free features, the scalar thresholds, and (stage d5) the count thresholds a
+        feature depends on; a free part property's bit and its part both count, and a count
+        threshold's part does too."""
+        counts = set() if counts is None else counts
         if feature in self.free:
             free.add(feature)
+            if feature in self.gate:
+                self._cone(self.gate[feature], free, thresholds, counts)
             return
         for item in self._inputs(feature):
             if item[0] == "feature":
-                self._cone(item[1], free, thresholds)
+                self._cone(item[1], free, thresholds, counts)
             elif item[0] == "threshold":
                 thresholds.add((item[1], item[2]))
+            elif item[0] == "count":
+                counts.add((item[1], item[2]))
+                self._cone(self.count_part[item[1]], free, thresholds, counts)
             else:
-                self._cone_rule(item[1], free, thresholds)
+                self._cone_rule(item[1], free, thresholds, counts)
 
-    def _cone_rule(self, output: str, free: set[str], thresholds: set[tuple[str, float]]) -> None:
+    def _cone_rule(
+        self,
+        output: str,
+        free: set[str],
+        thresholds: set[tuple[str, float]],
+        counts: set[tuple[str, int]],
+    ) -> None:
         for index in self.rules[output]["inputs"]:
             literal = self.literals[index]
             if literal["kind"] == "feature":
-                self._cone(literal["feature"], free, thresholds)
+                self._cone(literal["feature"], free, thresholds, counts)
             elif literal["kind"] == "threshold":
                 thresholds.add((literal["scalar"], literal["threshold"]))
+            elif literal["kind"] == COUNT_THRESHOLD:
+                counts.add((literal["count"], int(literal["threshold"])))
+                self._cone(self.count_part[literal["count"]], free, thresholds, counts)
             else:
-                self._cone_rule(literal["constraint"], free, thresholds)
+                self._cone_rule(literal["constraint"], free, thresholds, counts)
 
     def _value(self, feature: str, setting: dict[str, int], literals: dict) -> int:
         if feature in setting:
+            if feature in self.gate:
+                # a free part property (stage d5): its bit gated by its part
+                return setting[feature] & self._value(self.gate[feature], setting, literals)
             return setting[feature]
         return self._rule_value(self._rule_of(feature), setting, literals)
 
@@ -469,10 +533,36 @@ class Oracle:
                 bit = self._value(literal["feature"], setting, literals)
             elif literal["kind"] == "threshold":
                 bit = literals[(literal["scalar"], literal["threshold"])]
+            elif literal["kind"] == COUNT_THRESHOLD:
+                # a count threshold (stage d5): "at least k" of the count, and the part
+                bit = literals[(literal["count"], int(literal["threshold"]))] & self._value(
+                    self.count_part[literal["count"]], setting, literals
+                )
             else:
                 bit = self._rule_value(self.rules[literal["constraint"]], setting, literals)
             index = 2 * index + bit
         return int(rule["truth_table"][index])
+
+    def _count_bits(self, term: dict[str, Any], count: str, threshold: int) -> int | None:
+        """The bits of "the count is at least k" of a count threshold when it is fixed for a
+        category term, else None (the taxonomy's rule, ``taxonomy.fixed``): 0 when the part is
+        fixed absent; when the part is fixed present, the category's typical count against
+        the threshold, if the exception's count (one fewer, never below 1, at a positive
+        exception rate) agrees; open otherwise, and open for the generic noun, which has no
+        typical count. Whether the part is fixed is this oracle's own fixed test."""
+        has = self.fixed(term, self.count_part[count])
+        if has is None:
+            return None
+        if has == 0:
+            return 0
+        typical_counts = self.typical.get(term["category"])
+        if typical_counts is None:
+            return None
+        typical = typical_counts[count]
+        lowest = max(typical - 1, 1) if self.count_exception_rate > 0 else typical
+        if (typical >= threshold) == (lowest >= threshold):
+            return int(typical >= threshold)
+        return None
 
     def fixed(self, term: dict[str, Any], feature: str) -> int | None:
         """The value that every possible member of a category term has on a feature, or None
@@ -499,8 +589,9 @@ class Oracle:
                 filters.append((name, value))
         free: set[str] = set()
         thresholds: set[tuple[str, float]] = set()
+        counts: set[tuple[str, int]] = set()
         for name in [feature] + [f for f, _ in filters]:
-            self._cone(name, free, thresholds)
+            self._cone(name, free, thresholds, counts)
         open_features = sorted(free - set(held))
         scalars_fixed = (
             category != THING
@@ -517,15 +608,30 @@ class Oracle:
             ]
         else:
             positions = [list(range(len(groups[s]) + 1)) for s in scalars]
+        # the count thresholds (stage d5): fixed ones hold their bits, open ones are enumerated
+        # by the intervals between the thresholds on one count, as the scalars are
+        held_counts: dict[tuple[str, int], int] = {}
+        count_groups: dict[str, list[int]] = {}
+        for count, threshold in sorted(counts):
+            bits = self._count_bits(term, count, threshold)
+            if bits is None:
+                count_groups.setdefault(count, []).append(threshold)
+            else:
+                held_counts[(count, threshold)] = bits
+        count_labels = sorted(count_groups)
+        positions += [list(range(len(count_groups[c]) + 1)) for c in count_labels]
         seen: set[int] = set()
         for bits in itertools.product((0, 1), repeat=len(open_features)):
             setting = {**held, **dict(zip(open_features, bits, strict=True))}
             for chosen in itertools.product(*positions):
-                literals = {}
-                for scalar, position in zip(scalars, chosen, strict=True):
+                literals: dict[tuple, int] = dict(held_counts)
+                for scalar, position in zip(scalars, chosen[: len(scalars)], strict=True):
                     # a value above `position` of the sorted thresholds makes those literals true
                     for rank, threshold in enumerate(sorted(groups[scalar])):
                         literals[(scalar, threshold)] = int(rank < position)
+                for count, position in zip(count_labels, chosen[len(scalars) :], strict=True):
+                    for rank, threshold in enumerate(sorted(count_groups[count])):
+                        literals[(count, threshold)] = int(rank < position)
                 memo = dict(setting)
                 if all(self._value(f, memo, literals) == v for f, v in filters):
                     seen.add(self._value(feature, memo, literals))

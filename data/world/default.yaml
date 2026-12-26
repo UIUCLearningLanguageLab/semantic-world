@@ -78,7 +78,7 @@ pair_fluents:                                 # the pair fluents (stage c2b), in
   symmetry: {symmetric: 1, asymmetric: 1, general: 1}   # weights over a pair fluent's symmetry
   functional_rate: 0.25                       # the probability that a pair fluent is functional (at most one partner in each row)
   initial_rates: [0.0, 0.05, 0.2]             # each pair fluent's initial rate is drawn from this list
-  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3, partners: 0.05}   # weights over the kind of a drawn pair literal: a pair, SAME, or SOME and SOMEOF; partners (stage d4, WM.98) replaces a drawn literal by PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT, only when the world has places in space
+  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3, partners: 0.05, chain: 0}   # weights over the kind of a drawn pair literal: a pair, SAME, or SOME and SOMEOF; partners (stage d4, WM.98) replaces a drawn literal by PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT, only when the world has places in space; chain (stage d7a, WM.156) replaces a drawn pair literal of a two-place event type, or a drawn pair condition, by CHAIN.PAIRFL.k(x, y) on an acyclic pair fluent, 0 until stage d7b (0.3 in default_full.yaml)
   same_rules: 2                               # two-place event types that must require SAME on a location fluent (stage c3b; nothing without location fluents)
   derived_rules: 1                            # derived fluents whose rule must read a SOME or SOMEOF literal
   rule_weight: 1.0                            # the weight of a SOME or SOMEOF literal in the input pool of the other derived fluents' rules

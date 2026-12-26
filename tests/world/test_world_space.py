@@ -639,12 +639,14 @@ def test_the_partners_kind_replaces_pair_literals_at_its_share_from_its_own_part
     # the quota same_rules runs first (WM.132) and gives both of the tiny full world's two-place
     # event types with a pair literal SAME on the location fluent, which the partners literal
     # contradicts; so this test turns the quota off to see the kind land
+    # the overrides merge key by key into tiny_full.yaml's weights, which since stage d7a
+    # carry partners and chain, so both replacement kinds are written at 0 here
     zero = _world(
         "tiny_full",
         {
             "pair_fluents": {
                 "same_rules": 0,
-                "literal_kinds": {"pair": 0.6, "same": 0.1, "some": 0.3},
+                "literal_kinds": {"pair": 0.6, "same": 0.1, "some": 0.3, "partners": 0, "chain": 0},
             }
         },
     )
@@ -655,7 +657,13 @@ def test_the_partners_kind_replaces_pair_literals_at_its_share_from_its_own_part
         {
             "pair_fluents": {
                 "same_rules": 0,
-                "literal_kinds": {"pair": 0.6, "same": 0.1, "some": 0.3, "partners": 20},
+                "literal_kinds": {
+                    "pair": 0.6,
+                    "same": 0.1,
+                    "some": 0.3,
+                    "partners": 20,
+                    "chain": 0,
+                },
             }
         },
     )
@@ -766,12 +774,18 @@ def test_the_corpus_scene_block_accepts_neighbors() -> None:
     from semantic_world.corpus.config import load_config as load_corpus_config
 
     config = load_corpus_config(Path("data/corpus/tiny.yaml"))
-    assert config.scene.extra_places == 1
+    # since stage d7a the default is None, written as ``world``: the world decides (WM.129)
+    assert config.scene.extra_places is None
+    assert config.scene.resolved()["extra_places"] == "world"
     data = yaml.safe_load(Path("data/corpus/tiny.yaml").read_text(encoding="utf-8"))
     data.setdefault("scene", {})
-    data["scene"]["extra_places"] = "neighbors"
+    data["scene"]["extra_places"] = 1
     from semantic_world.corpus.config import config_from_mapping as corpus_from_mapping
 
+    assert corpus_from_mapping(data, source="<test>").scene.extra_places == 1
+    data["scene"]["extra_places"] = "world"
+    assert corpus_from_mapping(data, source="<test>").scene.extra_places is None
+    data["scene"]["extra_places"] = "neighbors"
     assert corpus_from_mapping(data, source="<test>").scene.extra_places == "neighbors"
     data["scene"]["extra_places"] = "some"
     with pytest.raises(ConfigError):

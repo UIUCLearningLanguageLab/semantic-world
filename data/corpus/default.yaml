@@ -65,7 +65,7 @@ scene:
   participant_weights: {thematic: 1.0, taxonomic: 0.5, constant: 0.1}
   policy: uniform_event          # the selection policy: uniform_event (uniform over all legal events) or uniform_event_type (the kind, then the event type, then a binding)
   initial: keep                  # keep: scenes start from the entities' initial values; redraw: each scene redraws its participants' initial values
-  extra_places: 1                # in a world with location fluents (stage c3a): places drawn beside the participants' places
+  extra_places: world            # in a world with location fluents (stage c3a): the places drawn beside the participants' places; world (the default since stage d7, WM.129) lets the world decide: the neighbors of the participants' places with adjacency (stage d4), 1 place drawn uniformly from the others without; a number keeps phase (c)'s draw, neighbors asks for the neighbors
   places: episode                # episode: the participants' places plus the extra places; all: every place in every scene
   initial_location: world        # world: each participant's own initial place; seed: the seed entity's place for every participant
 

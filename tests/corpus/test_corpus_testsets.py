@@ -43,7 +43,16 @@ from semantic_world.corpus.testsets import (
     falsify,
 )
 
-WORLDS = ("tiny", pytest.param("default", marks=pytest.mark.slow), "deep", "still")
+WORLDS = (
+    "tiny",
+    pytest.param("default", marks=pytest.mark.slow),
+    "deep",
+    "still",
+    # the worlds with the phase (d) features (stage d7a), on which the corpus says nothing new
+    "tiny_full",
+    "tiny_carry",
+    "tiny_assembly",
+)
 
 
 def true_items(case, per_kind: int = 12) -> list:

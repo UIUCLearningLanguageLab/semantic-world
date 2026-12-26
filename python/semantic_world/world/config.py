@@ -267,20 +267,35 @@ class NumericFluentsConfig:
         }
 
 
-PAIR_LITERAL_KINDS = ("pair", "same", "some", "partners")
+PAIR_LITERAL_KINDS = ("pair", "same", "some", "partners", "chain")
 """The kinds of a drawn pair literal (``pair_fluents.literal_kinds``): a pair literal, ``SAME``,
-``some``, which covers ``SOME`` and ``SOMEOF`` (WM.52), and ``partners`` (stage d4)."""
+``some``, which covers ``SOME`` and ``SOMEOF`` (WM.52), ``partners`` (stage d4), and ``chain``
+(stage d7, WM.156)."""
 DRAWN_PAIR_LITERAL_KINDS = ("pair", "same", "some")
-"""The kinds the pair literal draw itself picks among; ``partners`` replaces a drawn literal
-afterwards, from a stream of its own, so that its weight leaves the draw as it was."""
+"""The kinds the pair literal draw itself picks among; ``partners`` and ``chain`` replace a
+drawn literal afterwards, each from a stream part of its own, so that their weights leave the
+draw as it was."""
 DEFAULT_PAIR_SYMMETRY = {"symmetric": 1.0, "asymmetric": 1.0, "general": 1.0}
 DEFAULT_PAIR_INITIAL_RATES = (0.0, 0.05, 0.2)
-DEFAULT_PAIR_LITERAL_KINDS = {"pair": 0.6, "same": 0.1, "some": 0.3, "partners": 0.05}
+DEFAULT_PAIR_LITERAL_KINDS = {
+    "pair": 0.6,
+    "same": 0.1,
+    "some": 0.3,
+    "partners": 0.05,
+    "chain": 0.0,
+}
 """The kinds of a drawn pair literal. ``partners`` (stage d4, WM.98) is
 ``PARTNERS.PAIRFL.loc.ADJACENT(agent, patient)``, the two at neighboring places, drawn only in a
 world with adjacency, as a replacement of a drawn pair literal from the part
 ``world:coordinates:partners`` at the kind's share of the weights, so that with space off every
-pair literal is drawn as before."""
+pair literal is drawn as before. ``chain`` (stage d7, Jon's ruling WM.156) is
+``CHAIN.PAIRFL.k(x, y)`` on an acyclic pair fluent between entities (stage d6), a chain of its
+pairs leading from one participant to the other: a replacement of a drawn pair literal of a
+two-place event type, in a precondition from the part ``world:acyclic:chain`` and in a
+condition from ``world:acyclic:chain_conditions``, at the kind's share of the weights, drawn
+only in a world with an acyclic pair fluent; 0 by default until stage d7b moves the phase (d)
+settings into the tiny and default worlds, so that every world without the weight draws as
+before."""
 
 
 @dataclass(frozen=True)

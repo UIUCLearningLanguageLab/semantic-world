@@ -81,8 +81,25 @@ from semantic_world.corpus.propositions import (
 from semantic_world.corpus.realize import leaves, token_parts
 from semantic_world.corpus.renderings import formula
 
-WORLDS = ("tiny", pytest.param("default", marks=pytest.mark.slow), "deep", "still")
-COUNTS = {"tiny": 120, "default": 300, "deep": 150, "still": 120}
+WORLDS = (
+    "tiny",
+    pytest.param("default", marks=pytest.mark.slow),
+    "deep",
+    "still",
+    # the worlds with the phase (d) features (stage d7a), on which the corpus says nothing new
+    "tiny_full",
+    "tiny_carry",
+    "tiny_assembly",
+)
+COUNTS = {
+    "tiny": 120,
+    "default": 300,
+    "deep": 150,
+    "still": 120,
+    "tiny_full": 120,
+    "tiny_carry": 120,
+    "tiny_assembly": 120,
+}
 RICH = {
     "mention": {"relative_clauses": {"rate": 0.3, "max_depth": 2, "object_share": 0.4}},
     "propositions": {"restriction_rate": 0.3},

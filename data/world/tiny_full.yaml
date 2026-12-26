@@ -61,6 +61,7 @@ pair_fluents:
   carry: {conditional_share: 0.25}            # the carry modes (stage d3b, WM.85): each scoped pair fluent between entities that is not symmetric carries conditionally with this probability, from world:carry, else never
   adjacent_rules: 0                           # the quota of two-place event types that need PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT, the two at neighboring places (stage d4, WM.98); 1 by default, 0 in the tiny world, which has four places
   acyclic_share: 0.5                          # the share of the asymmetric and general pair fluents between entities that are acyclic (stage d6, WM.81), drawn from world:acyclic; each has its chain fact CHAIN.PAIRFL.k, and every add on it gains NOT CHAIN.PAIRFL.k(second, first); a carrying pair fluent is acyclic whatever the share
+  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3, partners: 0.05, chain: 0.3}   # chain (stage d7, WM.156): a two-place event type's drawn pair literal, in a precondition or a condition, replaced by CHAIN.PAIRFL.k(x, y) on an acyclic pair fluent, a chain of its pairs leading from one participant to the other, from the parts world:acyclic:chain and world:acyclic:chain_conditions; 0 outside the full worlds until stage d7b
 
 analysis:
   reachability: individual                    # the level of the reachability analysis (stage d2): symbol (the default) or individual, which also writes derived/reachability_individual.csv and the depth by individual (WM.111)

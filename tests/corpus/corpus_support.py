@@ -135,7 +135,18 @@ the scenes almost without two-place events.)"""
 WRITTEN_TAXONOMIES = {"deep": DEEP_TAXONOMY, "still": STILL_TAXONOMY}
 WRITTEN_EVENT_TYPES = {"deep": DEEP_EVENT_TYPES, "still": STILL_EVENT_TYPES}
 WRITTEN_SEEDS = {"deep": 3, "still": 2}
-EXAMPLE_WORLDS = {"tiny": TINY_WORLD, "default": DEFAULT_WORLD}
+TINY_FULL_WORLD = "data/world/tiny_full.yaml"
+TINY_CARRY_WORLD = "data/world/tiny_carry.yaml"
+TINY_ASSEMBLY_WORLD = "data/world/tiny_assembly.yaml"
+EXAMPLE_WORLDS = {
+    "tiny": TINY_WORLD,
+    "default": DEFAULT_WORLD,
+    # the worlds with the phase (d) features (stage d7a): the corpus runs on them and says
+    # nothing new, and the oracle replays their links, carrying, adjacency, parts, and chains
+    "tiny_full": TINY_FULL_WORLD,
+    "tiny_carry": TINY_CARRY_WORLD,
+    "tiny_assembly": TINY_ASSEMBLY_WORLD,
+}
 
 
 def world_over(name: str, taxonomy_path: str, seed: int, event_types: str = "") -> str:
