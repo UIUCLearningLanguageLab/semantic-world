@@ -90,13 +90,17 @@ from semantic_world.world.history import replay
 
 WORLDS = ("tiny", pytest.param("default", marks=pytest.mark.slow))
 LIVELY_WORLDS = ("tiny_chain", pytest.param("default", marks=pytest.mark.slow))
-"""The worlds of the tests that need moves and pairs in the documents: the tiny world of stage
-d7b rarely moves at seed 1 (its two moves are legal for no binding at ``TIME.1`` and make 1.5
-percent of the events of its statistics episodes) and its two pair fluents between entities
-hold for few pairs (one has no initial pair, the other is the attachment, scoped to its place),
-so its corpus has few location, pair, or place sentences; the tests of what those sentences
-and items must be run on the chain example's world, whose pair fluents are not scoped and
-whose moves are often legal. The truth tests stay on ``tiny``."""
+"""The worlds of the tests that need pairs and moves in quantity: the tiny world's two pair
+fluents between entities hold for few pairs (one has no initial pair, the other is the
+attachment, scoped to its place) and its one move is legal in about 3 percent of the events of
+its statistics episodes, so its corpus at seed 1 has no initial-state sentence about a pair
+between entities, no result sentence about a place left, and no possible object-changed event
+item; the three tests of those run on the chain example's world, whose pair fluents are not
+scoped and whose moves are often legal. The other three tests that stage d7b moved here (the
+descriptions and comparisons of places, and the blocked sentences) are back on ``tiny`` since
+the stage's follow-up, where the quota ``act_rules`` (WM.173) made one of its two place event
+types an act and the attachment's rate of 0.5 leaves its move legal often enough (WM.172). The
+truth tests stay on ``tiny``."""
 UNNAMED_LABELS = ("SOME.", "SOMEOF.", "EVERYPLACE")
 """The labels of phase (c) that no word of the corpus carries: ``SOME`` and ``SOMEOF`` (WM.55;
 since stage c5a ``SOME`` is said with the pair fluent's preposition and a quantified object, and
@@ -413,9 +417,9 @@ def test_narratives_report_the_moves_and_the_acts(cases, runs, name) -> None:
     assert narrated["move"] > 0
     if name == "default":
         assert in_clauses > 0
-        # the default world of stage d7b drew four moves and no act at seed 1
-        if any(world.place_event_kind(label) == "act" for label in world.place_event_types):
-            assert narrated["act"] > 0
+        # since the stage d7b follow-up the quota act_rules (WM.173) gives both worlds an act
+        assert any(world.place_event_kind(label) == "act" for label in world.place_event_types)
+        assert narrated["act"] > 0
 
 
 @pytest.mark.parametrize("name", LIVELY_WORLDS)
@@ -1070,7 +1074,7 @@ def test_place_poles_tell_places_apart(cases, runs, name) -> None:
     assert stats["place_definite"] == distinguished + undistinguished
 
 
-@pytest.mark.parametrize("name", LIVELY_WORLDS)
+@pytest.mark.parametrize("name", WORLDS)
 def test_places_are_described(cases, runs, name) -> None:
     """A narrative describes a place that an event sentence mentioned, at
     ``documents.place_description_rate`` (Jon's ruling 3 of WM.73): an instance-level sentence
@@ -1112,7 +1116,7 @@ def test_places_are_described(cases, runs, name) -> None:
     assert not any(s.section == PLACE_DESCRIPTION for d in silent.documents for s in d.sentences)
 
 
-@pytest.mark.parametrize("name", LIVELY_WORLDS)
+@pytest.mark.parametrize("name", WORLDS)
 def test_places_are_compared(cases, runs, name) -> None:
     """A sentence that introduces a second place of the scene can be followed, at
     ``documents.comparative_rate``, by a comparison of the two places on a place scalar
@@ -1148,7 +1152,7 @@ def test_places_are_compared(cases, runs, name) -> None:
     assert not any(s.section == PLACE_COMPARATIVE for d in silent.documents for s in d.sentences)
 
 
-@pytest.mark.parametrize("name", LIVELY_WORLDS)
+@pytest.mark.parametrize("name", WORLDS)
 def test_blocked_sentences_cover_place_events_and_skip_a_move_to_the_agents_own_place(
     cases, runs, name
 ) -> None:
@@ -1197,9 +1201,9 @@ def test_blocked_sentences_cover_place_events_and_skip_a_move_to_the_agents_own_
     if name == "default":
         assert blockable_moves and kinds["move", False] > 0, kinds
         assert kinds["move", True] > 0, kinds
-        # the default world of stage d7b drew four moves and no act at seed 1
-        if any(world.place_event_kind(label) == "act" for label in world.place_event_types):
-            assert kinds["act", False] > 0, kinds
+        # since the stage d7b follow-up the quota act_rules (WM.173) gives the world an act
+        assert any(world.place_event_kind(label) == "act" for label in world.place_event_types)
+        assert kinds["act", False] > 0, kinds
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1295,8 +1299,14 @@ def test_the_test_sets_hold_pair_location_same_and_place_event_items(cases, runs
     ]
     if not swappable:
         assert state_kinds["pair", "role"] == 0
-    if name == "default":
+    if name == "tiny_chain":
+        # pair state items with the subject or the object changed need a pair between two
+        # referents that holds at the scene's final time: common on the chain example's world,
+        # whose pair fluents are not scoped; in the default corpus (500 pairs a set) a draw
+        # outcome, since its two pair fluents that can hold are scoped to the place and the
+        # moves end them (none at seed 1 since the stage d7b follow-up, a few at stage d7b)
         assert state_kinds["pair", "object"] > 0 and state_kinds["pair", "subject"] > 0
+    if name == "default":
         assert event_kinds[EVENT, "object", "impossible"] > 0
         assert event_kinds[EVENT, "object", "blocked"] > 0
 

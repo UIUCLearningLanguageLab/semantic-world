@@ -32,7 +32,9 @@ from semantic_world.world.capacities import (
 )
 from semantic_world.world.carry import (
     CARRY_PART,
+    CARRY_STREAM,
     COMPUTED_CONDITIONS_STREAM,
+    CONDITIONAL_RULES_PART,
     PLACES_PART,
     direction_facts,
     draw_carry_conditions,
@@ -94,6 +96,7 @@ from semantic_world.world.locations import with_location_fluents
 from semantic_world.world.numeric import NumericFluents, generate_numeric_fluents
 from semantic_world.world.pair_fluents import PairFluents, generate_pair_fluents
 from semantic_world.world.place_dynamics import (
+    ACT_RULES_PART,
     apply_place_dynamics,
     check_place_dynamics,
     draw_place_dynamics,
@@ -312,6 +315,7 @@ def define(config: Config) -> WorldResult:
         attachment_rng,
         explicit=event_file.pair_fluents if event_file is not None else None,
         explicit_source=event_file.source if event_file is not None else None,
+        rate=config.parts.attachment_rate,
     )
     links, link_draws = draw_links(
         pair_fluents, config.pair_fluents.links, streams.links, explicit_links
@@ -329,6 +333,11 @@ def define(config: Config) -> WorldResult:
         streams.carry,
         explicit=_event_file_carries(event_file),
         explicit_source=event_file.source if event_file is not None else None,
+        quota_rng=(
+            streams.part(CARRY_STREAM, CONDITIONAL_RULES_PART)
+            if config.pair_fluents.carry.conditional_rules > 0
+            else None
+        ),
     )
     if pair_fluents is not before_profiles:
         pool = computed_pool(statics, places, pair_fluents)
@@ -489,6 +498,11 @@ def define(config: Config) -> WorldResult:
         pool,
         streams.part(COMPUTED_CONDITIONS_STREAM, PLACES_PART),
         links=links,
+        quota_rng=(
+            streams.part("place_dynamics", ACT_RULES_PART)
+            if config.place_event_types is not None and config.place_event_types.act_rules > 0
+            else None
+        ),
     )
     # the automatic endings of the moves (stage d3a, WM.82): a move ends the mover's pairs of
     # every pair fluent scoped on its location fluent

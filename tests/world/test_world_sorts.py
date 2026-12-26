@@ -352,7 +352,13 @@ def test_same_is_a_declared_computed_fact_on_every_functional_pair_fluent(
 
 
 def test_the_loader_checks_the_declared_computed_facts(pairs_folder: Path, record: dict) -> None:
-    label = next(s["label"] for s in record["symbols"] if s["kind"] == "computed")
+    # a SAME fact: a two-argument fact with a declared symmetry (the one-argument form-2
+    # facts of stage d2 declare none)
+    label = next(
+        s["label"]
+        for s in record["symbols"]
+        if s["kind"] == "computed" and s["label"].startswith("SAME.")
+    )
     for change, message in (
         ({"symmetry": "general"}, "symmetric"),
         ({"functional": True}, "functional"),

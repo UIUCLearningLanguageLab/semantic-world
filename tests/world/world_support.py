@@ -41,7 +41,7 @@ stage c4a: no pair fluent and no location fluent, the habitat strength 1, and no
 the place requirements."""
 PHASE_D_OFF: dict[str, Any] = {
     "places": {"space": None},
-    "place_event_types": {"vertical_rules": 0},
+    "place_event_types": {"vertical_rules": 0, "act_rules": 0},
     "event_types": {
         "preconditions": {"computed_share": 0},
         "effects": {"computed_share": 0},
@@ -50,7 +50,7 @@ PHASE_D_OFF: dict[str, Any] = {
         "backward_functional_rate": 0,
         "with_share": 0,
         "links": {"scope_share": 0, "inclusions": 0, "exclusions": 0},
-        "carry": {"conditional_share": 0},
+        "carry": {"conditional_share": 0, "conditional_rules": 0},
         "acyclic_share": 0,
         "literal_kinds": {"pair": 0.6, "same": 0.1, "some": 0.3, "partners": 0.05, "chain": 0},
         "chain_rules": 0,

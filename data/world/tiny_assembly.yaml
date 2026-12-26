@@ -16,7 +16,7 @@ name: tiny_assembly
 seed: 1
 taxonomy: {config: data/taxonomy/tiny_relations.yaml}
 places: {taxonomy: {config: data/taxonomy/places_tiny.yaml}, habitat_strength: 2, space: null}
-place_event_types: {count: 2, constraint_families: {patient: 1, cross: 1, key_lock: 1}, density: [0.05, 0.5], vertical_rules: 0}
+place_event_types: {count: 2, constraint_families: {patient: 1, cross: 1, key_lock: 1}, density: [0.05, 0.5], vertical_rules: 0, act_rules: 0}
 
 fluents:
   count: 4
@@ -34,7 +34,7 @@ pair_fluents:
   count: 1
   locations: 1
   links: {scope_share: 0, inclusions: 0, exclusions: 0}   # the file's scope is the link
-  carry: {conditional_share: 0}               # the file's carry mode is the carry mode
+  carry: {conditional_share: 0, conditional_rules: 0}               # the file's carry mode is the carry mode
   backward_functional_rate: 0
   with_share: 0
   acyclic_share: 0

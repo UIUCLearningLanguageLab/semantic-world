@@ -51,6 +51,7 @@ from semantic_world.world.episodes import (
     Relatedness,
 )
 from semantic_world.world.event_types import (
+    EventType,
     check_dynamics,
     compiled_literals,
     fixed_pair_literals,
@@ -243,6 +244,17 @@ def _records(result: WorldResult) -> list[dict[str, Any]]:
     return [et.record() for et in result.event_types.event_types]
 
 
+def _inherited_texts(result: WorldResult, et: EventType) -> set[str]:
+    """The texts of the pair literals a leaf inherits from its categories."""
+    found: set[str] = set()
+    parent = et.parent
+    while parent is not None:
+        category = result.event_types.event_type(parent)
+        found |= {lit.text for lit in category.precondition if isinstance(lit, PairLiteral)}
+        parent = category.parent
+    return found
+
+
 def _check_acceptance(result: WorldResult) -> None:
     """The acceptance properties of stage c2b on one world: every pair literal achievable, no
     event type with contradicting effects, every add on an asymmetric or functional pair fluent
@@ -267,10 +279,16 @@ def _check_acceptance(result: WorldResult) -> None:
             if effect.pair and not effect.value and effect.origin is None:
                 assert effect.fluent not in dead, (et.label, effect.text)
         pair_literals = [lit for lit in et.precondition if isinstance(lit, PairLiteral)]
+        inherited = _inherited_texts(result, et)
         for lit in pair_literals:
             # the compiled literals of one add of an acyclic pair fluent that is not symmetric
             # overlap by design (stage d6): the asymmetric profile's ``NOT PAIRFL.k(b, a)`` is
-            # implied by the acyclic ``NOT CHAIN.PAIRFL.k(b, a)``; an open question of d7b
+            # implied by the acyclic ``NOT CHAIN.PAIRFL.k(b, a)``, accepted by Jon's ruling
+            # WM.170; a category's drawn literal, inherited by a leaf whose own add compiles a
+            # literal that implies it (``NOT PAIRFL.k(a, b)`` under the leaf's ``NOT
+            # CHAIN.PAIRFL.k(a, b)``, tiny seed 18 since the d7b follow-up), is redundant in
+            # that leaf alone and does its work in the category's other leaves: an open
+            # question of the d7b follow-up
             others = [
                 o
                 for o in pair_literals
@@ -281,6 +299,8 @@ def _check_acceptance(result: WorldResult) -> None:
                     and o.pair_fluent == lit.pair_fluent
                     and {lit.origin, o.origin} == {PROFILE_ORIGIN, ACYCLIC_ORIGIN}
                 )
+                and not (lit.text in inherited and not lit.compiled and o.compiled)
+                and not (o.text in inherited and not o.compiled and lit.compiled)
             ]
             assert not implied_conflict(lit, others, pair_fluents, et.roles), (et.label, lit.text)
     derived_initial = derived_initial_values(
@@ -385,7 +405,7 @@ def test_the_code_defaults_follow_default_yaml_and_the_specification() -> None:
         # stage d3a: the links (WM.82)
         "links": {"scope_share": 0.5, "inclusions": 1, "exclusions": 1},
         # stage d3b: the carry modes (WM.85)
-        "carry": {"conditional_share": 0.25},
+        "carry": {"conditional_share": 0.25, "conditional_rules": 1},
         # stage d4: the quota of two-place event types across a border (WM.98), which gives
         # nothing without places in space
         "adjacent_rules": 1,

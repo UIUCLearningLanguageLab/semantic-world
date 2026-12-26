@@ -13,7 +13,7 @@ name: tiny_place_chain
 seed: 1
 taxonomy: {config: data/taxonomy/tiny_relations.yaml}
 places: {taxonomy: {config: data/taxonomy/places_tiny.yaml}, habitat_strength: 1, space: null}
-place_event_types: {count: 2, density: null, vertical_rules: 0}
+place_event_types: {count: 2, density: null, vertical_rules: 0, act_rules: 0}
 
 fluents:
   count: 4
@@ -40,7 +40,7 @@ pair_fluents:
   derived_rules: 0
   rule_weight: 0
   links: {scope_share: 0, inclusions: 0, exclusions: 0}
-  carry: {conditional_share: 0}
+  carry: {conditional_share: 0, conditional_rules: 0}
   backward_functional_rate: 0
   with_share: 0
   acyclic_share: 0

@@ -47,7 +47,7 @@ from semantic_world.world.fixtures import (
     fixture_inputs,
     fixture_places,
 )
-from semantic_world.world.fluents import derived_initial_values
+from semantic_world.world.fluents import derived_initial_values, rule_slots
 from semantic_world.world.generate import WorldResult, define
 from semantic_world.world.history import DRIFT, Change, History, replay
 from semantic_world.world.numeric import (
@@ -1107,22 +1107,66 @@ def test_the_default_rule_weight_is_the_smallest_whole_weight_that_gives_a_thres
     assert default.numeric_fluents.rule_weight == 21.0
 
 
+def _thresholds_kept(result: Any) -> int:
+    """Every derived rule's numeric threshold inputs are inputs and variables of its
+    expression (the form-2 replacement of WM.109 spares them since the stage d7b follow-up,
+    Jon's ruling WM.173); returns the number of rules that read a threshold."""
+    reading = 0
+    for rule in result.fluents.rules:
+        variables = rule.expression.variables()
+        for threshold in rule.numeric_thresholds:
+            assert threshold.key in rule.inputs and threshold.key in variables
+        reading += bool(rule.numeric_thresholds)
+    assert result.stats["numeric_fluents"]["rules_reading_a_threshold"] == reading
+    return reading
+
+
+def test_the_form_2_replacement_spares_a_rules_threshold_input() -> None:
+    """Jon's ruling WM.173: the replacement of a rule input by a form-2 literal takes a feature
+    or fact input, never the rule's numeric threshold input, so that the pattern of "hungry" as
+    ``NUMFL.1 > 0.75`` (Jon's ruling 4 on stage b2) survives ``with_share`` 1. On the tiny world
+    with every rule drawn again: the rules that read a threshold are the rules that read one
+    without the replacement, and the statistics count the rules whose threshold input the
+    replacement passed over."""
+    on = define(load_config(DATA / "tiny.yaml"))
+    data = yaml.safe_load((DATA / "tiny.yaml").read_text(encoding="utf-8"))
+    data["pair_fluents"]["with_share"] = 0
+    off = define(config_from_mapping(data, source=str(DATA / "tiny.yaml")))
+    assert on.config.pair_fluents.with_share == 1.0
+    assert _thresholds_kept(on) == _thresholds_kept(off) > 0
+    on_rules = {rule.output: rule for rule in on.fluents.rules}
+    for rule in off.fluents.rules:
+        assert on_rules[rule.output].numeric_thresholds == rule.numeric_thresholds
+    counts = on.stats["computed"]["rule_replacements"]
+    spared = sum(
+        1
+        for rule in off.fluents.rules
+        if rule.numeric_thresholds and len(rule.expression.variables()) > 1
+    )
+    assert counts["threshold_spared"] <= spared
+    assert counts["threshold_spared"] > 0 or counts["drawn"] < counts["rules"]
+    # the slot computation itself
+    for rule in off.fluents.rules:
+        slots = rule_slots(rule, None, False)
+        assert not {t.key for t in rule.numeric_thresholds} & set(slots)
+        assert set(slots) <= set(rule.inputs)
+
+
 @pytest.mark.slow
-def test_the_default_world_has_a_derived_fluent_over_a_numeric_threshold() -> None:
-    """The default world (seed 1) draws at least one derived Boolean fluent over a numeric
-    threshold, the pattern of "hungry" as ``NUMFL.1 > 0.75`` (Jon's ruling 4 on stage b2), and
-    the statistics count it. Since stage d7b the form-2 replacement of a rule input (WM.109) at
-    ``pair_fluents.with_share`` 1 may take every threshold input of the shipped world (it does
-    at seed 1, open question 7 of the stage), so the pattern is checked with the replacement
-    off, and the statistics on the shipped world."""
+@pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
+def test_the_default_world_keeps_its_derived_fluents_over_a_numeric_threshold(seed: int) -> None:
+    """Jon's ruling WM.173: the default world at seeds 1 to 5 keeps every derived rule over a
+    numeric threshold through the form-2 replacement; a seed whose draw made no such rule is
+    reported by a skip that says so (seeds 2 and 3 on December 26, 2026, where the draw itself
+    made none, with the replacement off as well)."""
     data = yaml.safe_load((DATA / "default.yaml").read_text(encoding="utf-8"))
-    data.setdefault("pair_fluents", {})["with_share"] = 0
-    drawn = define(config_from_mapping(data, source=str(DATA / "default.yaml")))
-    reading = [rule for rule in drawn.fluents.rules if rule.numeric_thresholds]
-    assert reading
-    assert drawn.stats["numeric_fluents"]["rules_reading_a_threshold"] == len(reading)
-    world = define(load_config(DATA / "default.yaml"))
-    reading = [rule for rule in world.fluents.rules if rule.numeric_thresholds]
-    assert world.stats["numeric_fluents"]["rules_reading_a_threshold"] == len(reading)
-    literals = {lit["kind"] for lit in drawn.definition.record()["literals"]}
-    assert "numeric_threshold" in literals
+    data["seed"] = seed
+    world = define(config_from_mapping(data, source=str(DATA / "default.yaml")))
+    reading = _thresholds_kept(world)
+    literals = {lit["kind"] for lit in world.definition.record()["literals"]}
+    assert ("numeric_threshold" in literals) == (reading > 0)
+    if reading == 0:
+        pytest.skip(
+            f"default with seed {seed} draws no derived rule over a numeric threshold: the "
+            "replacement spared none because the draw made none"
+        )

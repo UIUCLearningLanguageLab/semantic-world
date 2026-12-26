@@ -140,7 +140,8 @@ def test_the_parts_block_loads_and_its_quotas_default_by_the_world() -> None:
     """Since stage d7b the quotas have conditional defaults (WM.161, WM.162): 2 requirement
     rules in a world whose taxonomy has rich kinds of part and 0 in one without, and the
     attachment and the arrangement quotas 1 in a world with a pair fluent between entities and a
-    location fluent; ``tiny.yaml`` lists none of them and takes the defaults."""
+    location fluent; ``tiny.yaml`` lists none of them and takes the defaults, and sets the
+    attachment's rate 0.5 (WM.172), where the code's default is 0.75."""
     plain = _mapping("tiny")
     plain["taxonomy"] = {
         **plain["taxonomy"],
@@ -158,6 +159,7 @@ def test_the_parts_block_loads_and_its_quotas_default_by_the_world() -> None:
         "attachment": 1,
         "arrangement_rules": 1,
         "arrangement_preconditions": 1,
+        "attachment_rate": 0.5,
     }
     assert config_from_mapping(config.resolved()).resolved() == config.resolved()
 

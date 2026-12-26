@@ -42,6 +42,7 @@ from semantic_world.world.dynamics import (
     ACT_ORIGIN,
     ADJACENT_ORIGIN,
     CARRY_ORIGIN,
+    COMPUTED_WITH,
     MOVE_ORIGIN,
     PAIR_KIND,
     PAIR_SAME,
@@ -334,7 +335,9 @@ def test_every_place_event_type_has_dynamics_with_a_place_kind_that_agrees(name:
                         "a move to an empty place implies its compiled literal"
                     )
                 else:
-                    assert lit.kind in (PAIR_SOME, PAIR_SOMEOF) and lit.first == "agent"
+                    # a computed with-literal of the agent is a replacement of stage d2
+                    assert lit.kind in (PAIR_SOME, PAIR_SOMEOF, COMPUTED_WITH)
+                    assert lit.first == "agent"
             else:
                 assert lit.role == "agent"
         for effect in et.effects:
@@ -392,9 +395,10 @@ def test_every_place_event_type_has_dynamics_with_a_place_kind_that_agrees(name:
 
 
 def test_the_move_share_is_drawn_from_the_configuration() -> None:
-    """With ``move_share`` 1 every place event type is a move, with 0 every one is an act; the
-    kinds are a draw against the share, from ``world:place_dynamics``."""
-    moves = _world("tiny", place_event_types={"count": 4, "move_share": 1.0})
+    """With ``move_share`` 1 every place event type is a move (the quota ``act_rules`` at 0,
+    since the stage d7b follow-up, WM.173), with 0 every one is an act; the kinds are a draw
+    against the share, from ``world:place_dynamics``."""
+    moves = _world("tiny", place_event_types={"count": 4, "move_share": 1.0, "act_rules": 0})
     assert all(et.move for et in moves.places.event_types)  # type: ignore[union-attr]
     acts = _world("tiny", place_event_types={"count": 4, "move_share": 0.0})
     assert all(et.act for et in acts.places.event_types)  # type: ignore[union-attr]
@@ -402,6 +406,92 @@ def test_the_move_share_is_drawn_from_the_configuration() -> None:
         stats = result.stats["episodes"]
         assert (stats["move_share"] == 0.0) == (result is acts)
         assert (stats["act_share"] == 0.0) == (result is moves)
+
+
+def _acts(result: WorldResult) -> list[str]:
+    return [et.label for et in result.places.event_types if et.act]  # type: ignore[union-attr]
+
+
+def test_the_quota_act_rules_is_a_floor_drawn_from_its_own_part() -> None:
+    """The stage d7b follow-up, Jon's ruling WM.173: with ``move_share`` 0 every place event
+    type is an act and the quota adds nothing; with the share at 1 the quota alone makes its
+    number of acts, each a drawn move chosen uniformly without replacement from
+    ``world:place_dynamics:act_rules`` and drawn again as an act; the quota's shortfall is
+    reported; a redrawn act has the form of a drawn act; and the quota converts nothing but the
+    moves it chose: every other place event type keeps its kind and its requirement."""
+    acts = _world("tiny", place_event_types={"count": 4, "move_share": 0.0, "act_rules": 1})
+    draws = acts.stats["places"]["dynamics"]
+    assert draws["act_rules_added"] == 0 and draws["act_rules_short"] == 0
+    assert len(_acts(acts)) == 4
+    none = _world("tiny", place_event_types={"count": 4, "move_share": 1.0, "act_rules": 0})
+    assert not _acts(none) and "act_rules_added" in none.stats["places"]["dynamics"]
+    one = _world("tiny", place_event_types={"count": 4, "move_share": 1.0, "act_rules": 1})
+    draws = one.stats["places"]["dynamics"]
+    assert draws["act_rules_added"] == 1 and draws["act_rules_short"] == 0
+    assert len(_acts(one)) == 1 and draws["acts"] == 1 and draws["moves"] == 3
+    assert draws["drawn"] == 4
+    assert one.stats["places"]["place_event_types_by_kind"]["acts"] == 1
+    many = _world("tiny", place_event_types={"count": 4, "move_share": 1.0, "act_rules": 50})
+    draws = many.stats["places"]["dynamics"]
+    assert draws["act_rules_added"] == 4 and draws["act_rules_short"] == 46
+    assert len(_acts(many)) == 4 and draws["acts"] == 4 and draws["moves"] == 0
+    for et in many.places.event_types:  # type: ignore[union-attr]
+        assert et.act and not et.move and not et.explicit and et.performable
+        assert not any(e.pair and e.value for e in et.effects)
+    # the quota converts only the moves it chose; the rest keep their kind and requirement
+    before = {et.label: et for et in none.places.event_types}  # type: ignore[union-attr]
+    converted = 0
+    for et in one.places.event_types:  # type: ignore[union-attr]
+        other = before[et.label]
+        assert et.constraints == other.constraints and et.density == other.density
+        if et.act:
+            converted += 1
+            assert other.move
+        else:
+            assert other.move
+    assert converted == 1
+    # the quota draws from its own part: the entity event types, fluents, and pair fluents of
+    # the two worlds are the same (the redraws after the statistics episodes may differ, so
+    # the draws before them are compared through the fluents and the pair fluents)
+    assert one.fluents.rules == none.fluents.rules
+    assert one.pair_fluents.fluents == none.pair_fluents.fluents
+
+
+def test_an_act_an_event_file_gives_counts_toward_the_quota() -> None:
+    """``tiny_place_chain`` gives its acts by hand and writes ``act_rules`` 0 out; with the
+    quota at 1 nothing is drawn, since the file's acts meet it, and the world is byte-identical
+    (the part is not read)."""
+    given = _world("tiny_place_chain")
+    quota = _world("tiny_place_chain", place_event_types={"act_rules": 1})
+    assert given.config.place_event_types.act_rules == 0  # type: ignore[union-attr]
+    assert any(et.act and et.explicit for et in given.places.event_types)  # type: ignore[union-attr]
+    assert quota.rule_set_id == given.rule_set_id
+    assert quota.stats["places"]["dynamics"]["act_rules_added"] == 0
+
+
+def _check_acts(result: WorldResult, name: str, seed: int) -> None:
+    """The property of WM.173: the world has an act where it has place event types; the quota
+    is a floor that adds what the share's draws left short of it."""
+    places = result.places
+    assert places is not None
+    if not places.event_types:
+        pytest.skip(f"{name} with seed {seed} has no place event type")
+    draws = result.stats["places"]["dynamics"]
+    assert _acts(result), "the quota act_rules 1 left no act"
+    assert draws["act_rules_short"] == 0
+    by_share = draws["acts"] - draws["act_rules_added"]
+    assert draws["act_rules_added"] == max(0, 1 - by_share)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
+def test_the_tiny_world_has_an_act_at_every_seed(seed: int) -> None:
+    _check_acts(_world("tiny", seed=seed), "tiny", seed)
+
+
+@SLOW
+@pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
+def test_the_default_world_has_an_act_at_every_seed(seed: int) -> None:
+    _check_acts(_world("default", seed=seed), "default", seed)
 
 
 def test_a_move_draws_its_further_effects_by_the_effects_count_with_its_add_first() -> None:
@@ -521,11 +611,12 @@ def test_the_place_draws_leave_the_entity_event_types_and_every_other_draw_uncha
     tiny: WorldResult,
 ) -> None:
     """The place dynamics come from their own stream, after every other draw, so the tiny world
-    with ``move_share`` 1 has the same entity event types, fluents, pair fluents, and habitats
-    as with the default share; and the world without location fluents is the world of stage c2b
-    with the band's place requirements, by the snapshot's baseline ``locations_off``
+    with ``move_share`` 1 (and the quota ``act_rules`` at 0, which would make an act of a move
+    again) has the same entity event types, fluents, pair fluents, and habitats as with the
+    default share; and the world without location fluents is the world of stage c2b with the
+    band's place requirements, by the snapshot's baseline ``locations_off``
     (``test_world_off_settings.py``)."""
-    other = _world("tiny", place_event_types={"move_share": 1.0})
+    other = _world("tiny", place_event_types={"move_share": 1.0, "act_rules": 0})
     assert other.event_types.event_types == tiny.event_types.event_types
     assert other.fluents.rules == tiny.fluents.rules
     assert other.pair_fluents.fluents == tiny.pair_fluents.fluents
@@ -1074,9 +1165,9 @@ def test_episodes_of_tiny_keep_every_entity_at_one_place(tiny: WorldResult) -> N
 def test_episodes_of_default_keep_every_entity_at_one_place(default: WorldResult) -> None:
     counts = _check_episodes(default, 5, EPISODES // 2)
     assert counts["moves"] > 0 and counts["changes"] == 2 * counts["moves"]
-    # the default world of stage d7b drew four moves and no act at seed 1
-    if any(et.act for et in default.places.event_types):  # type: ignore[union-attr]
-        assert counts["acts"] > 0
+    # since the stage d7b follow-up the quota act_rules (WM.173) gives the world an act
+    assert any(et.act for et in default.places.event_types)  # type: ignore[union-attr]
+    assert counts["acts"] > 0
 
 
 def test_the_statistics_episodes_break_no_profile_and_report_the_shares(

@@ -54,7 +54,12 @@ from semantic_world.world.attachment import (
     scope_attachment,
 )
 from semantic_world.world.carry import CARRIED_CAUSE, carrying_fluents, check_carry, scope_of
-from semantic_world.world.config import PartsConfig, config_from_mapping, load_config
+from semantic_world.world.config import (
+    DEFAULT_ATTACHMENT_RATE,
+    PartsConfig,
+    config_from_mapping,
+    load_config,
+)
 from semantic_world.world.definition import RuntimeDefinition, runtime_definition
 from semantic_world.world.dynamics import CARRY_ORIGIN
 from semantic_world.world.episodes import (
@@ -356,6 +361,46 @@ def test_tiny_without_the_quota_has_no_attachment_and_writes_none_of_the_new_key
     real = define(load_config(DATA / "tiny.yaml"))
     assert real.pair_fluents.attachment is not None
     assert real.stats["parts"]["attachment"]["label"] == real.pair_fluents.attachment.label
+
+
+def test_the_attachment_rate_sets_the_drawn_attachments_initial_rate(
+    assembly: WorldResult,
+) -> None:
+    """The stage d7b follow-up, Jon's ruling WM.168: ``parts.attachment_rate`` (the code's
+    0.6 in the default world, 0.5 in the tiny world under WM.172) replaces the initial rate
+    the drawn attachment pair fluent drew, and the statistics say whether it did
+    (``rate_set``); with the setting null the drawn rate stays; an attachment an event file
+    gives keeps the file's rate; and the setting changes nothing but the rate and the initial
+    pairs drawn at it."""
+    assert load_config(DATA / "default.yaml").parts.attachment_rate == DEFAULT_ATTACHMENT_RATE
+    assert DEFAULT_ATTACHMENT_RATE == 0.6
+    tiny = _world("tiny")
+    attachment = attachment_of(tiny.definition.runtime().pair_fluents)
+    assert tiny.config.parts.attachment_rate == 0.5
+    assert attachment is not None and attachment.initial_rate == 0.5
+    drawn = _world("tiny", {"parts": {"attachment_rate": None}})
+    drawn_attachment = attachment_of(drawn.definition.runtime().pair_fluents)
+    assert drawn_attachment is not None and drawn_attachment.label == attachment.label
+    assert tiny.stats["parts"]["attachment"]["draws"]["rate_set"] == (
+        drawn_attachment.initial_rate != 0.5
+    )
+    assert drawn.stats["parts"]["attachment"]["draws"]["rate_set"] == 0
+    assert dataclasses.replace(drawn_attachment, initial_rate=0.5) == attachment
+    for on, off in zip(tiny.pair_fluents.fluents, drawn.pair_fluents.fluents, strict=True):
+        if on.label != attachment.label:
+            assert on == off
+    # the file's attachment keeps the file's rate, whatever the setting says (tiny_assembly
+    # keeps the quota at 1, so the parser gives it the code's rate)
+    given = attachment_of(assembly.definition.runtime().pair_fluents)
+    assert given is not None
+    assert assembly.config.parts.attachment_rate == DEFAULT_ATTACHMENT_RATE
+    assert given.initial_rate == _example()["pair_fluents"][given.label]["initial_rate"]
+    assert given.initial_rate != DEFAULT_ATTACHMENT_RATE
+    assert assembly.stats["parts"]["attachment"]["draws"]["rate_set"] == 0
+    # the default of the setting: the code's rate with the quota, none without
+    assert PartsConfig(attachment=1).attachment_rate is None  # the dataclass's default
+    with pytest.raises(ConfigError, match="attachment_rate"):
+        _world("tiny", {"parts": {"attachment_rate": 2}})
 
 
 def test_two_definitions_of_tiny_assembly_are_the_same(assembly: WorldResult) -> None:
@@ -686,6 +731,7 @@ def test_draw_attachment_sets_the_profile_of_a_non_symmetric_candidate() -> None
         "drawn": 0,
         "short": 1,
         "profile_set": 0,
+        "rate_set": 0,
         "scope_added": 0,
         "symmetric_candidates": 0,
         "label": None,

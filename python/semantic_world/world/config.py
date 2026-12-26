@@ -363,13 +363,24 @@ class CarryConfig:
     byte-identical to the world of stage d3a."""
 
     conditional_share: float = 0.25
+    conditional_rules: int = 1
+    """The quota of conditional carriers (the stage d7b follow-up, Jon's ruling WM.168): where
+    fewer scoped pair fluents between entities than the quota carry conditionally after the
+    share draws, that many more candidates (scoped, not symmetric, not the attachment pair
+    fluent, no event-file entry) get the mode, drawn uniformly without replacement from the
+    part ``world:carry:conditional_rules`` in label order, the carrier as the share's draw
+    picks it; nothing where no candidate exists, and the shortfall is recorded only where one
+    does. The default is 1 in the tiny and default worlds and in the code."""
 
     @property
     def on(self) -> bool:
-        return self.conditional_share > 0
+        return self.conditional_share > 0 or self.conditional_rules > 0
 
     def resolved(self) -> dict[str, Any]:
-        return {"conditional_share": self.conditional_share}
+        return {
+            "conditional_share": self.conditional_share,
+            "conditional_rules": self.conditional_rules,
+        }
 
 
 @dataclass(frozen=True)
@@ -721,6 +732,14 @@ class PlaceEventTypesConfig:
     world has moves and a scalar to climb; the shortfall is recorded. The code's default is 1
     since stage d7b (0 until then, with the full worlds at 1, WM.63's pattern); nothing without
     ``places.space``."""
+    act_rules: int = 1
+    """The quota of acts among the drawn place event types (the stage d7b follow-up, Jon's
+    ruling WM.173): where fewer place event types than the quota are acts after the kind draws
+    (the event file's acts counted), that many drawn moves have their dynamics drawn again as
+    acts, chosen uniformly without replacement from the part ``world:place_dynamics:act_rules``
+    in label order and drawn from the same part; the shortfall is recorded when fewer drawn
+    moves exist. The default is 1 in the tiny and default worlds and in the code; nothing is
+    drawn without location fluents."""
 
     @property
     def labels(self) -> tuple[str, ...]:
@@ -744,6 +763,7 @@ class PlaceEventTypesConfig:
             "adjacent_share": self.adjacent_share,
             "vertical_share": self.vertical_share,
             "vertical_rules": self.vertical_rules,
+            "act_rules": self.act_rules,
         }
 
 
@@ -766,6 +786,16 @@ class EventTypesConfig:
         }
 
 
+DEFAULT_ATTACHMENT_RATE = 0.6
+"""The initial rate of the drawn attachment pair fluent (``parts.attachment_rate``, the stage
+d7b follow-up, Jon's ruling WM.168), in place of the rate the pair fluent drew: chosen by
+measurement over seeds 1 to 5 of the default world (the stage d7 proposal file, "Stage d7b
+follow-up") so that components ride along in the statistics episodes at every seed whose moves
+let them. Carried changes occurred at one seed at the drawn rates (about 0.05), at two at 0.2,
+at three at 0.5, at four at 0.6 and at 0.75, and at all five at 1.0, where every entity is a
+component and seed 3, whose moves are legal in a quarter of a percent of its events, carries
+once in 1,000 episodes; 0.6 is the smallest measured rate at which every seed whose moves are
+legal more often carries."""
 DEFAULT_PART_REQUIREMENT_WEIGHT = 0.1
 """The default weight of a part property, and of a count, in the requirement draws of the
 world's event types (Jon's ruling WM.138): lower than the taxonomy's weight of 1 for any
@@ -805,6 +835,12 @@ class PartsConfig:
     attachment: int = 0
     arrangement_rules: int = 0
     arrangement_preconditions: int = 0
+    attachment_rate: float | None = None
+    """The initial rate of the drawn attachment pair fluent (the stage d7b follow-up, Jon's
+    ruling WM.168), in place of the rate it drew from ``pair_fluents.initial_rates``, so that
+    enough components start attached for the hosts' moves to carry them; ``null`` keeps the
+    drawn rate. An event file's attachment pair fluent keeps the file's rate. The code's
+    default is ``DEFAULT_ATTACHMENT_RATE`` in a world with the attachment quota."""
 
     def resolved(self) -> dict[str, Any]:
         return {
@@ -813,6 +849,7 @@ class PartsConfig:
             "attachment": self.attachment,
             "arrangement_rules": self.arrangement_rules,
             "arrangement_preconditions": self.arrangement_preconditions,
+            "attachment_rate": self.attachment_rate,
         }
 
     @property
@@ -1095,7 +1132,10 @@ def _read_pair_fluents(
     )
     links_node.finish()
     carry_node = node.mapping("carry")
-    carry = CarryConfig(carry_node.probability("conditional_share", 0.25))
+    carry = CarryConfig(
+        carry_node.probability("conditional_share", 0.25),
+        carry_node.int("conditional_rules", 1, min=0),
+    )
     carry_node.finish()
     adjacent_rules = node.int("adjacent_rules", 1, min=0)
     acyclic_share = node.probability("acyclic_share", 0.5)
@@ -1174,6 +1214,9 @@ def _read_parts(
     arrangement_preconditions = node.int(
         "arrangement_preconditions", 1 if attachment > 0 else 0, min=0
     )
+    attachment_rate = node.probability(
+        "attachment_rate", DEFAULT_ATTACHMENT_RATE if attachment > 0 else None, nullable=True
+    )
     node.finish()
     if quota > 0 and not taxonomy_run.parts.on:
         raise node.error(
@@ -1186,7 +1229,9 @@ def _read_parts(
             "requirement_weights",
             f"are both 0, so no requirement can read a part, but requirement_rules is {quota}",
         )
-    return PartsConfig(quota, weights, attachment, arrangement_rules, arrangement_preconditions)
+    return PartsConfig(
+        quota, weights, attachment, arrangement_rules, arrangement_preconditions, attachment_rate
+    )
 
 
 def _check_parts_against_pairs(
@@ -1567,6 +1612,7 @@ def _read_place_event_types(
     adjacent_share = node.probability("adjacent_share", 1.0)
     vertical_share = node.probability("vertical_share", 0.25)
     vertical_rules = node.int("vertical_rules", 1, min=0)
+    act_rules = node.int("act_rules", 1, min=0)
     node.finish()
     return PlaceEventTypesConfig(
         count,
@@ -1578,6 +1624,7 @@ def _read_place_event_types(
         adjacent_share,
         vertical_share,
         vertical_rules,
+        act_rules,
     )
 
 

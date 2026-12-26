@@ -46,7 +46,7 @@ from semantic_world.world.carry import (
 )
 from semantic_world.world.config import CarryConfig, config_from_mapping, load_config
 from semantic_world.world.definition import RuntimeDefinition, runtime_definition
-from semantic_world.world.dynamics import CARRY_KIND, CARRY_ORIGIN, PairLiteral
+from semantic_world.world.dynamics import CARRY_KIND, CARRY_ORIGIN, PairLiteral, parse_condition
 from semantic_world.world.episodes import (
     STATS_STREAM,
     EpisodeGenerator,
@@ -262,8 +262,9 @@ def test_the_two_streams_come_after_every_existing_stream(carry: WorldResult) ->
 
 
 def test_the_defaults_are_the_specifications_and_the_example_worlds_turn_them_off() -> None:
-    assert CarryConfig() == CarryConfig(0.25) and CarryConfig().on  # since stage d7b
-    assert not CarryConfig(0.0).on
+    assert CarryConfig() == CarryConfig(0.25, 1) and CarryConfig().on  # since stage d7b
+    assert CarryConfig(0.0).on, "the quota conditional_rules (WM.168) alone turns the draw on"
+    assert not CarryConfig(0.0, 0).on
     for name in ("tiny_pairs", "tiny_place_chain", "tiny_assembly"):
         config = load_config(DATA / f"{name}.yaml")
         assert config.pair_fluents is not None and not config.pair_fluents.carry.on
@@ -517,7 +518,14 @@ def test_draw_carry_modes_follows_the_share_and_the_profile() -> None:
         assert drawn_one.backward_functional == (drawn_one.carrier == "first")
         # the symmetric and the unscoped ones are not candidates
         assert by_label["PAIRFL.4"] == fluents[3] and by_label["PAIRFL.5"] == fluents[4]
-        assert stats == {"candidates": 3, "conditional": 3, "carriers_drawn": 1, "profiles_set": 1}
+        assert stats == {
+            "candidates": 3,
+            "conditional": 3,
+            "carriers_drawn": 1,
+            "profiles_set": 1,
+            "conditional_rules_added": 0,
+            "conditional_rules_short": 0,
+        }
     assert carriers_seen == {"first", "second"}
     # with the share at 0 and no entry nothing is drawn and the stream is untouched
     rng = np.random.default_rng(7)
@@ -560,6 +568,146 @@ def test_draw_carry_modes_follows_the_share_and_the_profile() -> None:
         "PAIRFL.1",
         "PAIRFL.3",
     }
+
+
+def test_the_quota_conditional_rules_is_a_floor_drawn_from_its_own_part() -> None:
+    """The stage d7b follow-up, Jon's ruling WM.168: with the share at 0 the quota alone makes
+    its number of conditional carriers among the candidates (scoped, between entities, not
+    symmetric, not carrying already, no entry), chosen uniformly without replacement from
+    ``world:carry:conditional_rules`` with the carrier drawn from the same part; the main
+    stream is untouched; the shortfall is reported where a candidate exists; an explicit
+    conditional entry counts toward the quota; and without the quota's generator (the quota
+    at 0 in the configuration) nothing is drawn."""
+    n = 6
+    fluents = (
+        _fluent("PAIRFL.1"),
+        _fluent("PAIRFL.2", functional=True),
+        _fluent("PAIRFL.3", backward_functional=True),
+        _fluent("PAIRFL.4", symmetry="symmetric"),
+        _fluent("PAIRFL.5", backward_functional=True),
+    )
+    pair_fluents = PairFluents(fluents, tuple(np.zeros((n, n), dtype=bool) for _ in fluents))
+    links = Links([Link(f"LINK.{k}", SCOPE, f"PAIRFL.{k}", "SAME.PAIRFL.6") for k in range(1, 5)])
+    candidates = {"PAIRFL.1", "PAIRFL.2", "PAIRFL.3"}
+    chosen_seen = set()
+    for seed in range(20):
+        rng = np.random.default_rng(1)
+        before = rng.bit_generator.state
+        one, stats = draw_carry_modes(
+            pair_fluents, links, CarryConfig(0.0, 1), rng, quota_rng=np.random.default_rng(seed)
+        )
+        assert rng.bit_generator.state == before, "the quota reads its own part alone"
+        conditional = [f for f in one if f.carry == CARRY_CONDITIONAL]
+        assert len(conditional) == 1 and conditional[0].label in candidates
+        chosen = conditional[0]
+        chosen_seen.add(chosen.label)
+        assert chosen.functional == (chosen.carrier == "second")
+        assert chosen.backward_functional == (chosen.carrier == "first")
+        assert stats["conditional_rules_added"] == 1 and stats["conditional_rules_short"] == 0
+        assert stats["candidates"] == 0 and stats["conditional"] == 0  # the share drew nothing
+        by_label = {f.label: f for f in one}
+        for label in candidates - {chosen.label}:
+            assert by_label[label] == pair_fluents.fluents[int(label.split(".")[1]) - 1]
+    assert chosen_seen == candidates
+    # every candidate, and the shortfall
+    quota_rng = np.random.default_rng(3)
+    many, stats = draw_carry_modes(
+        pair_fluents, links, CarryConfig(0.0, 5), np.random.default_rng(1), quota_rng=quota_rng
+    )
+    assert {f.label for f in many if f.carry == CARRY_CONDITIONAL} == candidates
+    assert stats["conditional_rules_added"] == 3 and stats["conditional_rules_short"] == 2
+    # the share's carriers count toward the quota: with the share at 1 the quota adds nothing
+    quota_rng = np.random.default_rng(3)
+    full, stats = draw_carry_modes(
+        pair_fluents, links, CarryConfig(1.0, 1), np.random.default_rng(1), quota_rng=quota_rng
+    )
+    assert stats["conditional"] == 3 and stats["conditional_rules_added"] == 0
+    # an explicit conditional entry counts toward the quota
+    explicit = {
+        "PAIRFL.3": {
+            "mode": "conditional",
+            "carrier": "first",
+            "condition": parse_condition("carried.PROPERTY.1"),
+        }
+    }
+    drawn, stats = draw_carry_modes(
+        pair_fluents,
+        links,
+        CarryConfig(0.0, 1),
+        np.random.default_rng(1),
+        explicit,
+        "events.yaml",
+        quota_rng=np.random.default_rng(3),
+    )
+    assert [f.label for f in drawn if f.carry == CARRY_CONDITIONAL] == ["PAIRFL.3"]
+    assert stats["conditional_rules_added"] == 0 and stats["conditional_rules_short"] == 0
+    # without the quota's generator nothing is drawn, whatever the configuration says
+    rng = np.random.default_rng(7)
+    before = rng.bit_generator.state
+    same, stats = draw_carry_modes(pair_fluents, links, CarryConfig(0.0, 1), rng)
+    assert same is pair_fluents and all(v == 0 for v in stats.values())
+    assert rng.bit_generator.state == before
+    # a world without a candidate: no shortfall is reported
+    alone = PairFluents(fluents[3:], tuple(np.zeros((n, n), dtype=bool) for _ in fluents[3:]))
+    quota_rng = np.random.default_rng(3)
+    _, stats = draw_carry_modes(
+        alone, links, CarryConfig(0.0, 1), np.random.default_rng(1), quota_rng=quota_rng
+    )
+    assert stats["conditional_rules_added"] == 0 and stats["conditional_rules_short"] == 0
+
+
+def test_the_quota_conditional_rules_holds_in_a_world_where_a_candidate_exists() -> None:
+    """On ``tiny`` with three pair fluents between entities, every one scoped, and the share at
+    0: wherever a candidate exists (a scoped pair fluent between entities that is not symmetric
+    and is not the attachment), exactly one carries conditionally, with a condition drawn and
+    its profile set as the share's carriers get them; the world with the quota at 0 has the same
+    pair fluents but for the chosen one's carry entry and profile."""
+    settings = {
+        "pair_fluents": {
+            "count": 3,
+            "links": {"scope_share": 1.0, "inclusions": 0, "exclusions": 0},
+            "carry": {"conditional_share": 0.0, "conditional_rules": 1},
+        }
+    }
+    found = 0
+    for seed in (1, 2, 3, 4, 5, 8):  # the tiny seeds whose taxonomies define
+        result = _world("tiny", settings, {"seed": seed})
+        runtime = result.definition.runtime()
+        candidates = [
+            f
+            for f in runtime.pair_fluents
+            if not f.location
+            and not f.symmetric
+            and not f.attachment
+            and runtime.links.of_fluent(f.label)
+        ]
+        stats = result.stats.get("carry")
+        conditional = [f for f in runtime.pair_fluents if f.carry == CARRY_CONDITIONAL]
+        if not candidates:
+            assert not conditional
+            assert stats is None or stats["draws"]["conditional_rules_added"] == 0
+            continue
+        found += 1
+        assert stats is not None and stats["draws"]["conditional_rules_added"] == 1
+        assert stats["draws"]["conditional_rules_short"] == 0
+        assert len(conditional) == 1 and conditional[0] in candidates
+        chosen = conditional[0]
+        assert chosen.carry_condition and chosen.acyclic
+        assert chosen.functional or chosen.carrier == "first"
+        assert chosen.backward_functional or chosen.carrier == "second"
+        check_carry(runtime.pair_fluents, runtime.links)
+        no_quota = {"seed": seed, "pair_fluents": {"carry": {"conditional_rules": 0}}}
+        off = _world("tiny", settings, no_quota)
+        off_fluents = off.definition.runtime().pair_fluents
+        assert not [f for f in off_fluents if f.carry == CARRY_CONDITIONAL]
+        for on_fluent, off_fluent in zip(
+            result.pair_fluents.fluents, off.pair_fluents.fluents, strict=True
+        ):
+            if on_fluent.label != chosen.label:
+                assert on_fluent.label == off_fluent.label
+                assert on_fluent.symmetry == off_fluent.symmetry
+                assert on_fluent.carry == off_fluent.carry
+    assert found > 0, "no seed drew a general or asymmetric scoped pair fluent"
 
 
 HEAVY_CARRY = {
@@ -1053,7 +1201,14 @@ def test_the_statistics_describe_the_carrying(carry: WorldResult) -> None:
     conditional = block["fluents"][CONDITIONAL]
     assert conditional["mode"] == "conditional" and conditional["carrier"] == "second"
     assert conditional["condition"] and sum(conditional["condition_literals"].values()) >= 1
-    assert set(block["draws"]) == {"candidates", "conditional", "carriers_drawn", "profiles_set"}
+    assert set(block["draws"]) == {
+        "candidates",
+        "conditional",
+        "carriers_drawn",
+        "profiles_set",
+        "conditional_rules_added",
+        "conditional_rules_short",
+    }
     assert set(block["condition_draws"]) == {
         "conditions_drawn",
         "conditions_redrawn",
@@ -1196,11 +1351,13 @@ def test_generated_fixtures_of_the_carry_world_pass_both_checkers(carry: WorldRe
 @SLOW
 @pytest.mark.parametrize("share", [None, 1.0])
 def test_default_full_keeps_every_carried_entity_at_its_carriers_place(share: float | None) -> None:
-    """``default`` as configured (``conditional_share`` 0.25: whether its scoped pair
-    fluents carry is the draw's), and with every candidate conditional, so that the invariant
-    is exercised at default scale. Since stage d5b the attachment pair fluent carries always,
-    outside the draw, so the world carries whatever the draw's candidates are (at seed 1 the
-    attachment took the one scoped pair fluent that is not symmetric, and the draw has none)."""
+    """``default`` as configured (``conditional_share`` 0.25 and, since the stage d7b
+    follow-up, the quota ``conditional_rules`` 1, WM.168: whether its scoped pair fluents carry
+    is the draw's where a candidate exists), and with every candidate conditional, so that the
+    invariant is exercised at default scale. Since stage d5b the attachment pair fluent carries
+    always, outside the draw, so the world carries whatever the draw's candidates are (at seed
+    1 the attachment took the one scoped pair fluent that is not symmetric, and the draw has
+    none)."""
     settings = [] if share is None else [{"pair_fluents": {"carry": {"conditional_share": share}}}]
     result = _world("default", *settings)
     runtime = result.definition.runtime()

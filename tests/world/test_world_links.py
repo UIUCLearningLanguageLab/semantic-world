@@ -84,8 +84,11 @@ LINKS_OFF = {
     "pair_fluents": {"links": {"scope_share": 0, "inclusions": 0, "exclusions": 0}},
     # the attachment pair fluent (stage d5b) needs a scope link: off with the links
     "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0},
+    # the two moves of ``ATTACHMENT_OFF``, so that the two worlds differ by the links alone
+    "place_event_types": {"act_rules": 0},
 }
-"""The links off, as ``figures.OFF_SETTINGS["links_off"]`` turns them off."""
+"""The links off, as ``figures.OFF_SETTINGS["links_off"]`` turns them off, on the world of
+``ATTACHMENT_OFF``."""
 HEAVY_LINKS = {"pair_fluents": {"links": {"scope_share": 1.0, "inclusions": 1, "exclusions": 1}}}
 """Every pair fluent between entities scoped, and the inclusion and the exclusion the two pair
 fluents of ``tiny`` allow (an exclusion of the included fluent from the including one is
@@ -114,13 +117,16 @@ def _world(name: str, *settings: dict[str, Any]) -> WorldResult:
 
 
 ATTACHMENT_OFF = {
-    "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0}
+    "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0},
+    "place_event_types": {"act_rules": 0},
 }
-"""Since the stage d5b follow-up (WM.144) the attachment quota takes one of ``tiny``'s two
-symmetric pair fluents between entities and makes it asymmetric, functional, and carrying, a
-profile under which the inclusion these tests read cannot be drawn. The links tests run on the
-world of stage d3a, with the attachment off; ``test_world_attachment.py`` checks the links and
-the carrying of ``tiny`` itself."""
+"""The quota ``act_rules`` of the stage d7b follow-up (WM.173) would make one of ``tiny``'s two
+moves an act, and the one move left is legal too rarely for the episodes to end a pair, so the
+links tests keep the two moves. Since the stage d5b follow-up (WM.144) the attachment quota
+takes one of ``tiny``'s two symmetric pair fluents between entities and makes it asymmetric,
+functional, and carrying, a profile under which the inclusion these tests read cannot be drawn.
+The links tests run on the world of stage d3a, with the attachment off;
+``test_world_attachment.py`` checks the links and the carrying of ``tiny`` itself."""
 
 
 @pytest.fixture(scope="module")
@@ -780,6 +786,10 @@ def _file_world(tmp_path: Path, data: dict[str, Any], **more: Any) -> WorldResul
     world["event_types"]["event_file"] = str(path)
     world["pair_fluents"]["count"] = len(data["pair_fluents"])
     world["pair_fluents"]["links"] = {"scope_share": 0, "inclusions": 0, "exclusions": 0}
+    # the quota conditional_rules (the stage d7b follow-up, WM.168) would make the file's
+    # scoped PAIRFL.1 a conditional carrier, and so functional, which refuses the file's
+    # conditional add on it; the share drew none at seed 1
+    world["pair_fluents"]["carry"] = {"conditional_share": 0.25, "conditional_rules": 0}
     _deep_update(world, more)
     return define(config_from_mapping(world, source=str(DATA / "tiny.yaml")))
 

@@ -21,7 +21,7 @@ PLAIN_TAXONOMY = "data/taxonomy/tiny.yaml"
 PHASE_C_OFF = """\
 pair_fluents: {count: 0, locations: 0, chain_rules: 0}
 places: {space: null}
-place_event_types: {density: null, vertical_rules: 0}
+place_event_types: {density: null, vertical_rules: 0, act_rules: 0}
 """
 """The phase (c) settings off, as the written test worlds state them since stage c4a (when the
 code's defaults became the specification's, WM.63): no pair fluent, no location fluent, so no

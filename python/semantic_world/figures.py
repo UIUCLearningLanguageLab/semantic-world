@@ -195,7 +195,12 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
     },
     # stage d3b: the carry modes (world:carry) and the computed literals in drawn conditions
     # (world:computed_conditions, WM.108), on in tiny_full and default_full alone until stage d7
-    "carry_off": {"pair_fluents": {"carry": {"conditional_share": 0}}, "parts": ATTACHMENT_OFF},
+    # (the d7b follow-up adds the quota conditional_rules, WM.168, from the part
+    # world:carry:conditional_rules: off with the share)
+    "carry_off": {
+        "pair_fluents": {"carry": {"conditional_share": 0, "conditional_rules": 0}},
+        "parts": ATTACHMENT_OFF,
+    },
     "computed_conditions_off": {"event_types": {"effects": {"computed_share": 0}}},
     # stage d4: the places in space (world:coordinates), on in tiny_full and default_full alone
     # until stage d7; with places.space null no coordinate is drawn, no move gets a space
@@ -223,19 +228,23 @@ OFF_SETTINGS: dict[str, dict[str, Any]] = {
     # stage d7b: the quota chain_rules (the part world:acyclic:chain_rules, WM.163); with the
     # quota at 0 nothing is read from the part, and the chain literals are the kind's alone
     "chain_rules_off": {"pair_fluents": {"chain_rules": 0}},
+    # the d7b follow-up: the quota act_rules (the part world:place_dynamics:act_rules, WM.173);
+    # with the quota at 0 nothing is read from the part, and the kinds are the share's draws
+    "act_rules_off": {"place_event_types": {"act_rules": 0}},
     # every phase (d) setting off: since stage d7b the world of the tag pre-d7, identity for
     # identity (the quota vertical_rules reads nothing without places in space, and the level
-    # of the reachability analysis touches no identity)
+    # of the reachability analysis touches no identity); the d7b follow-up's quotas
+    # conditional_rules and act_rules and the attachment's rate (off with the attachment) too
     "phase_d_off": {
         "taxonomy": TAXONOMY_WITHOUT_PARTS_MARK,
         "parts": PARTS_OFF,
         "places": {"space": None},
-        "place_event_types": {"vertical_rules": 0},
+        "place_event_types": {"vertical_rules": 0, "act_rules": 0},
         "pair_fluents": {
             "backward_functional_rate": 0,
             "with_share": 0,
             "links": {"scope_share": 0, "inclusions": 0, "exclusions": 0},
-            "carry": {"conditional_share": 0},
+            "carry": {"conditional_share": 0, "conditional_rules": 0},
             "acyclic_share": 0,
             "literal_kinds": LITERAL_KINDS_WITHOUT_CHAIN,
             "chain_rules": 0,
@@ -292,7 +301,11 @@ close the gap of WM.120, so the baselines of every world with a carrying pair fl
 at the stage) and puts it in ``phase_d_off`` too. Stage d7a adds the ``chain`` kind of the pair
 literal draw (``chain_literals_off``: the kind weights without it, under which nothing is read
 from the parts ``world:acyclic:chain`` and ``world:acyclic:chain_conditions``, WM.156) and puts
-it in ``phase_d_off`` too."""
+it in ``phase_d_off`` too. The d7b follow-up adds the quotas ``conditional_rules`` (``carry_off``
+turns it off with the share, WM.168) and ``act_rules`` (``act_rules_off``: with the quota at 0
+nothing is read from the part ``world:place_dynamics:act_rules``, WM.173), both in
+``phase_d_off`` too; the attachment's rate (``parts.attachment_rate``, WM.168) goes off with the
+attachment quota, which it reads nothing without."""
 
 _MARKER = re.compile(
     r"<!--figure:(?P<key>[A-Za-z0-9_.]+)(?:\|(?P<format>[^>]*?))?-->(?P<text>.*?)<!--/figure-->",
