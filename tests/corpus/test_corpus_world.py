@@ -206,7 +206,12 @@ def test_the_view_agrees_with_the_world_packages_tables(tiny_world, tmp_path: Pa
 def test_rule_terms_and_the_fixed_test(tiny_world) -> None:
     world = tiny_world
     terms = world.rule_terms()
-    assert terms and world.rule_count == len({t.output for t in terms})
+    # every rule but a determined part property's (stage d5), which no rule statement states
+    rules = world.result.statics.rules.rules
+    assert terms and world.rule_count == len(rules)
+    assert len({t.output for t in terms}) == sum(
+        1 for r in rules if r.output.type != "part_property"
+    )
     assert all(t.kind in (PROPERTY_KIND, PART_KIND, EVENT_TYPE1_KIND) for t in terms)
     assert {t.kind for t in terms} == {PROPERTY_KIND, PART_KIND, EVENT_TYPE1_KIND}
     for term in terms:

@@ -448,12 +448,19 @@ def test_rule_statements_are_the_terms_of_the_minimal_dnf(cases, name) -> None:
     expected = dict.fromkeys(SKIP_REASONS, 0)
     terms = 0
     for output, inputs, bits in rules:
+        if ".PARTPROPERTY." in output:
+            continue  # a determined part property (stage d5): stated by no rule statement
         table = TruthTable.from_bit_string(bits)
         for number, term in enumerate(minimal_dnf(table), start=1):
             terms += 1
             used = [(name, bit) for name, bit in zip(inputs, term, strict=True) if bit is not None]
             key = (output, number)
-            if any(name.startswith("SCALARDIM.") for name, _ in used):
+            # a scalar threshold, a count threshold, or a part property (stage d5) in the term:
+            # an input no word states, skipped as a threshold (stage d7, nothing new is said)
+            if any(
+                name.startswith(("SCALARDIM.", "COUNT.")) or ".PARTPROPERTY." in name
+                for name, _ in used
+            ):
                 expected[SKIP_THRESHOLD] += 1
             else:
                 subject = CategoryTerm(THING, tuple(Literal(name, bool(bit)) for name, bit in used))
@@ -487,8 +494,13 @@ def test_the_rule_report_of_the_default_world(cases) -> None:
     facts = case.facts()
     statements = facts.rule_statements()
     report = facts.rule_report
-    determined = len(case.world.features[IS]) + len(case.world.features[HAS]) - len(case.world.free)
-    assert report["rules"] == determined + len(case.world.unary)
+    # the determined features of every kind, the part properties of stage d5 among them (a
+    # determined part property has a rule, which no statement states)
+    world = case.world
+    determined = (
+        len(world.features[IS]) + len(world.features[HAS]) + len(world.part_properties)
+    ) - len(world.free)
+    assert report["rules"] == determined + len(world.unary)
     assert report["stated"] == len(statements) > 0
     assert report["stated"] + sum(report["skipped"].values()) == report["terms"]
     assert set(report["skipped"]) == set(SKIP_REASONS)

@@ -89,6 +89,14 @@ from semantic_world.corpus.renderings import (
 from semantic_world.world.history import replay
 
 WORLDS = ("tiny", pytest.param("default", marks=pytest.mark.slow))
+LIVELY_WORLDS = ("tiny_chain", pytest.param("default", marks=pytest.mark.slow))
+"""The worlds of the tests that need moves and pairs in the documents: the tiny world of stage
+d7b rarely moves at seed 1 (its two moves are legal for no binding at ``TIME.1`` and make 1.5
+percent of the events of its statistics episodes) and its two pair fluents between entities
+hold for few pairs (one has no initial pair, the other is the attachment, scoped to its place),
+so its corpus has few location, pair, or place sentences; the tests of what those sentences
+and items must be run on the chain example's world, whose pair fluents are not scoped and
+whose moves are often legal. The truth tests stay on ``tiny``."""
 UNNAMED_LABELS = ("SOME.", "SOMEOF.", "EVERYPLACE")
 """The labels of phase (c) that no word of the corpus carries: ``SOME`` and ``SOMEOF`` (WM.55;
 since stage c5a ``SOME`` is said with the pair fluent's preposition and a quantified object, and
@@ -404,10 +412,13 @@ def test_narratives_report_the_moves_and_the_acts(cases, runs, name) -> None:
             assert sentence.readings == ("event",)
     assert narrated["move"] > 0
     if name == "default":
-        assert narrated["act"] > 0 and in_clauses > 0
+        assert in_clauses > 0
+        # the default world of stage d7b drew four moves and no act at seed 1
+        if any(world.place_event_kind(label) == "act" for label in world.place_event_types):
+            assert narrated["act"] > 0
 
 
-@pytest.mark.parametrize("name", WORLDS)
+@pytest.mark.parametrize("name", LIVELY_WORLDS)
 def test_result_sentences_state_pair_changes(cases, runs, name) -> None:
     """A result sentence states a pair change of the event's own effects with ``become`` and
     the preposition (WM.72): a move's new place (``BECOME(..., PAIRFL.k(REF.a, REF.q))``), the
@@ -953,7 +964,7 @@ def _mentioned_before(document, index: int) -> set[str]:
     return {p.referent for s in document.sentences[:index] for p in s.plan.noun_phrases()}
 
 
-@pytest.mark.parametrize("name", WORLDS)
+@pytest.mark.parametrize("name", LIVELY_WORLDS)
 def test_initial_states_state_pairs_places_and_same(cases, runs, name) -> None:
     """An initial-state sentence can state the participant's place on a location fluent, its
     pair with an entity already mentioned, or ``SAME`` with one (``WORLD_PHASE_C.md``, "Initial
@@ -1059,7 +1070,7 @@ def test_place_poles_tell_places_apart(cases, runs, name) -> None:
     assert stats["place_definite"] == distinguished + undistinguished
 
 
-@pytest.mark.parametrize("name", WORLDS)
+@pytest.mark.parametrize("name", LIVELY_WORLDS)
 def test_places_are_described(cases, runs, name) -> None:
     """A narrative describes a place that an event sentence mentioned, at
     ``documents.place_description_rate`` (Jon's ruling 3 of WM.73): an instance-level sentence
@@ -1101,7 +1112,7 @@ def test_places_are_described(cases, runs, name) -> None:
     assert not any(s.section == PLACE_DESCRIPTION for d in silent.documents for s in d.sentences)
 
 
-@pytest.mark.parametrize("name", WORLDS)
+@pytest.mark.parametrize("name", LIVELY_WORLDS)
 def test_places_are_compared(cases, runs, name) -> None:
     """A sentence that introduces a second place of the scene can be followed, at
     ``documents.comparative_rate``, by a comparison of the two places on a place scalar
@@ -1137,7 +1148,7 @@ def test_places_are_compared(cases, runs, name) -> None:
     assert not any(s.section == PLACE_COMPARATIVE for d in silent.documents for s in d.sentences)
 
 
-@pytest.mark.parametrize("name", WORLDS)
+@pytest.mark.parametrize("name", LIVELY_WORLDS)
 def test_blocked_sentences_cover_place_events_and_skip_a_move_to_the_agents_own_place(
     cases, runs, name
 ) -> None:
@@ -1185,7 +1196,10 @@ def test_blocked_sentences_cover_place_events_and_skip_a_move_to_the_agents_own_
     ]
     if name == "default":
         assert blockable_moves and kinds["move", False] > 0, kinds
-        assert kinds["move", True] > 0 and kinds["act", False] > 0, kinds
+        assert kinds["move", True] > 0, kinds
+        # the default world of stage d7b drew four moves and no act at seed 1
+        if any(world.place_event_kind(label) == "act" for label in world.place_event_types):
+            assert kinds["act", False] > 0, kinds
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1193,7 +1207,7 @@ def test_blocked_sentences_cover_place_events_and_skip_a_move_to_the_agents_own_
 # ---------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", WORLDS)
+@pytest.mark.parametrize("name", LIVELY_WORLDS)
 def test_the_test_sets_hold_pair_location_same_and_place_event_items(cases, runs, name) -> None:
     """The state sets hold pair, location, and ``SAME`` items at the scene's final time point,
     with the changes predicate (another pair fluent of the same kind), subject (another
@@ -1271,11 +1285,13 @@ def test_the_test_sets_hold_pair_location_same_and_place_event_items(cases, runs
     assert event_kinds[EVENT, "object", "possible"] > 0
     assert any(level == ABLE_NOW for level, _, _ in event_kinds), event_kinds
     assert any(change == "subject" for level, change, _ in event_kinds if level == EVENT)
-    # the role swap of a pair state: a pair fluent between entities that is not symmetric
+    # the role swap of a pair state: a pair fluent between entities that a state item can name
+    # (one with a preposition of which a pair can hold, WM.75 and WM.76) and that is not
+    # symmetric
     swappable = [
         f
-        for f in world.pair_fluents_read()
-        if not world.is_location_fluent(f) and not world.pair_fluent_info[f].symmetric
+        for f in corpus.planner.facts.state_pair_prepositions
+        if not world.pair_fluent_info[f].symmetric
     ]
     if not swappable:
         assert state_kinds["pair", "role"] == 0

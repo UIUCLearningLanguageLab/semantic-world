@@ -21,7 +21,7 @@ category. Constraint sampling draws from the ``world:constraints`` stream (Part 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from statistics import NormalDist
 from typing import Any
@@ -435,6 +435,58 @@ def leaf_pair_density(
     if leaf_values.shape[0] == 0:
         return math.nan
     return float(relation_pair_matrix(constraints, leaf_values, leaf_scalars, leaf_counts).mean())
+
+
+def relations_with_own(
+    relations: Relations,
+    own: dict[str, Constraint],
+    tree: Tree,
+    redrawn: Iterable[str],
+    explicit: frozenset[str] | None = None,
+) -> Relations:
+    """``relations`` with the own constraints replaced by ``own``, after a redraw of the own
+    constraints of the event types ``redrawn`` (the planner's rounds, WM.141 and WM.152) or an
+    event file's explicit requirements (``explicit``, their labels). With the density check on,
+    the density of every redrawn constraint is measured again over the leaves, and so is the
+    density of every event type's relation (stage d7b: until then the relation's density was
+    carried over, stale for every event type whose constraints changed, so that
+    ``event_type_stats.csv`` disagreed with the constraints)."""
+    new = Relations(
+        relations.event_tree,
+        relations.feature_constraints,
+        own,
+        relations.instances,
+        constraint_density=relations.constraint_density,
+        event_type_density=relations.event_type_density,
+        event_type_tries=relations.event_type_tries,
+        outside_range=relations.outside_range,
+        warnings=relations.warnings,
+        category_redraws=relations.category_redraws,
+        explicit=relations.explicit if explicit is None else explicit,
+    )
+    if relations.constraint_density is None:
+        return new
+    leaves = tree.leaves
+    leaf_values = np.stack([leaf.values for leaf in leaves])
+    leaf_scalars = np.stack([leaf.scalars for leaf in leaves])
+    leaf_counts = np.stack([leaf.counts for leaf in leaves])
+    density = dict(relations.constraint_density)
+    for label in redrawn:
+        density[own[label].label] = leaf_pair_density(
+            [own[label]], leaf_values, leaf_scalars, leaf_counts
+        )
+    new.constraint_density = density
+    if relations.event_type_density is not None:
+        new.event_type_density = {
+            **relations.event_type_density,
+            **{
+                event_type.label: leaf_pair_density(
+                    new.relation(event_type).constraints, leaf_values, leaf_scalars, leaf_counts
+                )
+                for event_type in relations.event_tree.event_types
+            },
+        }
+    return new
 
 
 class Relations:

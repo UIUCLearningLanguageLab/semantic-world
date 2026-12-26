@@ -19,15 +19,18 @@ PLAIN_TAXONOMY = "data/taxonomy/tiny.yaml"
 """The tiny taxonomy without scalar dimensions and without verbs."""
 
 PHASE_C_OFF = """\
-pair_fluents: {count: 0, locations: 0}
-place_event_types: {density: null}
+pair_fluents: {count: 0, locations: 0, chain_rules: 0}
+places: {space: null}
+place_event_types: {density: null, vertical_rules: 0}
 """
 """The phase (c) settings off, as the written test worlds state them since stage c4a (when the
 code's defaults became the specification's, WM.63): no pair fluent, no location fluent, so no
 place event type has dynamics, and no density band of the place requirements, so the place
-event types are those of stage c1. The written worlds test the static side, the Boolean and
-numeric dynamics, and the propositions about them; the corpus on worlds with pairs and places is
-tested on ``tiny.yaml`` and ``default.yaml``."""
+event types are those of stage c1; and since stage d7b the phase (d) settings that a world
+without pair fluents could still take (the places in space and the quotas that read them, which
+stage d7b moved into the code's defaults). The written worlds test the static side, the Boolean
+and numeric dynamics, and the propositions about them; the corpus on worlds with pairs, places,
+and the phase (d) features is tested on ``tiny.yaml`` and ``default.yaml``."""
 
 PLAIN_WORLD = (
     """\
@@ -135,17 +138,22 @@ the scenes almost without two-place events.)"""
 WRITTEN_TAXONOMIES = {"deep": DEEP_TAXONOMY, "still": STILL_TAXONOMY}
 WRITTEN_EVENT_TYPES = {"deep": DEEP_EVENT_TYPES, "still": STILL_EVENT_TYPES}
 WRITTEN_SEEDS = {"deep": 3, "still": 2}
-TINY_FULL_WORLD = "data/world/tiny_full.yaml"
 TINY_CARRY_WORLD = "data/world/tiny_carry.yaml"
 TINY_ASSEMBLY_WORLD = "data/world/tiny_assembly.yaml"
+TINY_CHAIN_WORLD = "data/world/tiny_chain.yaml"
 EXAMPLE_WORLDS = {
+    # since stage d7b the tiny and default worlds carry every phase (d) feature: the corpus
+    # runs on them and says nothing new, and the oracle replays their computed facts, links,
+    # carrying, adjacency, parts, and chains
     "tiny": TINY_WORLD,
     "default": DEFAULT_WORLD,
-    # the worlds with the phase (d) features (stage d7a): the corpus runs on them and says
-    # nothing new, and the oracle replays their links, carrying, adjacency, parts, and chains
-    "tiny_full": TINY_FULL_WORLD,
+    # the worlds with carrying and an attachment given by hand (stages d3b and d5b)
     "tiny_carry": TINY_CARRY_WORLD,
     "tiny_assembly": TINY_ASSEMBLY_WORLD,
+    # the chain example's world (stage d6), with pair fluents that are not scoped and four
+    # place event types that are often legal: the world of the tests that need pairs and
+    # moves in the documents (stage d7b, when the tiny world's moves became rare)
+    "tiny_chain": TINY_CHAIN_WORLD,
 }
 
 

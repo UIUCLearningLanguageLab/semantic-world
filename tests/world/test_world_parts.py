@@ -26,6 +26,7 @@ import polars as pl
 import pytest
 import yaml
 
+from semantic_world.figures import taxonomy_without_parts
 from semantic_world.taxonomy import generate as generate_taxonomy
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.taxonomy.rules import CountThreshold
@@ -88,18 +89,24 @@ def _world(name: str, *settings: dict[str, Any], seed: int | None = None) -> Wor
 
 
 @pytest.fixture(scope="module")
-def tiny_full() -> WorldResult:
-    return define(load_config(DATA / "tiny_full.yaml"))
-
-
-@pytest.fixture(scope="module")
-def tiny_full_folder(tiny_full: WorldResult, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return tiny_full.write(tmp_path_factory.mktemp("world") / "tiny_full")
-
-
-@pytest.fixture(scope="module")
 def tiny() -> WorldResult:
     return define(load_config(DATA / "tiny.yaml"))
+
+
+@pytest.fixture(scope="module")
+def tiny_folder(tiny: WorldResult, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tiny.write(tmp_path_factory.mktemp("world") / "tiny")
+
+
+@pytest.fixture(scope="module")
+def without_parts() -> WorldResult:
+    """The tiny world on its taxonomy without the parts block (``rich_kinds`` 0, a copy in a
+    temporary folder): since stage d7b ``tiny_relations.yaml`` carries the parts, so the world
+    without them is built from the copy."""
+    return _world(
+        "tiny",
+        {"taxonomy": {"config": taxonomy_without_parts(_mapping("tiny")["taxonomy"]["config"])}},
+    )
 
 
 FULL_WEIGHT = {"parts": {"requirement_weights": {"part_property": 1.0, "count": 1.0}}}
@@ -108,9 +115,9 @@ any feature; the tests of the quota's idleness and of the count literals use the
 
 
 @pytest.fixture(scope="module")
-def tiny_full_heavy() -> WorldResult:
+def tiny_heavy() -> WorldResult:
     """The tiny full world with the part weights at 1, where the draws alone read parts."""
-    return _world("tiny_full", FULL_WEIGHT)
+    return _world("tiny", FULL_WEIGHT)
 
 
 def _count_literals(result: WorldResult) -> list[dict[str, Any]]:
@@ -123,15 +130,25 @@ def _count_literals(result: WorldResult) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------------------------
 
 
-def test_the_part_quota_stream_comes_after_every_existing_stream(tiny_full: WorldResult) -> None:
+def test_the_part_quota_stream_comes_after_every_existing_stream(tiny: WorldResult) -> None:
     assert STREAM_NAMES[-2] == "part_quota"
     assert list(WorldStreams(1).seeds())[-2] == "world:part_quota"
-    assert "world:part_quota" in tiny_full.stream_seeds
+    assert "world:part_quota" in tiny.stream_seeds
 
 
-def test_the_parts_block_loads_and_defaults_to_no_quota() -> None:
-    assert config_from_mapping(_mapping("tiny")).parts.requirement_rules == 0
-    config = config_from_mapping(_mapping("tiny_full"))
+def test_the_parts_block_loads_and_its_quotas_default_by_the_world() -> None:
+    """Since stage d7b the quotas have conditional defaults (WM.161, WM.162): 2 requirement
+    rules in a world whose taxonomy has rich kinds of part and 0 in one without, and the
+    attachment and the arrangement quotas 1 in a world with a pair fluent between entities and a
+    location fluent; ``tiny.yaml`` lists none of them and takes the defaults."""
+    plain = _mapping("tiny")
+    plain["taxonomy"] = {
+        **plain["taxonomy"],
+        "config": taxonomy_without_parts(plain["taxonomy"]["config"]),
+    }
+    assert config_from_mapping(plain).parts.requirement_rules == 0
+    config = config_from_mapping(_mapping("tiny"))
+    assert "requirement_rules" not in _mapping("tiny")["parts"]
     assert config.parts.requirement_rules == 2
     weight = DEFAULT_PART_REQUIREMENT_WEIGHT
     weights = {"part_property": weight, "count": weight}
@@ -165,7 +182,7 @@ def test_the_part_weights_of_the_requirement_draws_are_lower_than_a_features(tin
 
 
 def test_the_part_weights_load_validate_and_yield_to_an_explicit_rules_weight() -> None:
-    data = _mapping("tiny_full")
+    data = _mapping("tiny")
     data["parts"]["requirement_weights"] = {"part_property": 0.5}
     config = config_from_mapping(data)
     assert config.parts.requirement_weights == {
@@ -183,7 +200,7 @@ def test_the_part_weights_load_validate_and_yield_to_an_explicit_rules_weight() 
     assert config.event_types.binary.rules.part_property_weight == 0.5
     assert config_from_mapping(config.resolved()).resolved() == config.resolved()
     for bad in ({"part_property": -1}, {"scalar": 1}, {"part_property": "heavy"}):
-        data = _mapping("tiny_full")
+        data = _mapping("tiny")
         data["parts"]["requirement_weights"] = bad
         with pytest.raises(ConfigError) as error:
             config_from_mapping(data)
@@ -194,10 +211,10 @@ def test_with_part_weights_of_zero_no_requirement_reads_a_part() -> None:
     """With both weights 0 the part properties and the counts leave the requirement pools, so
     no requirement reads a part, and a positive quota, which could not be met, is refused."""
     zero = {"part_property": 0, "count": 0}
-    world = _world("tiny_full", {"parts": {"requirement_rules": 0, "requirement_weights": zero}})
+    world = _world("tiny", {"parts": {"requirement_rules": 0, "requirement_weights": zero}})
     reading = world.stats["parts"]["requirements_reading_parts"]
     assert reading["one_place"] + reading["two_place"] == 0
-    data = _mapping("tiny_full")
+    data = _mapping("tiny")
     data["parts"]["requirement_weights"] = zero
     with pytest.raises(ConfigError) as error:
         config_from_mapping(data)
@@ -206,6 +223,10 @@ def test_with_part_weights_of_zero_no_requirement_reads_a_part() -> None:
 
 def test_a_quota_needs_rich_kinds_of_part() -> None:
     data = _mapping("tiny")
+    data["taxonomy"] = {
+        **data["taxonomy"],
+        "config": taxonomy_without_parts(data["taxonomy"]["config"]),
+    }
     data["parts"] = {"requirement_rules": 1}
     with pytest.raises(ConfigError) as error:
         config_from_mapping(data)
@@ -217,14 +238,16 @@ def test_a_quota_needs_rich_kinds_of_part() -> None:
         config_from_mapping(data)
 
 
-def test_the_tiny_world_has_no_counts_and_no_parts_block(tiny: WorldResult) -> None:
-    assert not tiny.taxonomy.features.has_parts
-    record = tiny.definition.record()
+def test_the_tiny_world_has_no_counts_and_no_parts_block(without_parts: WorldResult) -> None:
+    assert not without_parts.taxonomy.features.has_parts
+    record = without_parts.definition.record()
     assert not any(s["kind"] in (COUNT_KIND, "part_property") for s in record["symbols"])
-    assert not _count_literals(tiny)
-    assert "count" not in tiny.definition.sorts[ENTITY_SORT].prefixes
-    assert "parts" not in tiny.stats
-    assert tiny.statics.part_quota is None
+    assert not _count_literals(without_parts)
+    assert "count" not in without_parts.definition.sorts[ENTITY_SORT].prefixes
+    # the attachment quota and its arrangement facts (stage d5b) live under ``parts`` too, and
+    # need no rich kind of part: the block holds nothing else
+    assert set(without_parts.stats.get("parts", {})) <= {"attachment", "arrangement"}
+    assert without_parts.statics.part_quota is None
 
 
 # ---------------------------------------------------------------------------------------------
@@ -232,8 +255,8 @@ def test_the_tiny_world_has_no_counts_and_no_parts_block(tiny: WorldResult) -> N
 # ---------------------------------------------------------------------------------------------
 
 
-def test_requirements_read_part_properties_and_count_thresholds(tiny_full: WorldResult) -> None:
-    statics = tiny_full.statics
+def test_requirements_read_part_properties_and_count_thresholds(tiny: WorldResult) -> None:
+    statics = tiny.statics
     reading = requirements_reading_parts(statics.unary, statics.relations)
     assert set(reading) == {r.output.label for r in statics.unary.requirement_rules} | {
         et.label for et in statics.event_tree.event_types
@@ -253,25 +276,25 @@ def test_requirements_read_part_properties_and_count_thresholds(tiny_full: World
             isinstance(item, RoleCount) or getattr(item, "reads_part", False)
             for item in constraint.literals
         )
-    block = tiny_full.stats["parts"]
+    block = tiny.stats["parts"]
     assert block["requirements_reading_parts"]["one_place"] == len(one_place)
     assert set(block["requirements_reading_parts"]["labels"]) == {
         label for label, reads in reading.items() if reads
     }
     assert block["rules_reading_parts"]["labels"] == [
-        r.output.label for r in tiny_full.taxonomy.rules.rules if rule_reads_part(r)
+        r.output.label for r in tiny.taxonomy.rules.rules if rule_reads_part(r)
     ]
-    assert block["rich_kinds"] == [p.label for p in tiny_full.taxonomy.features.rich_parts]
-    assert block["quota"] == tiny_full.statics.part_quota
+    assert block["rich_kinds"] == [p.label for p in tiny.taxonomy.features.rich_parts]
+    assert block["quota"] == tiny.statics.part_quota
 
 
-def test_count_thresholds_hold_of_the_entities_as_the_counts_say(tiny_full: WorldResult) -> None:
+def test_count_thresholds_hold_of_the_entities_as_the_counts_say(tiny: WorldResult) -> None:
     """Every count threshold literal of the definition, in the entity scope and in the two
     roles, takes the value the entities' counts give it, and ``check_definition`` agrees."""
-    definition = tiny_full.definition
-    features = tiny_full.taxonomy.features
-    counts = tiny_full.taxonomy.instances.counts
-    literals = _count_literals(tiny_full)
+    definition = tiny.definition
+    features = tiny.taxonomy.features
+    counts = tiny.taxonomy.instances.counts
+    literals = _count_literals(tiny)
     assert literals
     for lit in literals:
         assert lit["operator"] == ">=" and isinstance(lit["threshold"], int)
@@ -280,15 +303,15 @@ def test_count_thresholds_hold_of_the_entities_as_the_counts_say(tiny_full: Worl
         assert lit["role"] in (None, "agent", "patient")
         prefix = "" if lit["role"] is None else f"{lit['role']}."
         assert lit["key"] == f"{prefix}{lit['count']}>={lit['threshold']}"
-    values, scalars = tiny_full.statics.values, tiny_full.statics.instances.scalars
-    base = definition.entity_literal_values(values, scalars, tiny_full.fluents.initial_values)
+    values, scalars = tiny.statics.values, tiny.statics.instances.scalars
+    base = definition.entity_literal_values(values, scalars, tiny.fluents.initial_values)
     for lit in literals:
         if lit["role"] is not None:
             continue
         column = features.count_labels.index(lit["count"])
         expected = (counts[:, column] >= lit["threshold"]).astype(np.uint8)
         assert np.array_equal(base[:, lit["index"]], expected), lit["key"]
-    n = len(tiny_full.taxonomy.instances)
+    n = len(tiny.taxonomy.instances)
     agents = np.repeat(np.arange(n), n)
     patients = np.tile(np.arange(n), n)
     binding = definition.binding_literal_values(values, scalars, agents, patients)
@@ -302,11 +325,11 @@ def test_count_thresholds_hold_of_the_entities_as_the_counts_say(tiny_full: Worl
     check_definition(definition)
 
 
-def test_the_runtime_and_the_brute_force_agree_on_the_able_tables(tiny_full: WorldResult) -> None:
-    runtime = tiny_full.definition.runtime()
-    record, entities, _ = fixture_inputs(tiny_full.definition)
-    brute = BruteForce(record, entities, fixture_places(tiny_full.definition) or ())
-    statics = tiny_full.statics
+def test_the_runtime_and_the_brute_force_agree_on_the_able_tables(tiny: WorldResult) -> None:
+    runtime = tiny.definition.runtime()
+    record, entities, _ = fixture_inputs(tiny.definition)
+    brute = BruteForce(record, entities, fixture_places(tiny.definition) or ())
+    statics = tiny.statics
     able = able_table(runtime)
     labels = runtime.entity_labels
     reading = requirements_reading_parts(statics.unary, statics.relations)
@@ -336,9 +359,9 @@ def test_the_runtime_and_the_brute_force_agree_on_the_able_tables(tiny_full: Wor
 
 
 def test_an_event_file_may_read_part_properties_and_count_thresholds(
-    tiny_full: WorldResult, tmp_path: Path
+    tiny: WorldResult, tmp_path: Path
 ) -> None:
-    features = tiny_full.taxonomy.features
+    features = tiny.taxonomy.features
     count = features.count_labels[0]
     part = features.rich_parts[0]
     prop = features.part_properties_of(part)[0]
@@ -359,7 +382,7 @@ def test_an_event_file_may_read_part_properties_and_count_thresholds(
             }
         )
     )
-    world = _world("tiny_full", {"event_types": {"event_file": str(file)}})
+    world = _world("tiny", {"event_types": {"event_file": str(file)}})
     statics = world.statics
     instances = world.taxonomy.instances
     column = features.count_column(part)
@@ -400,33 +423,31 @@ def test_an_event_file_may_read_part_properties_and_count_thresholds(
     ],
 )
 def test_a_bad_count_requirement_names_the_problem(
-    tiny_full: WorldResult, tmp_path: Path, requirement: str, message: str
+    tiny: WorldResult, tmp_path: Path, requirement: str, message: str
 ) -> None:
-    count = tiny_full.taxonomy.features.count_labels[0]
+    count = tiny.taxonomy.features.count_labels[0]
     requirement = requirement.replace("COUNT.PART.2", count)
     file = tmp_path / "events.yaml"
     file.write_text(yaml.safe_dump({"event_types": {"EVENTTYPE1.1": {"requirement": requirement}}}))
     with pytest.raises(ConfigError) as error:
-        _world("tiny_full", {"event_types": {"event_file": str(file)}})
+        _world("tiny", {"event_types": {"event_file": str(file)}})
     assert message in str(error.value)
 
 
-def test_a_place_requirement_reads_no_count_of_the_place(
-    tiny_full: WorldResult, tmp_path: Path
-) -> None:
-    count = tiny_full.taxonomy.features.count_labels[0]
-    assert tiny_full.places is not None
-    place_event_type = tiny_full.places.event_types[0].label
+def test_a_place_requirement_reads_no_count_of_the_place(tiny: WorldResult, tmp_path: Path) -> None:
+    count = tiny.taxonomy.features.count_labels[0]
+    assert tiny.places is not None
+    place_event_type = tiny.places.event_types[0].label
     file = tmp_path / "events.yaml"
     entry = {"kind": "act", "requirement": f"patient.{count} >= 2"}
     file.write_text(yaml.safe_dump({"place_event_types": {place_event_type: entry}}))
     with pytest.raises(ConfigError) as error:
-        _world("tiny_full", {"event_types": {"event_file": str(file)}})
+        _world("tiny", {"event_types": {"event_file": str(file)}})
     assert "places have no counts" in str(error.value)
     # the agent's count is fine
     entry["requirement"] = f"agent.{count} >= 2"
     file.write_text(yaml.safe_dump({"place_event_types": {place_event_type: entry}}))
-    world = _world("tiny_full", {"event_types": {"event_file": str(file)}})
+    world = _world("tiny", {"event_types": {"event_file": str(file)}})
     assert world.places is not None
     counts = world.taxonomy.instances.counts[:, 0]
     assert np.array_equal(world.places.requirement[place_event_type].any(axis=1), counts >= 2)
@@ -442,7 +463,7 @@ def test_the_quota_draws_requirements_again_until_they_read_a_part() -> None:
     """With a quota beyond what the draws give, every event type that no event file gives has
     its requirement drawn again from ``world:part_quota`` until it reads a part, and the
     shortfall is reported; the runs are deterministic."""
-    world = _world("tiny_full", {"parts": {"requirement_rules": 12}})
+    world = _world("tiny", {"parts": {"requirement_rules": 12}})
     statics = world.statics
     reading = requirements_reading_parts(statics.unary, statics.relations)
     assert all(reading.values()), reading
@@ -451,47 +472,47 @@ def test_the_quota_draws_requirements_again_until_they_read_a_part() -> None:
     assert quota["requirement_rules_short"] == 12 - len(reading)
     assert world.stats["parts"]["quota"] == quota
     check_definition(world.definition)
-    again = _world("tiny_full", {"parts": {"requirement_rules": 12}})
+    again = _world("tiny", {"parts": {"requirement_rules": 12}})
     assert again.rule_set_id == world.rule_set_id
 
 
 def test_the_quota_leaves_the_requirements_alone_when_enough_read_a_part(
-    tiny_full_heavy: WorldResult,
+    tiny_heavy: WorldResult,
 ) -> None:
     """The quota reads the requirements as drawn and draws again only when fewer than the quota
     read a part; with the part weights at 1 the tiny full world's draws already meet the quota,
     so the world with the quota at 0 is the same world, identity for identity."""
-    assert tiny_full_heavy.statics.part_quota == {
+    assert tiny_heavy.statics.part_quota == {
         "requirement_rules_added": 0,
         "requirement_rules_short": 0,
     }
-    off = _world("tiny_full", FULL_WEIGHT, {"parts": {"requirement_rules": 0}})
+    off = _world("tiny", FULL_WEIGHT, {"parts": {"requirement_rules": 0}})
     assert off.statics.part_quota is None
-    assert off.rule_set_id == tiny_full_heavy.rule_set_id
-    assert off.definition.record() == tiny_full_heavy.definition.record()
+    assert off.rule_set_id == tiny_heavy.rule_set_id
+    assert off.definition.record() == tiny_heavy.definition.record()
     assert "quota" not in off.stats["parts"]
 
 
-def test_the_quota_does_its_work_under_the_lower_part_weights(tiny_full: WorldResult) -> None:
+def test_the_quota_does_its_work_under_the_lower_part_weights(tiny: WorldResult) -> None:
     """WM.138: at the default part weights the quota is met, and what it adds is counted; the
     requirements it drew again read a part, and the others are the requirements drawn without
     the quota."""
-    quota = tiny_full.statics.part_quota
+    quota = tiny.statics.part_quota
     assert quota is not None and quota["requirement_rules_short"] == 0
-    reading = requirements_reading_parts(tiny_full.statics.unary, tiny_full.statics.relations)
-    assert sum(reading.values()) >= tiny_full.config.parts.requirement_rules
-    off = _world("tiny_full", {"parts": {"requirement_rules": 0}})
+    reading = requirements_reading_parts(tiny.statics.unary, tiny.statics.relations)
+    assert sum(reading.values()) >= tiny.config.parts.requirement_rules
+    off = _world("tiny", {"parts": {"requirement_rules": 0}})
     before = requirements_reading_parts(off.statics.unary, off.statics.relations)
     assert quota["requirement_rules_added"] == max(
-        0, tiny_full.config.parts.requirement_rules - sum(before.values())
+        0, tiny.config.parts.requirement_rules - sum(before.values())
     )
     changed = {
         rule.output.label
-        for rule in tiny_full.statics.unary.requirement_rules
+        for rule in tiny.statics.unary.requirement_rules
         if rule.record() != off.statics.unary.rule_for(rule.output.label).record()
     }
-    assert tiny_full.statics.relations is not None and off.statics.relations is not None
-    for label, constraint in tiny_full.statics.relations.own_constraints.items():
+    assert tiny.statics.relations is not None and off.statics.relations is not None
+    for label, constraint in tiny.statics.relations.own_constraints.items():
         if off.statics.relations.own_constraints.get(label) != constraint:
             changed.add(label)
     assert len(changed) == quota["requirement_rules_added"]
@@ -499,11 +520,11 @@ def test_the_quota_does_its_work_under_the_lower_part_weights(tiny_full: WorldRe
 
 
 def test_the_quota_keeps_the_other_requirements_and_the_taxonomy(
-    tiny_full_heavy: WorldResult,
+    tiny_heavy: WorldResult,
 ) -> None:
-    world = _world("tiny_full", FULL_WEIGHT, {"parts": {"requirement_rules": 12}})
-    assert world.taxonomy.rules.records() == tiny_full_heavy.taxonomy.rules.records()
-    statics = tiny_full_heavy.statics
+    world = _world("tiny", FULL_WEIGHT, {"parts": {"requirement_rules": 12}})
+    assert world.taxonomy.rules.records() == tiny_heavy.taxonomy.rules.records()
+    statics = tiny_heavy.statics
     before = requirements_reading_parts(statics.unary, statics.relations)
     kept = {label for label, reads in before.items() if reads}
     for rule in statics.unary.requirement_rules:
@@ -519,7 +540,7 @@ def test_the_quota_keeps_the_other_requirements_and_the_taxonomy(
 @SLOW
 @pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
 def test_the_default_full_world_meets_the_quota_on_every_seed(seed: int) -> None:
-    world = _world("default_full", seed=seed)
+    world = _world("default", seed=seed)
     block = world.stats["parts"]
     reading = block["requirements_reading_parts"]
     assert reading["one_place"] + reading["two_place"] >= world.config.parts.requirement_rules
@@ -573,7 +594,7 @@ def test_a_world_without_a_dead_category_reads_nothing_from_the_redraw_part() ->
     """The part ``world:constraints:categories`` is read only when every event type of a
     category has leaf-pair density 0 after the tuner; otherwise the build is the build without
     it, so every earlier world keeps its identity."""
-    for name in ("tiny", "tiny_full"):
+    for name in ("tiny",):
         config = _config(name)
         with_part = _relations(config, True)
         without = _relations(config, False)
@@ -590,7 +611,7 @@ def test_a_dead_category_has_its_defining_constraints_drawn_again() -> None:
     own defining constraints are drawn again from the part, its event types tuned again, and
     the other event types that carry a drawn-again feature see the new constraint. The redraw
     is deterministic, and the world builds."""
-    config = _config("tiny_full", seed=22)
+    config = _config("tiny", seed=22)
     before = _relations(config, False)
     after = _relations(config, True)
     dead = [
@@ -637,7 +658,7 @@ def test_a_redraw_that_cannot_revive_every_event_type_keeps_its_best_round_and_w
     of a dead category's two event types in 200 rounds: the round with the most event types
     alive stands, and the warning names the category and what is still dead."""
     weights = {"parts": {"requirement_weights": {"part_property": 0.15, "count": 0.15}}}
-    config = _config("tiny_full", weights, seed=36)
+    config = _config("tiny", weights, seed=36)
     relations = _relations(config, True)
     records = relations.category_redraws
     assert len(records) == 1 and records[0]["alive"] == 1 and records[0]["rounds"] == 200
@@ -654,12 +675,12 @@ def test_a_redraw_that_cannot_revive_every_event_type_keeps_its_best_round_and_w
 # ---------------------------------------------------------------------------------------------
 
 
-def test_the_definition_declares_the_counts_after_the_scalars(tiny_full: WorldResult) -> None:
-    record = tiny_full.definition.record()
+def test_the_definition_declares_the_counts_after_the_scalars(tiny: WorldResult) -> None:
+    record = tiny.definition.record()
     symbols = record["symbols"]
     kinds = [s["kind"] for s in symbols]
     counts = [s for s in symbols if s["kind"] == COUNT_KIND]
-    features = tiny_full.taxonomy.features
+    features = tiny.taxonomy.features
     assert [s["label"] for s in counts] == list(features.count_labels)
     for s in counts:
         assert not s["derived"] and not s["fluent"] and s["arity"] == 1
@@ -673,7 +694,7 @@ def test_the_definition_declares_the_counts_after_the_scalars(tiny_full: WorldRe
         i for i, k in enumerate(kinds) if k in ("property", "part")
     )
     # the entity sort declares the count prefix, and the sorts block is not in the identity
-    sorts = tiny_full.definition.sorts
+    sorts = tiny.definition.sorts
     assert sorts[ENTITY_SORT].prefixes["count"] == "COUNT"
     assert sorts.sort_of_label(features.count_labels[0]) == ENTITY_SORT
     # the count thresholds of a scope are contiguous, after the scope's features and scalar
@@ -695,10 +716,10 @@ def test_the_definition_declares_the_counts_after_the_scalars(tiny_full: WorldRe
 
 
 def test_entities_csv_carries_the_counts_after_the_scalars(
-    tiny_full: WorldResult, tiny_full_folder: Path
+    tiny: WorldResult, tiny_folder: Path
 ) -> None:
-    frame = pl.read_csv(tiny_full_folder / "entities.csv")
-    features = tiny_full.taxonomy.features
+    frame = pl.read_csv(tiny_folder / "entities.csv")
+    features = tiny.taxonomy.features
     columns = frame.columns
     scalar_at = max(columns.index(c) for c in features.scalar_labels)
     count_at = [columns.index(c) for c in features.count_labels]
@@ -707,13 +728,13 @@ def test_entities_csv_carries_the_counts_after_the_scalars(
         assert frame[c].dtype == pl.Int64
     assert np.array_equal(
         frame.select(list(features.count_labels)).to_numpy(),
-        tiny_full.taxonomy.instances.counts,
+        tiny.taxonomy.instances.counts,
     )
-    runtime = load_definition(tiny_full_folder)
+    runtime = load_definition(tiny_folder)
     assert runtime.counts == features.count_labels
     assert runtime.count_values is not None
-    assert np.array_equal(runtime.count_values, tiny_full.taxonomy.instances.counts)
-    again = tiny_full.definition.runtime()
+    assert np.array_equal(runtime.count_values, tiny.taxonomy.instances.counts)
+    again = tiny.definition.runtime()
     assert again.counts == runtime.counts
     assert np.array_equal(again.count_values, runtime.count_values)
     assert {k: v for k, v in able_table(runtime).items()}.keys() == able_table(again).keys()
@@ -726,9 +747,9 @@ def _loader_inputs(result: WorldResult):
     return record, entities, fixture_places(result.definition)
 
 
-def test_the_loader_checks_the_counts_against_the_parts(tiny_full: WorldResult) -> None:
-    record, entities, places = _loader_inputs(tiny_full)
-    features = tiny_full.taxonomy.features
+def test_the_loader_checks_the_counts_against_the_parts(tiny: WorldResult) -> None:
+    record, entities, places = _loader_inputs(tiny)
+    features = tiny.taxonomy.features
     count = features.count_labels[0]
     part = features.rich_parts[0].label
     runtime_definition(record, entities, places, None)
@@ -765,8 +786,8 @@ def _rehashed(record: dict[str, Any]) -> dict[str, Any]:
     return copy
 
 
-def test_the_loader_checks_the_form_of_a_count_threshold(tiny_full: WorldResult) -> None:
-    record, entities, places = _loader_inputs(tiny_full)
+def test_the_loader_checks_the_form_of_a_count_threshold(tiny: WorldResult) -> None:
+    record, entities, places = _loader_inputs(tiny)
     index = next(
         i for i, lit in enumerate(record["literals"]) if lit["kind"] == COUNT_THRESHOLD_KIND
     )
@@ -789,13 +810,11 @@ def test_the_loader_checks_the_form_of_a_count_threshold(tiny_full: WorldResult)
         runtime_definition(_rehashed(broken), entities, places, None)
 
 
-def test_the_views_list_the_counts_after_the_scalars(
-    tiny_full: WorldResult, tiny_full_folder: Path
-) -> None:
-    features = tiny_full.taxonomy.features
+def test_the_views_list_the_counts_after_the_scalars(tiny: WorldResult, tiny_folder: Path) -> None:
+    features = tiny.taxonomy.features
     for preset in ("base", "static", "classic"):
-        out = tiny_full_folder / f"{preset}.csv"
-        table = pl.read_csv(write_view(tiny_full_folder, preset, out=out))
+        out = tiny_folder / f"{preset}.csv"
+        table = pl.read_csv(write_view(tiny_folder, preset, out=out))
         columns = table.columns
         for count in features.count_labels:
             assert count in columns
@@ -896,8 +915,8 @@ def _brute_force_projection(statics, event_type, unknown: str) -> np.ndarray:
     return out
 
 
-def test_projections_with_count_literals_match_brute_force(tiny_full_heavy: WorldResult) -> None:
-    statics = tiny_full_heavy.statics
+def test_projections_with_count_literals_match_brute_force(tiny_heavy: WorldResult) -> None:
+    statics = tiny_heavy.statics
     projections = statics.projections
     assert projections is not None and statics.relations is not None
     event_types = statics.event_tree.event_types
@@ -926,7 +945,7 @@ def test_projections_match_brute_force_when_a_rich_part_is_determined(tmp_path: 
     half of them determined, so that the two seeds' constraints read counts of determined
     parts, and the brute force stays small (nine free features, four counts)."""
     taxonomy = yaml.safe_load(
-        (REPO / "data" / "taxonomy" / "tiny_relations_full.yaml").read_text(encoding="utf-8")
+        (REPO / "data" / "taxonomy" / "tiny_relations.yaml").read_text(encoding="utf-8")
     )
     taxonomy["features"]["property"]["count"] = 6
     taxonomy["features"]["part"] = {
@@ -939,7 +958,7 @@ def test_projections_match_brute_force_when_a_rich_part_is_determined(tmp_path: 
     file.write_text(yaml.safe_dump(taxonomy), encoding="utf-8")
     found = False
     for seed in (2, 5):
-        world = _world("tiny_full", FULL_WEIGHT, {"taxonomy": {"config": str(file)}}, seed=seed)
+        world = _world("tiny", FULL_WEIGHT, {"taxonomy": {"config": str(file)}}, seed=seed)
         statics = world.statics
         features = statics.taxonomy.rules.features
         determined = {p.label for p in features.rich_parts if not p.free}
@@ -964,23 +983,23 @@ def test_projections_match_brute_force_when_a_rich_part_is_determined(tmp_path: 
 
 
 def test_the_reachability_analysis_lists_the_count_thresholds(
-    tiny_full: WorldResult, tiny_full_folder: Path
+    tiny: WorldResult, tiny_folder: Path
 ) -> None:
-    reachability = tiny_full.reachability
+    reachability = tiny.reachability
     assert reachability is not None
     facts = [f for f in reachability.facts if f.kind == COUNT_FACT]
-    keys = {f"{lit['count']}>={lit['threshold']}" for lit in _count_literals(tiny_full)}
+    keys = {f"{lit['count']}>={lit['threshold']}" for lit in _count_literals(tiny)}
     assert {f.label for f in facts} == keys and keys
-    counts = tiny_full.taxonomy.instances.counts
-    labels = tiny_full.taxonomy.features.count_labels
+    counts = tiny.taxonomy.instances.counts
+    labels = tiny.taxonomy.features.count_labels
     for fact in facts:
         count, k = fact.label.split(">=")
         column = counts[:, labels.index(count)] >= int(k)
         assert fact.can_true == bool(column.any()) and fact.can_false == bool((~column).any())
         assert fact.depth_true in (0, None) and fact.depth_false in (0, None)
         assert (fact.depth_true == 0) == fact.can_true
-    frame = pl.read_csv(tiny_full_folder / "derived" / "reachability.csv")
+    frame = pl.read_csv(tiny_folder / "derived" / "reachability.csv")
     rows = frame.filter(pl.col("kind") == COUNT_FACT)
     assert set(rows["fact"].to_list()) == keys
-    assert tiny_full.stats["reachability"]["by_kind"][COUNT_FACT] == len(keys)
-    assert "parts" in yaml.safe_load((tiny_full_folder / "world_stats.yaml").read_text())
+    assert tiny.stats["reachability"]["by_kind"][COUNT_FACT] == len(keys)
+    assert "parts" in yaml.safe_load((tiny_folder / "world_stats.yaml").read_text())

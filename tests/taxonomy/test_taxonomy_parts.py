@@ -69,12 +69,12 @@ def _run(name: str = "tiny_relations", **overrides):
 
 @pytest.fixture(scope="module")
 def tiny_parts():
-    return generate(load_config(DATA / "tiny_relations_full.yaml"))
+    return generate(load_config(DATA / "tiny_relations.yaml"))
 
 
 @pytest.fixture(scope="module")
 def tiny_parts_folder(tiny_parts, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return tiny_parts.write(tmp_path_factory.mktemp("taxonomy") / "tiny_relations_full")
+    return tiny_parts.write(tmp_path_factory.mktemp("taxonomy") / "tiny_relations")
 
 
 @pytest.fixture(scope="module")
@@ -178,8 +178,10 @@ def test_the_part_streams_come_after_every_existing_stream() -> None:
 def test_without_rich_kinds_the_run_is_byte_identical_to_the_run_without_the_block(
     tmp_path: Path,
 ) -> None:
-    plain = generate(load_config(DATA / "tiny_relations.yaml")).write(tmp_path / "plain")
-    off = _run("tiny_relations_full", parts={"rich_kinds": 0}).write(tmp_path / "off")
+    without_block = _mapping("tiny_relations")
+    del without_block["parts"]
+    plain = generate(config_from_mapping(without_block)).write(tmp_path / "plain")
+    off = _run("tiny_relations", parts={"rich_kinds": 0}).write(tmp_path / "off")
     for path in sorted(plain.rglob("*")):
         if path.is_file() and path.name != "config.yaml":
             other = off / path.relative_to(plain)
@@ -194,7 +196,7 @@ def test_the_parts_leave_the_base_features_the_scalars_and_the_tree_unchanged(
     categories' generative vectors on the base features, and the instance labels are those of
     the run without the block; the determined base features may differ, since their rules may
     read a part."""
-    plain = generate(load_config(DATA / "tiny_relations.yaml"))
+    plain = _run(parts={"rich_kinds": 0})  # tiny_relations.yaml carries the parts since d7b
     features = tiny_parts.rules.features
     base = [f.position for f in features.base_free]
     assert [c.label for c in tiny_parts.tree.categories] == [c.label for c in plain.tree.categories]
@@ -514,6 +516,6 @@ def test_rules_yaml_and_summary_yaml_carry_the_parts(tiny_parts, tiny_parts_fold
     assert parts["part_properties"]["free"] + parts["part_properties"]["determined"] == 4
     assert parts["counts"]["values"] == [1, 2, 4]
     assert set(parts["by_kind"]) == set(parts["rich_kinds"])
-    assert "parts" not in generate(load_config(DATA / "tiny_relations.yaml")).summary
+    assert "parts" not in _run(parts={"rich_kinds": 0}).summary
     config = load_config(tiny_parts_folder / "config.yaml")
     assert config.resolved() == tiny_parts.config.resolved()

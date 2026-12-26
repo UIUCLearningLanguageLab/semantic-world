@@ -40,6 +40,7 @@ from semantic_world.world.carry import carry_stats
 from semantic_world.world.computed import FORMS, ComputedFact
 from semantic_world.world.dynamics import (
     ADJACENT_ORIGIN,
+    COMPUTED_CHAIN,
     COMPUTED_KINDS,
     SPACE_ORIGINS,
     VERTICAL_ORIGIN,
@@ -740,6 +741,20 @@ def pair_fluent_stats(
                 mode: sum(1 for f in pair_fluents if not f.location and f.carry_mode == mode)
                 for mode in ("always", "conditional", "never")
             },
+        },
+        # the quota chain_rules (stage d7b, WM.163): the two-place leaves whose precondition
+        # holds a chain literal, from the quota or from the chain kind's replacements
+        "chain_rules": {
+            "added": len(event_types.chain_quota),
+            "short": event_types.pair_stats.get("chain_rules_short", 0),
+            "two_place_requiring_chain": sum(
+                1
+                for et in event_types.leaves
+                if et.arity == 2
+                and any(
+                    isinstance(x, PairLiteral) and x.kind == COMPUTED_CHAIN for x in et.precondition
+                )
+            ),
         },
         "fluents": rows,
         "initial_pairs": sum(row["initial_pairs"] for row in rows.values()),

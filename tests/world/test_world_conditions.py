@@ -532,6 +532,10 @@ def _check_satisfiable(result: WorldResult) -> int:
     from semantic_world.world.event_types import produced_numeric
 
     signs = produced_numeric(result.event_types)
+    # since stage d7b (Jon's ruling WM.164) a drawn condition may ask for a derived fluent's
+    # value that no entity has at the start and no effect writes, when the reachability
+    # analysis finds it reachable through the derived rule
+    reachable = produced | present | set(result.event_types.derived_achievable)
     count = 0
     for et in result.event_types.leaves:
         keys = [(e.role, e.fluent) for e in et.effects]
@@ -555,7 +559,7 @@ def _check_satisfiable(result: WorldResult) -> int:
                     assert result.numeric.achievable(lit.symbol, lit.value, lit.threshold, signs)
                     assert (lit.role, lit.symbol) not in pre
                 elif lit.kind == "fluent":
-                    assert (lit.symbol, lit.value) in produced | present
+                    assert (lit.symbol, lit.value) in reachable
                     assert (lit.role, lit.symbol) not in pre
                     assert (lit.role, lit.symbol) != (effect.role, effect.fluent)
                 elif isinstance(lit, PairLiteral):

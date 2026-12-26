@@ -25,6 +25,7 @@ from collections import Counter
 
 import numpy as np
 import pytest
+import yaml
 from corpus_support import REPO, Case, corpus_config
 
 from semantic_world.corpus import build_lexicon, load_world
@@ -197,15 +198,12 @@ def test_them_and_someplace_are_the_new_words(runs, tmp_path) -> None:
         "pos": NOUN,
     }
     # a world without places has no generic noun for them, and every language has the pronoun
-    text = (REPO / "data/world/tiny.yaml").read_text(encoding="utf-8")
-    lines = [
-        line
-        for line in text.splitlines()
-        if not line.startswith(("places:", "pair_fluents:", "place_event_types:"))
-    ]
-    lines += ["places: null", "pair_fluents: {count: 0, locations: 0}"]
+    data = yaml.safe_load((REPO / "data/world/tiny.yaml").read_text(encoding="utf-8"))
+    data.pop("place_event_types", None)
+    data["places"] = None
+    data["pair_fluents"] = {"count": 0, "locations": 0}
     path = tmp_path / "no_places.yaml"
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     config = corpus_config(str(path))
     plain = build_lexicon(config, load_world(config), Streams(config.seed))
     assert [c.label for c in plain.of_type(GENERIC)] == ["THING"]

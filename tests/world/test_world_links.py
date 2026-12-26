@@ -2,9 +2,10 @@
 "Links between pair fluents", WM.82).
 
 What the tests check, as properties: the stream ``world:links`` comes after every other stream,
-and with the links off ``tiny_full`` is the world of stage d2 (the identity is kept in
+and with the links off the tiny world is the world of stage d2 (the identity is kept in
 ``tests/figures/snapshot.yaml`` as ``baselines.links_off``, checked by
-``test_world_off_settings.py``); every link of ``tiny_full`` obeys the structural rules, and
+``test_world_off_settings.py``; since stage d7b ``tiny.yaml`` carries the links, until then the
+held-apart ``tiny_full.yaml`` did); every link of the tiny world obeys the structural rules, and
 every add, delete, and move carries the literals, effects, and endings the links compile; no
 link is broken at any time point of 1,000 episodes, and replay reproduces every ending; applying
 a step's events together equals applying them one at a time in every order on 1,000 random
@@ -87,7 +88,7 @@ LINKS_OFF = {
 """The links off, as ``figures.OFF_SETTINGS["links_off"]`` turns them off."""
 HEAVY_LINKS = {"pair_fluents": {"links": {"scope_share": 1.0, "inclusions": 1, "exclusions": 1}}}
 """Every pair fluent between entities scoped, and the inclusion and the exclusion the two pair
-fluents of ``tiny_full`` allow (an exclusion of the included fluent from the including one is
+fluents of ``tiny`` allow (an exclusion of the included fluent from the including one is
 refused, so the exclusion may fail)."""
 SLOW = pytest.mark.slow
 
@@ -115,37 +116,39 @@ def _world(name: str, *settings: dict[str, Any]) -> WorldResult:
 ATTACHMENT_OFF = {
     "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0}
 }
-"""Since the stage d5b follow-up (WM.144) the attachment quota takes one of ``tiny_full``'s two
+"""Since the stage d5b follow-up (WM.144) the attachment quota takes one of ``tiny``'s two
 symmetric pair fluents between entities and makes it asymmetric, functional, and carrying, a
 profile under which the inclusion these tests read cannot be drawn. The links tests run on the
 world of stage d3a, with the attachment off; ``test_world_attachment.py`` checks the links and
-the carrying of ``tiny_full`` itself."""
+the carrying of ``tiny`` itself."""
 
 
 @pytest.fixture(scope="module")
-def tiny_full() -> WorldResult:
-    return _world("tiny_full", ATTACHMENT_OFF)
+def no_attachment() -> WorldResult:
+    return _world("tiny", ATTACHMENT_OFF)
 
 
 @pytest.fixture(scope="module")
-def runtime(tiny_full: WorldResult) -> RuntimeDefinition:
-    return tiny_full.definition.runtime()
+def runtime(no_attachment: WorldResult) -> RuntimeDefinition:
+    return no_attachment.definition.runtime()
 
 
 @pytest.fixture(scope="module")
-def brute(tiny_full: WorldResult) -> BruteForce:
-    record, entities, _ = fixture_inputs(tiny_full.definition)
-    return BruteForce(record, entities, fixture_places(tiny_full.definition) or ())
+def brute(no_attachment: WorldResult) -> BruteForce:
+    record, entities, _ = fixture_inputs(no_attachment.definition)
+    return BruteForce(record, entities, fixture_places(no_attachment.definition) or ())
 
 
 @pytest.fixture(scope="module")
 def heavy() -> WorldResult:
-    return _world("tiny_full", HEAVY_LINKS, ATTACHMENT_OFF)
+    return _world("tiny", HEAVY_LINKS, ATTACHMENT_OFF)
 
 
 @pytest.fixture(scope="module")
-def tiny_full_folder(tiny_full: WorldResult, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return tiny_full.write(tmp_path_factory.mktemp("world") / "tiny_full")
+def no_attachment_folder(
+    no_attachment: WorldResult, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    return no_attachment.write(tmp_path_factory.mktemp("world") / "tiny")
 
 
 def _performable(definition: RuntimeDefinition) -> list[str]:
@@ -264,46 +267,52 @@ def _linked(definition: RuntimeDefinition) -> list[str]:
 # ---------------------------------------------------------------------------------------------
 
 
-def test_the_links_stream_comes_after_every_existing_stream(tiny_full: WorldResult) -> None:
+def test_the_links_stream_comes_after_every_existing_stream(
+    no_attachment: WorldResult,
+) -> None:
     # stage d3b's world:carry and world:computed_conditions follow it (test_world_carry.py),
     # then stage d4's world:coordinates (test_world_space.py)
     assert STREAM_NAMES[-6] == "links"
     assert list(WorldStreams(1).seeds())[-6] == "world:links"
-    assert "world:links" in tiny_full.stream_seeds
+    assert "world:links" in no_attachment.stream_seeds
 
 
-def test_the_defaults_keep_the_links_off_and_the_full_worlds_turn_them_on() -> None:
-    assert LinksConfig() == LinksConfig(0.0, 0, 0) and not LinksConfig().on
-    for name in ("tiny", "default"):
+def test_the_defaults_are_the_specifications_and_the_example_worlds_turn_the_links_off() -> None:
+    assert LinksConfig() == LinksConfig(0.5, 1, 1) and LinksConfig().on  # since stage d7b
+    assert not LinksConfig(0.0, 0, 0).on
+    for name in ("tiny_pairs", "tiny_place_chain", "tiny_carry", "tiny_assembly"):
         config = load_config(DATA / f"{name}.yaml")
         assert config.pair_fluents is not None and not config.pair_fluents.links.on
-    for name in ("tiny_full", "default_full"):
+    for name in ("tiny", "default"):
         config = load_config(DATA / f"{name}.yaml")
         assert config.pair_fluents is not None and config.pair_fluents.links.on
         assert config.pair_fluents.links.scope_share == 0.5
         assert config.pair_fluents.links.inclusions == 1
-    assert load_config(DATA / "default_full.yaml").pair_fluents.links.exclusions == 1  # type: ignore[union-attr]
+    assert load_config(DATA / "default.yaml").pair_fluents.links.exclusions == 1  # type: ignore[union-attr]
+    assert load_config(DATA / "tiny.yaml").pair_fluents.links.exclusions == 0  # type: ignore[union-attr]
     with pytest.raises(ConfigError, match="scope_share"):
         config_from_mapping(
-            _deep_update(_mapping("tiny_full"), {"pair_fluents": {"links": {"scope_share": 2}}}),
+            _deep_update(_mapping("tiny"), {"pair_fluents": {"links": {"scope_share": 2}}}),
             source="<test>",
         )
     with pytest.raises(ConfigError, match="inclusions"):
         config_from_mapping(
-            _deep_update(_mapping("tiny_full"), {"pair_fluents": {"links": {"inclusions": -1}}}),
+            _deep_update(_mapping("tiny"), {"pair_fluents": {"links": {"inclusions": -1}}}),
             source="<test>",
         )
 
 
-def test_with_the_links_off_tiny_full_is_the_world_of_stage_d2(tiny_full: WorldResult) -> None:
+def test_with_the_links_off_tiny_full_is_the_world_of_stage_d2(
+    no_attachment: WorldResult,
+) -> None:
     """The links draw from a stream created after every other stream, so with them off (and
     with the attachment pair fluent of stage d5b off, which needs a scope link) every record is
     the one of stage d2: no link symbol, no compiled literal or effect of a link, no ending, no
     ``links`` block, and no ending figure in the episode statistics. The identity of that world
-    is kept in the snapshot as ``baselines.links_off.tiny_full`` and checked by
+    is kept in the snapshot as ``baselines.links_off.no_attachment`` and checked by
     ``test_world_off_settings.py``."""
-    off = _world("tiny_full", LINKS_OFF)
-    assert off.rule_set_id != tiny_full.rule_set_id
+    off = _world("tiny", LINKS_OFF)
+    assert off.rule_set_id != no_attachment.rule_set_id
     assert not off.definition.links
     record = off.definition.record()
     assert not any(s["kind"] == "link" for s in record["symbols"])
@@ -316,23 +325,23 @@ def test_with_the_links_off_tiny_full_is_the_world_of_stage_d2(tiny_full: WorldR
     assert "links" not in off.stats
     assert "ending_changes_per_move" not in off.stats["episodes"]
     assert "caused_pair_changes" not in off.stats["episodes"]
-    # the pair fluents, places, and computed facts are those of tiny_full: the links change
+    # the pair fluents, places, and computed facts are those of the world: the links change
     # nothing drawn before them
     same = ("pair_fluent", "computed", "place_property", "place_scalar")
     assert [s for s in record["symbols"] if s["kind"] in same] == [
-        s for s in tiny_full.definition.record()["symbols"] if s["kind"] in same
+        s for s in no_attachment.definition.record()["symbols"] if s["kind"] in same
     ]
 
 
-def test_two_definitions_of_tiny_full_are_the_same(tiny_full: WorldResult) -> None:
-    again = _world("tiny_full", ATTACHMENT_OFF)
-    assert again.rule_set_id == tiny_full.rule_set_id
-    assert again.definition.record() == tiny_full.definition.record()
-    assert again.stats == tiny_full.stats
+def test_two_definitions_of_tiny_full_are_the_same(no_attachment: WorldResult) -> None:
+    again = _world("tiny", ATTACHMENT_OFF)
+    assert again.rule_set_id == no_attachment.rule_set_id
+    assert again.definition.record() == no_attachment.definition.record()
+    assert again.stats == no_attachment.stats
 
 
 # ---------------------------------------------------------------------------------------------
-# The links of tiny_full and what they compile
+# The links of no_attachment and what they compile
 # ---------------------------------------------------------------------------------------------
 
 
@@ -340,10 +349,10 @@ def _compiled_literals(definition: RuntimeDefinition, et) -> list:
     return [lit for lit in et.precondition if lit.origin in (LINK_ORIGIN, SCOPE_ORIGIN)]
 
 
-def test_tiny_full_has_links_that_obey_the_rules(tiny_full: WorldResult) -> None:
-    links = tiny_full.definition.links
+def test_tiny_full_has_links_that_obey_the_rules(no_attachment: WorldResult) -> None:
+    links = no_attachment.definition.links
     assert links and links.labels == tuple(f"LINK.{i}" for i in range(1, len(links) + 1))
-    runtime = tiny_full.definition.runtime()
+    runtime = no_attachment.definition.runtime()
     check_links(links, {f.label: f for f in runtime.pair_fluents}, runtime.computed_by_label)
     between = {f.label for f in runtime.pair_fluents if not f.location}
     locations = [f.label for f in runtime.pair_fluents if f.location]
@@ -357,18 +366,18 @@ def test_tiny_full_has_links_that_obey_the_rules(tiny_full: WorldResult) -> None
         else:
             assert link.second in between or link.second in runtime.computed_by_label
     # the symbol table carries them after the computed facts and before the event types
-    kinds = [s["kind"] for s in tiny_full.definition.record()["symbols"]]
+    kinds = [s["kind"] for s in no_attachment.definition.record()["symbols"]]
     assert kinds.index("link") > max(i for i, k in enumerate(kinds) if k == "computed")
     assert max(i for i, k in enumerate(kinds) if k == "link") < min(
         i for i, k in enumerate(kinds) if k in ("event_type", "place_event_type")
     )
-    assert tiny_full.stats["links"]["count"] == len(links)
+    assert no_attachment.stats["links"]["count"] == len(links)
 
 
 def test_every_add_delete_and_move_carries_what_the_links_compile(
-    tiny_full: WorldResult,
+    no_attachment: WorldResult,
 ) -> None:
-    runtime = tiny_full.definition.runtime()
+    runtime = no_attachment.definition.runtime()
     links = runtime.links
     compiled_literals = compiled_effects = endings = 0
     for et in runtime.event_types:
@@ -455,7 +464,7 @@ def test_every_add_delete_and_move_carries_what_the_links_compile(
                 if e.ending
             )
     assert endings > 0
-    stats = tiny_full.stats["links"]
+    stats = no_attachment.stats["links"]
     assert stats["compiled_literals"]["total"] == compiled_literals
     assert stats["compiled_effects"]["total"] == compiled_effects + endings
     assert stats["compiled_effects"]["by_origin"].get("ending_scope", 0) == endings
@@ -481,7 +490,7 @@ def test_the_heavy_settings_scope_every_pair_fluent(heavy: WorldResult) -> None:
 def test_draw_links_obeys_the_rules_for_every_seed() -> None:
     """Over three pair fluents between entities (two leave no room for an exclusion beside an
     inclusion), every drawn set obeys the structural rules, and every kind is drawn."""
-    three = _world("tiny_full", LINKS_OFF, {"pair_fluents": {"count": 3}})
+    three = _world("tiny", LINKS_OFF, ATTACHMENT_OFF, {"pair_fluents": {"count": 3}})
     pair_fluents = three.definition.pair_fluents
     assert pair_fluents is not None and len(pair_fluents) == 4
     facts = three.definition.runtime().computed_by_label
@@ -499,13 +508,16 @@ def test_draw_links_obeys_the_rules_for_every_seed() -> None:
     # with every setting at 0 nothing is drawn and the stream is untouched
     rng = np.random.default_rng(7)
     before = rng.bit_generator.state
-    links, stats = draw_links(pair_fluents, LinksConfig(), rng)
+    links, stats = draw_links(pair_fluents, LinksConfig(0.0, 0, 0), rng)
     assert len(links) == 0 and all(v == 0 for v in stats.values())
     assert rng.bit_generator.state == before
     # an event file's links come first, and the drawn ones follow in label order
     given = Links([Link("LINK.1", EXCLUSION, "PAIRFL.1", "PAIRFL.2")])
     links, _ = draw_links(
-        pair_fluents, LinksConfig(scope_share=1.0), np.random.default_rng(1), given
+        pair_fluents,
+        LinksConfig(scope_share=1.0, inclusions=0, exclusions=0),
+        np.random.default_rng(1),
+        given,
     )
     assert links[0] == given[0] and links.labels == tuple(
         f"LINK.{i}" for i in range(1, len(links) + 1)
@@ -519,16 +531,16 @@ def test_draw_links_obeys_the_rules_for_every_seed() -> None:
 
 
 def test_legal_and_derive_agree_with_brute_force_in_random_states(
-    tiny_full: WorldResult, runtime: RuntimeDefinition, brute: BruteForce
+    no_attachment: WorldResult, runtime: RuntimeDefinition, brute: BruteForce
 ) -> None:
     rng = np.random.default_rng(20261222)
     seen = {label: 0 for label in _performable(runtime)}
     # an event type the generator reports as never able (no binding satisfies its requirement;
-    # since stage d5 tiny_full has one, whose key-lock constraint reads a count threshold) is
+    # since stage d5 the tiny world has one, whose key-lock constraint reads a count threshold) is
     # legal in no state, and the comparison covers every other
     never_able = {
         label
-        for label, reason in tiny_full.stats["episodes"]["never_legal"].items()
+        for label, reason in no_attachment.stats["episodes"]["never_legal"].items()
         if reason == "never_able"
     }
     for _ in range(RANDOM_STATES):
@@ -607,9 +619,9 @@ def test_applying_together_equals_one_at_a_time_in_every_order(
 
 @pytest.mark.parametrize("initial", ["keep", "redraw"])
 def test_no_link_is_broken_in_episodes_and_replay_reproduces_every_ending(
-    tiny_full: WorldResult, initial: str
+    no_attachment: WorldResult, initial: str
 ) -> None:
-    generator = _generator(tiny_full, initial=initial, size=(2, 6), steps=(4, 8))
+    generator = _generator(no_attachment, initial=initial, size=(2, 6), steps=(4, 8))
     definition = generator.definition
     linked = _linked(definition)
     assert linked
@@ -635,7 +647,7 @@ def test_no_link_is_broken_in_episodes_and_replay_reproduces_every_ending(
                         held = before.pairs[k][agent].sum() + before.pairs[k][:, agent].sum()
                         kept = after.pairs[k][agent].sum() + after.pairs[k][:, agent].sum()
                         if definition.pair_fluent(fluent).carries:
-                            # a carrying pair fluent (tiny_full's attachment since the stage d5b
+                            # a carrying pair fluent (the tiny world's attachment since the d5b
                             # follow-up, WM.144) keeps the pairs within the carry group, which
                             # moves with the mover (stage d3b); every other pair of the mover ends
                             k_loc = definition.pair_index(et.location)
@@ -671,7 +683,7 @@ def test_a_state_that_breaks_a_link_is_the_documented_error(runtime: RuntimeDefi
     definition never raises: here a pair of an included pair fluent is planted without its
     including pair, and an event that writes that pair fluent's row brings the check to it."""
     links = [link for link in runtime.links if link.kind == INCLUSION and not link.computed]
-    assert links, "tiny_full has an inclusion in a pair fluent"
+    assert links, "no_attachment has an inclusion in a pair fluent"
     link = links[0]
     state = initial_state(runtime)
     k = runtime.pair_index(link.first)
@@ -764,12 +776,12 @@ fluent ``PAIRFL.4``: a scope naming the location fluent itself, an inclusion, an
 def _file_world(tmp_path: Path, data: dict[str, Any], **more: Any) -> WorldResult:
     path = tmp_path / "events.yaml"
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
-    world = _mapping("tiny_full")
+    world = _mapping("tiny")
     world["event_types"]["event_file"] = str(path)
     world["pair_fluents"]["count"] = len(data["pair_fluents"])
     world["pair_fluents"]["links"] = {"scope_share": 0, "inclusions": 0, "exclusions": 0}
     _deep_update(world, more)
-    return define(config_from_mapping(world, source=str(DATA / "tiny_full.yaml")))
+    return define(config_from_mapping(world, source=str(DATA / "tiny.yaml")))
 
 
 def test_an_event_file_declares_links_and_the_generator_compiles_them(tmp_path: Path) -> None:
@@ -914,7 +926,7 @@ def test_generation_draws_conditions_on_adds_on_linked_pair_fluents() -> None:
     found: list[tuple[WorldResult, str, Any]] = []
     # the tiny seeds whose taxonomies define (``TINY_SEEDS`` of the pair-generation tests)
     for seed in (1, 2, 3, 4, 5, 8):
-        result = _world("tiny_full", HEAVY_LINKS, every_effect, {"seed": seed})
+        result = _world("tiny", HEAVY_LINKS, every_effect, {"seed": seed})
         runtime = result.definition.runtime()
         for et in runtime.event_types:
             if not et.performable:
@@ -952,7 +964,7 @@ def test_a_drawn_condition_never_reads_a_pair_a_compiled_delete_writes() -> None
     from semantic_world.world.event_types import pair_effect_key, pair_literal_key
 
     result = _world(
-        "tiny_full",
+        "tiny",
         HEAVY_LINKS,
         ATTACHMENT_OFF,
         {"event_types": {"effects": {"conditional_share": 1.0, "condition_kinds": {"pair": 5}}}},
@@ -987,14 +999,18 @@ def test_a_symmetric_pair_fluent_is_never_included_in_an_asymmetric_one(tmp_path
     assert runtime.links["LINK.3"].kind == INCLUSION
 
 
-def test_the_loader_validates_link_records(tiny_full: WorldResult, tiny_full_folder: Path) -> None:
+def test_the_loader_validates_link_records(
+    no_attachment: WorldResult, no_attachment_folder: Path
+) -> None:
     from semantic_world.world.identity import rule_set_id
 
-    record = json.loads((tiny_full_folder / "definition.json").read_text(encoding="utf-8"))
-    entities = pl.read_csv(tiny_full_folder / "entities.csv", schema_overrides={"label": pl.Utf8})
-    places = pl.read_csv(tiny_full_folder / "places.csv", schema_overrides={"label": pl.Utf8})
+    record = json.loads((no_attachment_folder / "definition.json").read_text(encoding="utf-8"))
+    entities = pl.read_csv(
+        no_attachment_folder / "entities.csv", schema_overrides={"label": pl.Utf8}
+    )
+    places = pl.read_csv(no_attachment_folder / "places.csv", schema_overrides={"label": pl.Utf8})
     pairs = pl.read_csv(
-        tiny_full_folder / "initial_pairs.csv",
+        no_attachment_folder / "initial_pairs.csv",
         schema_overrides={c: pl.Utf8 for c in ("pair_fluent", "first", "second")},
     )
 
@@ -1005,7 +1021,7 @@ def test_the_loader_validates_link_records(tiny_full: WorldResult, tiny_full_fol
         return data
 
     loaded = runtime_definition(record, entities, places, pairs)
-    assert loaded.links == tiny_full.definition.links
+    assert loaded.links == no_attachment.definition.links
     assert loaded.record == record
     # a link symbol whose pair fluent is not of the world
     broken = json.loads(json.dumps(record))
@@ -1042,9 +1058,11 @@ def test_the_loader_validates_link_records(tiny_full: WorldResult, tiny_full_fol
         runtime_definition(rehash(broken), entities, places, pairs)
     # the initial pairs must obey the links: an included pair without its including pair
     inclusion = next(
-        link for link in tiny_full.definition.links if link.kind == INCLUSION and not link.computed
+        link
+        for link in no_attachment.definition.links
+        if link.kind == INCLUSION and not link.computed
     )
-    labels = tiny_full.definition.runtime().entity_labels
+    labels = no_attachment.definition.runtime().entity_labels
     including = {
         (row["first"], row["second"])
         for row in pairs.filter(pl.col("pair_fluent") == inclusion.second).to_dicts()
@@ -1061,8 +1079,8 @@ def test_the_loader_validates_link_records(tiny_full: WorldResult, tiny_full_fol
 # ---------------------------------------------------------------------------------------------
 
 
-def test_the_statistics_describe_the_links(tiny_full: WorldResult, heavy: WorldResult) -> None:
-    for result in (tiny_full, heavy):
+def test_the_statistics_describe_the_links(no_attachment: WorldResult, heavy: WorldResult) -> None:
+    for result in (no_attachment, heavy):
         block = result.stats["links"]
         links = result.definition.links
         assert block["count"] == len(links) == sum(block["by_kind"].values())
@@ -1082,23 +1100,24 @@ def test_the_statistics_describe_the_links(tiny_full: WorldResult, heavy: WorldR
         }
         episodes = result.stats["episodes"]
         assert episodes["ending_changes_per_move"] >= 0.0
-        # the carried cause is the attachment's (tiny_full carries since WM.144)
+        # the carried cause is the attachment's (no_attachment carries since WM.144)
         assert set(episodes["caused_pair_changes"]) <= {SCOPE_ORIGIN, LINK_ORIGIN, CARRIED_CAUSE}
-    # the tiny world, without links, has none of it
-    tiny = define(load_config(DATA / "tiny.yaml"))
+    # the tiny world without its links (the draws off and the attachment, whose scope is a
+    # link, off) has none of it
+    tiny = _world("tiny", LINKS_OFF, ATTACHMENT_OFF)
     assert "links" not in tiny.stats
     assert "ending_changes_per_move" not in tiny.stats["episodes"]
 
 
-def test_the_analyses_read_the_endings(tiny_full: WorldResult) -> None:
-    runtime = tiny_full.definition.runtime()
-    reach = tiny_full.reachability
+def test_the_analyses_read_the_endings(no_attachment: WorldResult) -> None:
+    runtime = no_attachment.definition.runtime()
+    reach = no_attachment.reachability
     assert reach is not None
     for link in runtime.links:
         if link.kind == SCOPE:
             # the ending can make every pair of the scoped pair fluent absent
             assert reach.can_false(link.first)
-    rows = {(row["event_type"], row["role"]): row for row in tiny_full.roles}
+    rows = {(row["event_type"], row["role"]): row for row in no_attachment.roles}
     locations = {f.label for f in runtime.pair_fluents if f.location}
 
     def changes_state(effect, role: str) -> bool:
@@ -1176,7 +1195,7 @@ def test_the_hand_fixtures_cover_the_link_cases() -> None:
 
 @SLOW
 def test_default_full_keeps_every_link_in_1000_episodes() -> None:
-    result = define(load_config(DATA / "default_full.yaml"))
+    result = define(load_config(DATA / "default.yaml"))
     runtime = result.definition.runtime()
     assert runtime.links and _linked(runtime)
     check_links(

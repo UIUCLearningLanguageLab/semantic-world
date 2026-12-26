@@ -49,7 +49,6 @@ WORLDS = (
     "deep",
     "still",
     # the worlds with the phase (d) features (stage d7a), on which the corpus says nothing new
-    "tiny_full",
     "tiny_carry",
     "tiny_assembly",
 )

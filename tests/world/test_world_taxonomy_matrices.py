@@ -58,7 +58,7 @@ def test_every_rule_is_covered_and_agrees_on_every_instance(run: TaxonomyResult)
     assert run.matrices is not None
     outputs = run.matrices.matrices.outputs
     assert sorted(outputs) == sorted(rule.output.label for rule in run.rules.rules)
-    assert {r.output.type for r in run.rules.rules} <= {"property", "part"}
+    assert {r.output.type for r in run.rules.rules} <= {"property", "part", "part_property"}
     report = check_rule_agreement(run.matrices, run.rules, run.instances)
     assert report.rules == len(run.rules.rules)
     assert report.entities == len(run.instances)
@@ -74,10 +74,19 @@ def test_matrices_reproduce_compute_features(run: TaxonomyResult) -> None:
     features = run.features
     free = rng.integers(0, 2, size=(300, len(features.free)), dtype=np.uint8)
     scalars = rng.normal(size=(300, features.scalar_count)) if features.scalar_count else None
-    by_tables = run.rules.compute(free, scalars)
-    values = np.zeros((300, len(features)), dtype=np.uint8)
-    values[:, features.free_positions] = free
-    base = literal_values(run.matrices, run.rules, values, scalars)
+    # the raw counts each object would have with the part (stage d5a): ``compute`` gates the
+    # counts and the part properties by the part itself, and ``literal_values`` reads them gated
+    counts = (
+        rng.integers(1, 6, size=(300, len(features.count_labels)))
+        if features.count_labels
+        else None
+    )
+    by_tables = run.rules.compute(free, scalars, counts)
+    gated_counts = None
+    if counts is not None:
+        positions = [part.position for part in features.rich_parts]
+        gated_counts = counts * by_tables[:, positions].astype(np.int64)
+    base = literal_values(run.matrices, run.rules, by_tables, scalars, gated_counts)
     out = run.matrices.matrices.evaluate(base)
     for rule in run.rules.rules:
         assert np.array_equal(out[rule.output.label], by_tables[:, rule.output.position]), (
@@ -94,7 +103,11 @@ def test_threshold_literals_are_computed_before_the_first_layer() -> None:
         assert literal.reads["operator"] == ">"
         assert literal.key == f"{literal.reads['scalar']}>{literal.reads['threshold']:.4f}"
     base = literal_values(
-        result.matrices, result.rules, result.instances.values, result.instances.scalars
+        result.matrices,
+        result.rules,
+        result.instances.values,
+        result.instances.scalars,
+        result.instances.counts,
     )
     index = result.matrices.matrices.literal_index(thresholds[0].key)
     scalar = int(thresholds[0].reads["scalar"].split(".")[1])
@@ -170,7 +183,11 @@ def test_rule_matrices_json_holds_the_definition_tables(run: TaxonomyResult, fol
     assert list(data) == ["version", "rule_set_id", "symbols", "literals", "rules", "layers"]
     assert data["version"] == 1 and data["rule_set_id"] == run.rule_set_id
     labels = [s["label"] for s in data["symbols"]]
-    assert labels == list(run.features.labels) + list(run.features.scalar_labels)
+    assert labels == (
+        list(run.features.labels)
+        + list(run.features.scalar_labels)
+        + list(run.features.count_labels)  # the counts of the rich kinds of part (stage d5a)
+    )
     derived = {s["label"] for s in data["symbols"] if s["derived"]}
     assert derived == {r.output.label for r in run.rules.rules}
     assert all(not s["fluent"] and s["arity"] == 1 for s in data["symbols"])
@@ -191,7 +208,8 @@ def test_rule_matrices_json_rebuilds_and_agrees(run: TaxonomyResult, folder: Pat
     rebuilt = RuleMatrices.from_record(data["literals"], data["layers"])
     assert rebuilt.layers == run.matrices.matrices.layers
     scalars = run.instances.scalars if run.features.scalar_count else None
-    base = literal_values(run.matrices, run.rules, run.instances.values, scalars)
+    counts = run.instances.counts if run.features.count_labels else None
+    base = literal_values(run.matrices, run.rules, run.instances.values, scalars, counts)
     check_agreement(rebuilt, run.matrices.rules, base)
 
 
@@ -314,7 +332,14 @@ def test_static_features_holds_the_determined_property_and_part_features(
         assert frame[label].to_list() == run.instances.values[:, position].tolist(), label
     base = pl.read_csv(folder / BASE_FILE)
     free = [f.label for f in run.features.free]
-    assert base.columns == ["label", "leaf", *free, *run.features.scalar_labels]
+    # the count columns follow the scalars (stage d5a), in a run with rich kinds of part
+    assert base.columns == [
+        "label",
+        "leaf",
+        *free,
+        *run.features.scalar_labels,
+        *run.features.count_labels,
+    ]
     assert not set(free) & set(determined)
     assert all(c.startswith(("PROPERTY.", "PART.")) for c in determined + free)
 

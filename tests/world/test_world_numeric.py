@@ -1109,12 +1109,20 @@ def test_the_default_rule_weight_is_the_smallest_whole_weight_that_gives_a_thres
 
 @pytest.mark.slow
 def test_the_default_world_has_a_derived_fluent_over_a_numeric_threshold() -> None:
-    """The default world (seed 1) has at least one derived Boolean fluent over a numeric
+    """The default world (seed 1) draws at least one derived Boolean fluent over a numeric
     threshold, the pattern of "hungry" as ``NUMFL.1 > 0.75`` (Jon's ruling 4 on stage b2), and
-    the statistics count it."""
+    the statistics count it. Since stage d7b the form-2 replacement of a rule input (WM.109) at
+    ``pair_fluents.with_share`` 1 may take every threshold input of the shipped world (it does
+    at seed 1, open question 7 of the stage), so the pattern is checked with the replacement
+    off, and the statistics on the shipped world."""
+    data = yaml.safe_load((DATA / "default.yaml").read_text(encoding="utf-8"))
+    data.setdefault("pair_fluents", {})["with_share"] = 0
+    drawn = define(config_from_mapping(data, source=str(DATA / "default.yaml")))
+    reading = [rule for rule in drawn.fluents.rules if rule.numeric_thresholds]
+    assert reading
+    assert drawn.stats["numeric_fluents"]["rules_reading_a_threshold"] == len(reading)
     world = define(load_config(DATA / "default.yaml"))
     reading = [rule for rule in world.fluents.rules if rule.numeric_thresholds]
-    assert reading
     assert world.stats["numeric_fluents"]["rules_reading_a_threshold"] == len(reading)
-    literals = {lit["kind"] for lit in world.definition.record()["literals"]}
+    literals = {lit["kind"] for lit in drawn.definition.record()["literals"]}
     assert "numeric_threshold" in literals

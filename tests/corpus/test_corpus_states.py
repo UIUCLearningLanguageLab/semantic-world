@@ -399,7 +399,9 @@ def test_the_timed_sets_continue_situational_narratives_only(runs) -> None:
         if test_set.level in (STATE, ABLE_NOW):
             assert not test_set.pairs
         elif test_set.level == EVENT:
-            assert test_set.pairs or test_set.kind == BLOCKED_KIND
+            # the object change needs a place event in the narratives, which the tiny world's
+            # rare moves (stage d7b: none legal at TIME.1 at seed 1) may not give
+            assert test_set.pairs or test_set.kind == BLOCKED_KIND or test_set.change == "object"
 
 
 # ---------------------------------------------------------------------------------------------

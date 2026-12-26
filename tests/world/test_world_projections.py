@@ -114,18 +114,51 @@ def _brute_force_projection(statics: StaticWorld, event_type, unknown: str) -> n
         scalar_grid = np.array(list(itertools.product(points, repeat=k))).reshape(-1, k)
         rows_free = np.repeat(grid, scalar_grid.shape[0], axis=0)
         rows_scalar = np.tile(scalar_grid, (grid.shape[0], 1))
-        other_values = rules.compute(rows_free, rows_scalar)
+        rows_free, rows_scalar, rows_counts = _with_counts(rules, rows_free, rows_scalar)
+        other_values = rules.compute(rows_free, rows_scalar, rows_counts)
         m = other_values.shape[0]
         own_values = np.repeat(instances.values[x : x + 1], m, axis=0)
         own_scalars = np.repeat(instances.scalars[x : x + 1], m, axis=0)
+        own_counts = np.repeat(instances.counts[x : x + 1], m, axis=0)
         held = np.ones(m, dtype=bool)
         for c in constraints:
             if unknown == "patient":
-                held &= c.evaluate(own_values, own_scalars, other_values, rows_scalar)
+                held &= c.evaluate(
+                    own_values, own_scalars, other_values, rows_scalar, own_counts, rows_counts
+                )
             else:
-                held &= c.evaluate(other_values, rows_scalar, own_values, own_scalars)
+                held &= c.evaluate(
+                    other_values, rows_scalar, own_values, own_scalars, rows_counts, own_counts
+                )
         out[x] = held.any()
     return out
+
+
+def _with_counts(
+    rules, rows_free: np.ndarray, rows_scalar: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    """The rows crossed with every combination of the taxonomy's count values for the rich
+    kinds of part (stage d5a), each count gated by its part's presence, which the rules compute
+    in the parts' layer order (a rich kind may be a determined part)."""
+    features = rules.features
+    if not features.has_parts:
+        return rows_free, rows_scalar, None
+    rich = len(features.rich_parts)
+    combos = np.array(
+        list(itertools.product(np.array(features.count_values, dtype=np.int64), repeat=rich))
+    ).reshape(-1, rich)
+    n = rows_free.shape[0]
+    rows_free = np.repeat(rows_free, combos.shape[0], axis=0)
+    rows_scalar = np.repeat(rows_scalar, combos.shape[0], axis=0)
+    counts = np.tile(combos, (n, 1))
+    positions = [part.position for part in features.rich_parts]
+    for _ in range(rich + 1):
+        computed = rules.compute(rows_free, rows_scalar, counts)
+        gated = counts * computed[:, positions].astype(np.int64)
+        if np.array_equal(gated, counts):
+            break
+        counts = gated
+    return rows_free, rows_scalar, counts
 
 
 @pytest.mark.parametrize("seed", range(3))

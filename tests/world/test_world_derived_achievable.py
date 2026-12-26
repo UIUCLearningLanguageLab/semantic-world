@@ -144,3 +144,38 @@ def test_the_assembly_world_keeps_its_identity() -> None:
     # of the stage d5b follow-up is byte for byte the world of stage d7
     result = define(load_config(DATA / "tiny_assembly.yaml"))
     assert result.event_types.stats["derived_values_from_analysis"] == 0
+
+
+@pytest.mark.parametrize("name", ["tiny", pytest.param("default", marks=pytest.mark.slow)])
+def test_one_notion_of_achievability_holds_for_every_drawn_literal(name: str) -> None:
+    """Jon's ruling WM.164 (stage d7b): every draw reads one notion of achievability, the
+    effects' values and the derived values the reachability analysis finds. So every Boolean
+    literal of a precondition or a condition of the world's event types names a value among
+    them, and a literal on a value that no effect produces and no entity starts with is one
+    the analysis found (``derived_values_from_analysis`` counts those values)."""
+    result = define(load_config(DATA / f"{name}.yaml"))
+    event_types = result.event_types
+    effects = [e for et in event_types.event_types for e in et.effects] + [
+        e
+        for et in (result.places.event_types if result.places is not None else ())
+        for e in et.effects
+    ]
+    produced = {(e.fluent, e.value) for e in effects if e.boolean}
+    derived_initial = _derived_initial(result)
+    initial = {
+        (f.label, bool(v))
+        for i, f in enumerate(result.fluents.base)
+        for v in set(result.fluents.initial_values[:, i].tolist())
+    } | {(label, bool(v)) for label, col in derived_initial.items() for v in set(col.tolist())}
+    by_analysis = set(event_types.derived_achievable)
+    fluents = {f.label for f in result.fluents.fluents}
+    literals = [
+        lit
+        for et in event_types.event_types
+        for lit in list(et.precondition) + [c for e in et.effects for c in e.condition]
+        if getattr(lit, "symbol", None) in fluents and lit.value is not None
+    ]
+    assert literals
+    outside = {(lit.symbol, lit.value) for lit in literals} - produced - initial
+    assert outside <= by_analysis
+    assert event_types.stats["derived_values_from_analysis"] >= len(outside)

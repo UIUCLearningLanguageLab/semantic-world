@@ -610,10 +610,15 @@ def replace_rule_inputs(
             None,
         )
         quota_rule = number < quota
+        # an input the simplified expression no longer reads (a dead input of the taxonomy's
+        # rule) is never the slot: the substitution could not rewrite the expression (stage d7b)
+        variables = rule.expression.variables()
         slots = [
             k
             for k in rule.inputs
-            if k != kept and not (quota_rule and (k.startswith("SOME.") or k.startswith("SOMEOF.")))
+            if k != kept
+            and k in variables
+            and not (quota_rule and (k.startswith("SOME.") or k.startswith("SOMEOF.")))
         ]
         if not slots:
             stats["no_slot"] += 1

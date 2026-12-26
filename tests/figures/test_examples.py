@@ -141,7 +141,8 @@ def test_every_example_is_found_and_has_its_property(rendered: Path) -> None:
     types = {s["label"]: d["type"] for d in documents for s in d["sentences"]}
 
     # one sentence, four renderings: an event report of a narrative whose subject is a definite
-    # mention with a relative clause, and the four texts are that sentence's
+    # mention with a relative clause or, when no narrative has one, with two or more modifiers
+    # (stage d7b), and the four texts are that sentence's
     example = examples["renderings"]
     sentence = _sentence(rendered, _plain(example["label"]))
     assert types[sentence["label"]] in NARRATIVES
@@ -157,19 +158,37 @@ def test_every_example_is_found_and_has_its_property(rendered: Path) -> None:
         words = _glosses(s)
         return s["readings"] == ["event"] and words[0] == "the" and "that" in words
 
-    assert relative_subject(sentence)
-    assert "EVENT(" in sentence["propositional"].split("} ")[0]  # the clause reports an event
+    def event_clause(s: dict) -> bool:
+        return any(c.get("event") for c in s["logical_form"]["subject"].get("clauses", ()))
+
+    def described_subject(s: dict) -> bool:
+        subject = s["logical_form"]["subject"]
+        return (
+            s["readings"] == ["event"]
+            and _glosses(s)[0] == "the"
+            and bool(subject.get("descriptive"))
+            and len(subject.get("restriction", ())) >= 2
+        )
+
+    narratives = [s for s in sentences if types[s["label"]] in NARRATIVES]
+    clause_form = any(relative_subject(s) and event_clause(s) for s in narratives)
+    if clause_form:
+        assert relative_subject(sentence) and event_clause(sentence)
+        assert "EVENT(" in sentence["propositional"].split("} ")[0]  # the clause reports an event
+    else:
+        assert described_subject(sentence)
     # the spelled rendering has a word for every token, and is not the formal rendering
     assert len(sentence["text"].split()) == len(sentence["tokens"])
     assert "LEXEME" not in sentence["text"]
-    # it is the first such sentence of a narrative whose subject holds the clause
-    earlier = sentences[
-        : sentences.index(next(s for s in sentences if s["label"] == sentence["label"]))
+    # it is the first such sentence of a narrative
+    earlier = narratives[
+        : narratives.index(next(s for s in narratives if s["label"] == sentence["label"]))
     ]
     for other in earlier:
-        if types[other["label"]] in NARRATIVES and relative_subject(other):
-            subject = other["logical_form"]["subject"]
-            assert not subject.get("clauses"), other["label"]
+        if clause_form:
+            assert not (relative_subject(other) and event_clause(other)), other["label"]
+        else:
+            assert not described_subject(other), other["label"]
 
     # rule statements: the first is said with "all", the second with a bare plural
     worded, bare = _labeled(rendered, examples["rule_statements"]["block"])

@@ -16,7 +16,7 @@ every linked pair fluent's are, so that they obey the new profile and have no cy
 file marks the attachment pair fluent instead with ``attachment: true`` in its entry, which must
 then say ``symmetry: asymmetric``, ``functional: true``, and ``carry: {mode: always, carrier:
 second}`` and be scoped by the file's links. When no pair fluent that is not symmetric qualifies
-(``tiny_full``, whose two pair fluents between entities are symmetric), a symmetric one is taken
+(the tiny world, whose two pair fluents between entities are symmetric), a symmetric one is taken
 and its symmetry set to asymmetric with the rest of the profile (Jon's ruling WM.144, the stage
 d5b follow-up): symmetry is a draw, not a fact of the world's design. The shortfall is reported,
 and nothing drawn, only when no pair fluent between entities qualifies at all.
@@ -378,15 +378,18 @@ def apply_arrangement_rules(
 def _slots(rule: FluentRule, fluents: Fluents, quota_rule: bool) -> list[str]:
     """The inputs of a rule that a replacement may take, as ``replace_rule_inputs`` chooses
     them: every input but one fluent of the layer below and, in a rule of the pair quota, the
-    pair literals."""
+    pair literals; never an input the simplified expression no longer reads (stage d7b)."""
     output = fluents[rule.output]
     kept = next(
         (k for k in rule.inputs if k in fluents and fluents[k].layer == output.layer - 1), None
     )
+    variables = rule.expression.variables()
     return [
         k
         for k in rule.inputs
-        if k != kept and not (quota_rule and (k.startswith("SOME.") or k.startswith("SOMEOF.")))
+        if k != kept
+        and k in variables
+        and not (quota_rule and (k.startswith("SOME.") or k.startswith("SOMEOF.")))
     ]
 
 

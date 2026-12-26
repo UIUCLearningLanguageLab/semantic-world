@@ -12,8 +12,8 @@
 name: tiny_place_chain
 seed: 1
 taxonomy: {config: data/taxonomy/tiny_relations.yaml}
-places: {taxonomy: {config: data/taxonomy/places_tiny.yaml}, habitat_strength: 1}
-place_event_types: {count: 2, density: null}
+places: {taxonomy: {config: data/taxonomy/places_tiny.yaml}, habitat_strength: 1, space: null}
+place_event_types: {count: 2, density: null, vertical_rules: 0}
 
 fluents:
   count: 4
@@ -23,10 +23,27 @@ event_types:
   binary:
     features: {count: 4, expected_true: 2}
     taxonomy: {superordinates: 2, depth: 2, branching: 2}
-  preconditions: {pair_share: 0}
+  preconditions: {pair_share: 0, computed_share: 0}
   effects:
     pair_share: 0
+    computed_share: 0
     condition_kinds: {feature: 0.4, fluent: 0.4, numeric: 0.2, pair: 0}
   event_file: events/place_chain_example.yaml
 
-pair_fluents: {count: 1, locations: 1, same_rules: 0, derived_rules: 0, rule_weight: 0}
+# Stage d7b moved the phase (d) settings into the code's defaults (WM.161, WM.162); this world keeps
+# the values they had before, written out, so that it stays the world of its stage apart from the
+# parts of the tiny taxonomy, which it shares with tiny.yaml (the count columns and the part symbols).
+pair_fluents:
+  count: 1
+  locations: 1
+  same_rules: 0
+  derived_rules: 0
+  rule_weight: 0
+  links: {scope_share: 0, inclusions: 0, exclusions: 0}
+  carry: {conditional_share: 0}
+  backward_functional_rate: 0
+  with_share: 0
+  acyclic_share: 0
+  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3, partners: 0.05, chain: 0}
+  chain_rules: 0
+parts: {requirement_rules: 0, requirement_weights: {part_property: 0, count: 0}, attachment: 0, arrangement_rules: 0, arrangement_preconditions: 0}

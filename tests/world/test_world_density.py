@@ -164,7 +164,12 @@ def _brute_force_density(taxonomy: TaxonomyResult, constraints) -> float:
             for c in constraints:
                 ok &= bool(
                     c.evaluate(
-                        a.values[None, :], a.scalars[None, :], p.values[None, :], p.scalars[None, :]
+                        a.values[None, :],
+                        a.scalars[None, :],
+                        p.values[None, :],
+                        p.scalars[None, :],
+                        a.counts[None, :],
+                        p.counts[None, :],
                     )[0]
                 )
             held += ok

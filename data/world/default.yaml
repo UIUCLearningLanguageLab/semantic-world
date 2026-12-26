@@ -15,7 +15,7 @@
 
 name: default
 seed: 1
-taxonomy: {config: data/taxonomy/relations.yaml, seed: null}   # null: the world's seed
+taxonomy: {config: data/taxonomy/relations.yaml, seed: null}   # null: the world's seed; the taxonomy carries the parts block of stage d5 since stage d7b (10 rich kinds of part, 4 part properties, counts)
 
 fluents:
   count: 8
@@ -48,6 +48,7 @@ event_types:
     numeric_share: 0.3                        # the share of literals that are numeric threshold literals (stage b2), when the world has numeric fluents
     numeric_thresholds: [0.25, 0.5, 0.75]     # the fractions of a numeric fluent's range a threshold is drawn from
     pair_share: 0.2                           # the share of literals that are pair literals (stage c2b), when the world has pair fluents
+    computed_share: 0.1                       # the share of precondition literals replaced by a computed literal (stage d2), after the numeric and pair replacements; in default.yaml since stage d7b (WM.63's pattern: until then in default_full.yaml)
   effects:
     count: {1: 0.7, 2: 0.3}                   # weights over the number of an event type's own effects
     feature_rate: 0.5
@@ -55,6 +56,7 @@ event_types:
     conditional_share: 0.2                    # the share of effects that get a condition (stage b1); 0 gives the unconditional world of phase (a)
     condition_literals: {1: 0.7, 2: 0.3}      # weights over the number of literals of a condition
     condition_kinds: {feature: 0.4, fluent: 0.4, numeric: 0.2, pair: 0.2, direction: 0.2}   # weights over the kind of a condition literal, a static feature, a Boolean fluent, a numeric threshold (stage b2), a pair literal (stage c2b, used only when the world has pair fluents), or the move's direction (stage d4, WM.85: read by the carry conditions alone, and only when the world has places in space)
+    computed_share: 0.1                       # the share of drawn condition literals replaced by a computed literal (stage d3b, WM.108), after the other draws of the literal; the carry conditions share the draw
     numeric_share: 0.3                        # the share of effects that are numeric (+= or -=, stage b2), when the world has numeric fluents
     numeric_amounts: [0.1, 0.5]               # the interval a numeric effect's constant is drawn from
     pair_share: 0.2                           # the share of the effects of two-place event types that are pair effects (stage c2b), when the world has pair fluents
@@ -63,6 +65,7 @@ event_types:
 places:                                       # the places (stage c1): a second taxonomy run; null turns places off
   taxonomy: {config: data/taxonomy/places_default.yaml, seed: null}   # a taxonomy configuration with labels.kind: place; null: the seed of the stream world:places
   habitat_strength: 2                         # the weight of an entity's capacities at a place in its initial place, (1 + a(x, q)) ^ 2 (stage c3; 0: uniform); 2 since the stage c3b follow-up of October 28, 2026, with the density band below, so that the habitats are not flat (WM.67; in default.yaml since stage c4a, WM.63)
+  space: {dimensions: 3, distance: connect, category_spread: 1.0, place_spread: 0.25}   # the places in space (stage d4, WM.83): PLACECOORDINATE.1 to 3 drawn from world:coordinates by the place tree (a category's mean at category_spread over its parent's, halved per level; a place at place_spread over its leaf's mean), and adjacency at the distance that just connects the places (connect) or at a fixed distance; null turns the coordinates and the adjacency off
 
 place_event_types:                            # the place event types (stage c1: their requirements; stage c3b: each a drawn move or act at a place)
   count: 4
@@ -71,15 +74,35 @@ place_event_types:                            # the place event types (stage c1:
   constraint_families: {agent: 1, patient: 1, cross: 1, key_lock: 1}   # the comparison family (an entity scalar against a place scalar) is off by default
   rules: {}                                   # overrides of the taxonomy's rules settings for the constraints
   density: [0.05, 0.5]                        # the density band [low, high] of a drawn requirement over the bindings of an entity and a place (WM.67): outside it the requirement is drawn again, as a degenerate one is; null turns the band off
+  adjacent_share: 1.0                         # the share of drawn moves that need the mover's place next to the target (stage d4): the neighbor literal VIA.PAIRFL.loc.PLACERELATION.ADJACENT(agent, patient) after the compiled literal
+  vertical_share: 0.25                        # the share of drawn moves that go up or down (stage d4): a vertical literal VIA.PAIRFL.loc.LOWER.S or HIGHER.S over height (PLACECOORDINATE.3) or an ordinary place scalar, never the two map coordinates
+  vertical_rules: 1                           # the quota of drawn moves that must go up or down (the stage d4 follow-up, WM.131): drawn as same_rules and adjacent_rules are, from the part world:coordinates:vertical_rules, after the share draws
 
-pair_fluents:                                 # the pair fluents (stage c2b), in default.yaml since stage c4a (Jon's ruling WM.63); count 0 and locations 0 give the world without them
+pair_fluents:                                 # the pair fluents (stage c2b), in default.yaml since stage c4a (Jon's ruling WM.63), with the phase (d) settings since stage d7b (until then in default_full.yaml, WM.63's pattern); count 0 and locations 0 give the world without them
   count: 4                                    # the pair fluents between entities, PAIRFL.1 to PAIRFL.4
   locations: 1                                # the location fluent, PAIRFL.5 (stage c3b): general, functional, and total, from entities to places; 0 without places
   symmetry: {symmetric: 1, asymmetric: 1, general: 1}   # weights over a pair fluent's symmetry
   functional_rate: 0.25                       # the probability that a pair fluent is functional (at most one partner in each row)
+  backward_functional_rate: 0.25              # the probability that a pair fluent that is not symmetric is backward functional (stage d2, WM.80): at most one pair in each column
   initial_rates: [0.0, 0.05, 0.2]             # each pair fluent's initial rate is drawn from this list
-  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3, partners: 0.05, chain: 0}   # weights over the kind of a drawn pair literal: a pair, SAME, or SOME and SOMEOF; partners (stage d4, WM.98) replaces a drawn literal by PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT, only when the world has places in space; chain (stage d7a, WM.156) replaces a drawn pair literal of a two-place event type, or a drawn pair condition, by CHAIN.PAIRFL.k(x, y) on an acyclic pair fluent, 0 until stage d7b (0.3 in default_full.yaml)
+  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3, partners: 0.05, chain: 0.3}   # weights over the kind of a drawn pair literal: a pair, SAME, or SOME and SOMEOF; partners (stage d4, WM.98) replaces a drawn literal by PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT, only when the world has places in space; chain (stage d7a, WM.156) replaces a drawn pair literal of a two-place event type, in a precondition or a condition, by CHAIN.PAIRFL.k(x, y) on an acyclic pair fluent, a chain of its pairs leading from one participant to the other, from the parts world:acyclic:chain and world:acyclic:chain_conditions
   same_rules: 2                               # two-place event types that must require SAME on a location fluent (stage c3b; nothing without location fluents)
+  adjacent_rules: 1                           # the quota of two-place event types that need PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT, the two at neighboring places (stage d4, WM.98), drawn from world:coordinates as same_rules draws; nothing without places in space
+  chain_rules: 1                              # the quota of two-place event types whose precondition holds a chain literal CHAIN.PAIRFL.k(x, y) on an acyclic pair fluent (stage d7b, WM.163), drawn from world:acyclic:chain_rules as same_rules draws and kept through the redraws; nothing without an acyclic pair fluent between entities
   derived_rules: 1                            # derived fluents whose rule must read a SOME or SOMEOF literal
   rule_weight: 1.0                            # the weight of a SOME or SOMEOF literal in the input pool of the other derived fluents' rules
+  with_share: 1.0                             # the share of derived rules one input of which is replaced by a form-2 computed literal (SOME.PAIRFL.k.WITH.F, SOMEOF.PAIRFL.k.WITH.F), by a second draw from world:with_rules after the effects, over pair fluents that can hold (stage d2 follow-up, WM.109 and WM.110)
+  links: {scope_share: 0.5, inclusions: 1, exclusions: 1}   # the links between pair fluents (stage d3a, WM.82): each pair fluent between entities is scoped with probability scope_share, then one inclusion and one exclusion are drawn among them, from world:links
+  carry: {conditional_share: 0.25}            # the carry modes (stage d3b, WM.85): each scoped pair fluent between entities that is not symmetric carries conditionally with this probability, from world:carry, else never
+  acyclic_share: 0.5                          # the share of the asymmetric and general pair fluents between entities that are acyclic (stage d6, WM.81, WM.157), drawn from world:acyclic; each has its chain fact CHAIN.PAIRFL.k, and every add on it gains NOT CHAIN.PAIRFL.k(second, first); a carrying pair fluent is acyclic whatever the share
   fluents: {}                                 # per-fluent overrides, PAIRFL.<n>: {symmetry, functional, initial_rate}
+
+analysis:                                     # the analyses (stage d2)
+  reachability: individual                    # the level of the reachability analysis: symbol (the code's default) or individual, which also writes derived/reachability_individual.csv and the depth by individual (WM.111), a measurement that leaves the identity as it is
+
+parts:                                        # the parts in the dynamics (stage d5), in default.yaml since stage d7b; the code's defaults in a world whose taxonomy has rich kinds of part and whose pair fluents allow the attachment
+  # requirement_rules: 2 is the default in a world whose taxonomy has rich kinds of part, 0 in one without (stage d7b, WM.162): the quota of event types whose requirement reads a part property or a count threshold (stage d5, WM.88), drawn again from world:part_quota when fewer do
+  requirement_weights: {part_property: 0.1, count: 0.1}   # the weights of the part properties and the counts in the requirement draws of the event types (the d5a follow-up, WM.138): lower than the taxonomy's 1 for any feature, so that about a quarter of the default world's requirements read a part; the taxonomy's rules keep the weight 1
+  # attachment: 1 is the default in a world with a pair fluent between entities and a location fluent, 0 in one without (stage d7b, WM.162): the attachment pair fluent (stage d5b, WM.84): one of the pair fluents between entities that is not symmetric, or a symmetric one when none qualifies (the d5b follow-up, WM.144), becomes asymmetric, functional, scoped, and carried always with the host (its second argument) as the carrier, drawn from world:part_quota before the links
+  # arrangement_rules: 1 is the default with an attachment, 0 without (stage d7b, WM.162): the arrangement facts (stage d5b, WM.99): derived fluents whose rule reads a form-2 literal on the attachment pair fluent from the host's side (has an attached thing with feature F), drawn again from world:part_quota when fewer do
+  # arrangement_preconditions: 1 is the default with an attachment, 0 without (stage d7b, WM.162): the readers of the arrangement facts (stage d5b, WM.99): event types whose precondition reads one, drawn from world:part_quota when fewer do

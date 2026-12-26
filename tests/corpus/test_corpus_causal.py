@@ -264,8 +264,15 @@ def test_causal_statements_are_true_by_a_rereading_of_the_definition(cases, runs
                 for e in entries
             ), (proposition, leaf)
     if name in ("tiny", "default"):
-        # these worlds have numeric fluents and conditional effects (stage b3b)
-        assert numeric_statements > 0 and conditional_statements > 0
+        # these worlds have numeric fluents and conditional effects (stage b3b); a conditional
+        # effect is stated or has a reason not to be (a pair or computed condition, a numeric
+        # condition off the cut, a condition on the patient, no word): the tiny world of stage
+        # d7b has two at seed 1, both unstated
+        assert numeric_statements > 0
+        report = corpus.stats["causal"]["conditional_effects"]
+        assert report["conditional_effects"] == report["stated"] + sum(report["unstated"].values())
+        if report["stated"] > 0:
+            assert conditional_statements > 0
 
 
 @pytest.mark.parametrize("name", WORLDS)
@@ -331,6 +338,8 @@ def stated_literal(literal: dict, record: dict, config) -> tuple | None:
     ``<= t`` at ``cut_low`` the low one; Jon's ruling WM.35). None for a numeric threshold
     that is not at a cut, which no word states (decision 23). The points are computed here from
     the record's ranges and the configuration's cuts, apart from the corpus."""
+    if literal["kind"] not in ("feature", "fluent", "numeric"):
+        return None  # a pair literal (WM.59) or a computed literal (stage d7): no statement
     if literal["kind"] != "numeric":
         return (literal["role"], literal["symbol"], literal["value"])
     low, high = next(s["range"] for s in record["symbols"] if s["label"] == literal["symbol"])
@@ -362,12 +371,12 @@ def record_entries(record: dict, label: str, key: str, config) -> list[dict]:
         return [
             e
             for e in entry["effects"]
-            # a pair effect, and an effect under a pair condition, make no statement (stage
-            # c4a; the pair effects' statements are stage c5a's, WM.59 for the conditions)
+            # a pair effect, and an effect under a pair or a computed condition, make no
+            # statement (stage c4a; the pair effects' statements are stage c5a's, WM.59 for the
+            # conditions; stage d7 says nothing about computed literals)
             if "pair_fluent" not in e
             and all(
-                not lit["kind"].startswith("pair")
-                and stated_literal(lit, record, config) is not None
+                stated_literal(lit, record, config) is not None
                 for lit in (e.get("condition") or {}).get("literals", [])
             )
         ]
@@ -603,8 +612,11 @@ def test_false_causal_items_are_false_under_nec_and_observed_marks_agree(cases, 
         assert kinds[("causal_effect", ROLE, "")] > 0
         assert sum(count for (_, _, kind), count in kinds.items() if kind == LAWLIKE) > 0
     if name in ("tiny", "default"):
-        # the condition change: a conditional statement without its condition (stage b3b)
-        assert kinds[("causal_effect", "condition", "")] > 0, kinds
+        # the condition change: a conditional statement without its condition (stage b3b),
+        # whenever the world has a stated conditional effect (the tiny world of stage d7b has
+        # none at seed 1: its two conditions are a computed literal and a literal on the patient)
+        stated = corpus.stats["causal"]["conditional_effects"]["stated"]
+        assert (kinds[("causal_effect", "condition", "")] > 0) == (stated > 0), kinds
 
 
 @pytest.mark.parametrize("name", WORLDS)

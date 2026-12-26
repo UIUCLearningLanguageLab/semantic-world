@@ -2,17 +2,19 @@
 analysis, and the role analysis (``docs/specs/WORLD_PHASE_D.md``, "Computed facts", "Declared
 profiles", "The reachability analysis and the depth measure", "The role analysis").
 
-The world ``data/world/tiny_full.yaml`` carries the stage's settings; ``tiny.yaml`` and the code's
-defaults keep them off until stage d7 (the pattern of Jon's ruling WM.63), so the tiny and default
-corpora run on their own worlds. The identity of every world with a feature off is checked
-against the snapshot's baselines in ``test_world_off_settings.py``; here the tiny_full world with
-the phase (d) settings off is compared with the tiny world record by record.
+Since stage d7b ``data/world/tiny.yaml`` carries the stage's settings (until then the held-apart
+``tiny_full.yaml`` did, the pattern of Jon's ruling WM.63, so that the tiny and default corpora
+kept running on their own worlds). The module's world is the tiny world with the attachment
+quota of stage d5b off (``no_attachment``), under which the draws these tests were written
+against hold. The identity of every world with a feature off is checked against the snapshot's
+baselines in ``test_world_off_settings.py``; here the tiny world with the phase (d) settings off
+is compared with the baseline of the tag ``pre-d7``.
 
 Acceptance: ``legal`` and ``derive`` agree with the brute-force evaluator in 1,000 random states
-of tiny_full; no fact that the statistics episodes or a breadth-first search of tiny_full's
+of the world; no fact that the statistics episodes or a breadth-first search of the world's
 reachable states reach is judged impossible by the analysis, and none is reached before its
 depth; the rules of WM.70, WM.75 (2), and WM.76 (3) give the same results through the analysis as
-the rules of phase (c) gave; and the hand fixtures ``hand_45`` to ``hand_48`` and the ``tiny_full``
+the rules of phase (c) gave; and the hand fixtures ``hand_45`` to ``hand_48`` and the ``tiny``
 fixtures pass both evaluators (``test_world_fixtures.py``).
 """
 
@@ -27,7 +29,9 @@ import numpy as np
 import polars as pl
 import pytest
 import yaml
+from world_support import mapping_phase_d_off
 
+from semantic_world.figures import SNAPSHOT_FILE, load_snapshot
 from semantic_world.taxonomy.config import ConfigError
 from semantic_world.world.computed import (
     CHAIN,
@@ -52,7 +56,6 @@ from semantic_world.world.fixtures import (
     FIXTURES_DIR,
     BruteForce,
     fixture_inputs,
-    fixture_paths,
     fixture_places,
     read_fixture,
     world_fixtures,
@@ -98,10 +101,10 @@ from semantic_world.world.streams import STREAM_NAMES, WorldStreams
 DATA = Path("data/world")
 RANDOM_STATES = 1000
 WALK_EPISODES = 200
-"""The statistics episodes of tiny_full that the reachability check walks."""
+"""The statistics episodes of the module's world that the reachability check walks."""
 SEARCH_LAYERS = 2
 SEARCH_STATES = 3000
-"""The breadth-first search of tiny_full's reachable states: every single legal event from
+"""The breadth-first search of the module's world's reachable states: every legal event from
 every state of a layer, for this many layers or until this many states are known."""
 PHASE_D_OFF = {
     "taxonomy": {"config": "data/taxonomy/tiny_relations.yaml"},
@@ -136,8 +139,8 @@ HEAVY_SETTINGS: dict[str, Any] = {
     # these tests of the stage d2 draws keep apart
     "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0},
 }
-"""tiny_full with every stage d2 draw forced (the ``heavy`` fixture), and the quotas of stage
-d5b off."""
+"""The tiny world with every stage d2 draw forced (the ``heavy`` fixture), and the quotas of
+stage d5b off."""
 
 
 # ---------------------------------------------------------------------------------------------
@@ -161,17 +164,17 @@ def _deep_update(data: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any
 ATTACHMENT_OFF = {
     "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0}
 }
-"""Since the stage d5b follow-up (WM.144) the attachment quota takes one of ``tiny_full``'s two
+"""Since the stage d5b follow-up (WM.144) the attachment quota takes one of ``tiny``'s two
 symmetric pair fluents between entities and makes it asymmetric, functional, and carrying always,
 which changes the draws these tests of an earlier stage were written against (its moves carry,
 and the arrangement quotas read it). The module's tiny full worlds are the world with the
-attachment off; ``test_world_attachment.py`` tests ``tiny_full`` itself, and the tests of the
+attachment off; ``test_world_attachment.py`` tests ``tiny`` itself, and the tests of the
 committed fixtures below read the real world."""
 
 
 def _world(name: str, *settings: dict[str, Any]) -> WorldResult:
     data = _mapping(name)
-    if name == "tiny_full":
+    if name == "tiny":
         _deep_update(data, json.loads(json.dumps(ATTACHMENT_OFF)))
     for setting in settings:
         _deep_update(data, json.loads(json.dumps(setting)))
@@ -179,8 +182,8 @@ def _world(name: str, *settings: dict[str, Any]) -> WorldResult:
 
 
 @pytest.fixture(scope="module")
-def tiny_full() -> WorldResult:
-    return _world("tiny_full")
+def no_attachment() -> WorldResult:
+    return _world("tiny")
 
 
 @pytest.fixture(scope="module")
@@ -190,22 +193,22 @@ def tiny() -> WorldResult:
 
 @pytest.fixture(scope="module")
 def heavy() -> WorldResult:
-    """tiny_full with every stage d2 draw forced: every drawn precondition literal is replaced
+    """The tiny world with every stage d2 draw forced: every drawn precondition literal is replaced
     by a computed literal where one can be, every pair fluent between entities is drawn general
     and not functional, so that each is backward functional at the rate 1.0, and every derived
     rule gets a form-2 literal where one can be read (``with_share`` 1.0)."""
-    return _world("tiny_full", HEAVY_SETTINGS)
+    return _world("tiny", HEAVY_SETTINGS)
 
 
 @pytest.fixture(scope="module")
-def runtime(tiny_full: WorldResult) -> RuntimeDefinition:
-    return tiny_full.definition.runtime()
+def runtime(no_attachment: WorldResult) -> RuntimeDefinition:
+    return no_attachment.definition.runtime()
 
 
 @pytest.fixture(scope="module")
-def brute(tiny_full: WorldResult) -> BruteForce:
-    record, entities, _ = fixture_inputs(tiny_full.definition)
-    return BruteForce(record, entities, fixture_places(tiny_full.definition) or ())
+def brute(no_attachment: WorldResult) -> BruteForce:
+    record, entities, _ = fixture_inputs(no_attachment.definition)
+    return BruteForce(record, entities, fixture_places(no_attachment.definition) or ())
 
 
 def _performable(definition: RuntimeDefinition) -> list[str]:
@@ -286,7 +289,9 @@ def _brute_pairs(definition: RuntimeDefinition, state: State) -> dict[str, froze
 # ---------------------------------------------------------------------------------------------
 
 
-def test_the_two_streams_come_after_every_existing_stream(tiny_full: WorldResult) -> None:
+def test_the_two_streams_come_after_every_existing_stream(
+    no_attachment: WorldResult,
+) -> None:
     # stage d3a added world:links after them, stage d3b world:carry and
     # world:computed_conditions, stage d4 world:coordinates, stage d5 world:part_quota, and
     # stage d6 world:acyclic
@@ -296,22 +301,27 @@ def test_the_two_streams_come_after_every_existing_stream(tiny_full: WorldResult
         "world:computed",
         "world:with_rules",
     ]
-    assert "world:pair_fluents_d" in tiny_full.stream_seeds
-    assert "world:computed" in tiny_full.stream_seeds
+    assert "world:pair_fluents_d" in no_attachment.stream_seeds
+    assert "world:computed" in no_attachment.stream_seeds
 
 
-def test_the_defaults_keep_the_features_off_and_tiny_full_turns_them_on() -> None:
+def test_the_defaults_are_the_specifications_and_the_example_worlds_turn_them_off() -> None:
+    """Since stage d7b (WM.161, WM.162) the code's defaults are the specification's, and the
+    tiny and default worlds list them; the example worlds of the earlier stages write the
+    values of before (0), so that they stay the worlds of their stages. The level of the
+    reachability analysis keeps the code default ``symbol``: the tiny and default worlds set
+    ``individual`` as a measurement (WM.111)."""
     defaults = config_from_mapping({}, source="<test>")
-    assert defaults.event_types.preconditions.computed_share == 0
-    assert defaults.pair_fluents.backward_functional_rate == 0
-    assert defaults.pair_fluents.with_share == 0
+    assert defaults.event_types.preconditions.computed_share == 0.1
+    assert defaults.pair_fluents.backward_functional_rate == 0.25
+    assert defaults.pair_fluents.with_share == 1.0
     assert defaults.analysis.reachability == "symbol" and not defaults.analysis.by_individual
-    for name in ("tiny", "default"):
+    for name in ("tiny_pairs", "tiny_place_chain", "tiny_carry", "tiny_assembly"):
         listed = load_config(DATA / f"{name}.yaml")
         assert listed.event_types.preconditions.computed_share == 0
         assert listed.pair_fluents.backward_functional_rate == 0
         assert listed.pair_fluents.with_share == 0
-    for name in ("tiny_full", "default_full"):
+    for name in ("tiny", "default"):
         full = load_config(DATA / f"{name}.yaml")
         assert full.event_types.preconditions.computed_share == 0.1
         assert full.pair_fluents.backward_functional_rate == 0.25
@@ -324,25 +334,44 @@ def test_the_defaults_keep_the_features_off_and_tiny_full_turns_them_on() -> Non
     assert individual.analysis.by_individual
 
 
-def test_with_the_features_off_tiny_full_is_the_tiny_world(tiny: WorldResult) -> None:
+def test_with_the_features_off_the_tiny_world_is_the_world_of_stage_d1(tiny: WorldResult) -> None:
     """The three settings draw from streams created after every other stream, so with them off
-    the world is the world of stage d1, record for record."""
-    off = _world("tiny_full", PHASE_D_OFF)
-    assert off.rule_set_id == tiny.rule_set_id
-    assert off.definition.record() == tiny.definition.record()
-    assert fixture_inputs(off.definition) == fixture_inputs(tiny.definition)
-    assert off.stats["pair_fluents"]["fluents"] == tiny.stats["pair_fluents"]["fluents"]
+    the world is the world of stage d1, whose identity the snapshot keeps as the baseline
+    ``phase_d_off`` (every phase (d) setting off), checked against the tag ``pre-d7`` at stage
+    d7b and by ``test_world_off_settings.py`` since; the records differ from the real tiny
+    world's in the phase (d) symbols and literals alone."""
+    off = define(config_from_mapping(mapping_phase_d_off("tiny"), source="<test>"))
+    snapshot = load_snapshot(SNAPSHOT_FILE)
+    assert off.rule_set_id == snapshot["baselines"]["phase_d_off"]["tiny"]["rule_set_id"]
+    assert off.rule_set_id != tiny.rule_set_id
+
+    # the same entities, apart from the part properties and counts of the parts-less taxonomy
+    # and the initial places, which the carry invariant moves (stage d3b: an entity carried
+    # always starts at its carrier's place)
+    def plain(rows: list[dict]) -> list[dict]:
+        return [
+            {
+                k: v
+                for k, v in row.items()
+                if ".PARTPROPERTY." not in k
+                and not k.startswith("COUNT.")
+                and not k.startswith("PAIRFL.")
+            }
+            for row in rows
+        ]
+
+    assert plain(fixture_inputs(off.definition)[1]) == plain(fixture_inputs(tiny.definition)[1])
     assert not any(f.backward_functional for f in off.definition.pair_fluents)
     # the analyses run on it all the same
     assert off.reachability is not None and off.roles
     assert "computed" in off.stats and off.stats["computed"]["literals"]["rule_inputs"] == 0
 
 
-def test_two_definitions_of_tiny_full_are_the_same(tiny_full: WorldResult) -> None:
-    again = _world("tiny_full")
-    assert again.rule_set_id == tiny_full.rule_set_id
-    assert again.definition.record() == tiny_full.definition.record()
-    assert again.stats == tiny_full.stats
+def test_two_definitions_of_tiny_full_are_the_same(no_attachment: WorldResult) -> None:
+    again = _world("tiny")
+    assert again.rule_set_id == no_attachment.rule_set_id
+    assert again.definition.record() == no_attachment.definition.record()
+    assert again.stats == no_attachment.stats
 
 
 # ---------------------------------------------------------------------------------------------
@@ -351,7 +380,7 @@ def test_two_definitions_of_tiny_full_are_the_same(tiny_full: WorldResult) -> No
 
 
 def test_tiny_full_declares_the_computed_facts_its_literals_read(
-    tiny_full: WorldResult, runtime: RuntimeDefinition, tmp_path: Path
+    no_attachment: WorldResult, runtime: RuntimeDefinition, tmp_path: Path
 ) -> None:
     facts = {fact.label: fact for fact in runtime.computed}
     same = {
@@ -361,22 +390,22 @@ def test_tiny_full_declares_the_computed_facts_its_literals_read(
     }
     assert same == {f"SAME.{f.label}" for f in runtime.pair_fluents if f.functional}
     others = set(facts) - same
-    assert others, "tiny_full reads no computed fact of forms 1 to 3"
+    assert others, "no_attachment reads no computed fact of forms 1 to 3"
     read: set[str] = set()
     for _, _, lit in _computed_literals(runtime):
         assert lit.fact in facts and facts[lit.fact].pair_fluent == lit.pair_fluent
         read.add(lit.fact)
-    for rule in tiny_full.fluents.rules:
+    for rule in no_attachment.fluents.rules:
         for key in getattr(rule, "inputs", ()):
             if isinstance(key, str) and key in facts:
                 read.add(key)
-    for literal in tiny_full.definition.record()["literals"]:
+    for literal in no_attachment.definition.record()["literals"]:
         if literal.get("kind") in COMPUTED_KINDS:
             assert literal["fact"] in others and literal["role"] is None
             read.add(literal["fact"])
     assert read == others, "a declared fact of forms 1 to 3 that nothing reads, or the reverse"
     # every declared fact is what its label says, and the record round-trips through the loader
-    record = tiny_full.definition.record()
+    record = no_attachment.definition.record()
     symbols = [s for s in record["symbols"] if s["kind"] == "computed"]
     assert [s["label"] for s in symbols] == list(facts)
     for symbol in symbols:
@@ -386,11 +415,11 @@ def test_tiny_full_declares_the_computed_facts_its_literals_read(
             "label", "kind", "derived", "fluent", "arity", "signature", "symmetry",
             "functional", "total", "rule",
         }  # fmt: skip
-    folder = tiny_full.write(tmp_path / "tiny_full")
+    folder = no_attachment.write(tmp_path / "tiny")
     loaded = load_definition(folder)
     assert loaded.computed == runtime.computed
     # the stats describe the same facts and literals
-    block = tiny_full.stats["computed"]
+    block = no_attachment.stats["computed"]
     assert block["facts"]["count"] == len(facts) and block["facts"]["same"] == len(same)
     # SAME is a form-1 fact and is counted under partners_related
     assert sum(block["facts"]["by_form"].values()) == len(facts)
@@ -430,9 +459,12 @@ def test_computed_literals_are_drawn_where_the_roles_can_fill_a_fact(heavy: Worl
         roles = (lit.first,) if lit.second is None else (lit.first, lit.second)
         assert tuple(et.sort_of(role) for role in roles) == fact.signature, (label, lit.key)
         assert lit.pair_fluent == fact.pair_fluent
-        # a form-1 fact reads a functional pair fluent; forms 2 and 3 have a direction
+        # a form-1 fact reads a functional pair fluent; forms 2 and 3 have a direction; a chain
+        # fact (form 4, stage d6) reads an acyclic pair fluent and has none
         if fact.form == PARTNERS_RELATED:
             assert runtime.pair_fluent(fact.pair_fluent).functional
+        elif fact.form == COMPUTED_CHAIN:
+            assert runtime.pair_fluent(fact.pair_fluent).acyclic and fact.direction is None
         else:
             assert fact.direction in ("forward", "backward")
         assert lit.backward == (fact.direction == "backward")
@@ -491,12 +523,12 @@ def test_a_derived_fluent_over_a_form_2_literal_follows_the_partners(heavy: Worl
 
 
 def test_backward_functional_is_drawn_at_the_rate_and_compiled(
-    tiny_full: WorldResult, heavy: WorldResult
+    no_attachment: WorldResult, heavy: WorldResult
 ) -> None:
-    # at the rate 0.25 of tiny_full both pair fluents are symmetric, so none can be; at the
+    # at the rate 0.25 of the tiny world both pair fluents are symmetric, so none can be; at the
     # rate 1.0 every pair fluent that is not symmetric is
-    assert not any(f.backward_functional for f in tiny_full.definition.pair_fluents)
-    for symbol in tiny_full.definition.record()["symbols"]:
+    assert not any(f.backward_functional for f in no_attachment.definition.pair_fluents)
+    for symbol in no_attachment.definition.record()["symbols"]:
         assert "backward_functional" not in symbol
     runtime = heavy.definition.runtime()
     first = runtime.pair_fluent("PAIRFL.1")
@@ -598,13 +630,13 @@ EVENT_FILE = {
 def _file_world(tmp_path: Path, data: dict[str, Any], **pair_fluents: Any) -> WorldResult:
     path = tmp_path / "events.yaml"
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
-    world = _mapping("tiny_full")
+    world = _mapping("tiny")
     world["event_types"]["event_file"] = str(path)
     world["pair_fluents"]["count"] = len(data["pair_fluents"])
     # the stage d2 tests read the compiled literals of the profiles alone: no links (d3a)
     world["pair_fluents"]["links"] = {"scope_share": 0, "inclusions": 0, "exclusions": 0}
     world["pair_fluents"].update(pair_fluents)
-    return define(config_from_mapping(world, source=str(DATA / "tiny_full.yaml")))
+    return define(config_from_mapping(world, source=str(DATA / "tiny.yaml")))
 
 
 def test_an_event_file_declares_and_reads_computed_facts(tmp_path: Path) -> None:
@@ -735,16 +767,18 @@ def test_legal_and_derive_agree_with_brute_force_in_random_states(
     assert any(seen[label] for label in reads_computed)
 
 
-def test_the_tiny_full_fixtures_are_reproducible_and_carry_computed_literals() -> None:
-    tiny_full = define(load_config(DATA / "tiny_full.yaml"))  # the real world, attachment on
-    fixtures = world_fixtures(tiny_full.definition, "tiny_full")
+def test_the_tiny_fixtures_are_reproducible_and_carry_computed_literals(tiny: WorldResult) -> None:
+    """Since stage d7b the committed tiny fixtures are those of the world with every phase (d)
+    feature (until then the ``tiny_full`` fixtures of stage d2 carried them): their
+    preconditions hold computed literals, and each names its fact."""
+    fixtures = world_fixtures(tiny.definition, "tiny")
     assert len(fixtures) == 6
     for fixture in fixtures:
         path = FIXTURES_DIR / f"{fixture['name']}.json"
         assert (
             path.read_text(encoding="utf-8") == to_json(fixture, indent=1, sort_keys=False) + "\n"
         )
-        assert fixture["rule_set_id"] == tiny_full.rule_set_id
+        assert fixture["rule_set_id"] == tiny.rule_set_id
         literals = [
             lit
             for et in fixture["definition"]["event_types"]
@@ -752,9 +786,6 @@ def test_the_tiny_full_fixtures_are_reproducible_and_carry_computed_literals() -
             if lit.get("kind") in COMPUTED_KINDS
         ]
         assert literals and all("fact" in lit for lit in literals)
-    for path in fixture_paths(FIXTURES_DIR):
-        if path.stem.startswith("tiny_full_"):
-            assert read_fixture(path)["rule_set_id"] == tiny_full.rule_set_id
 
 
 # ---------------------------------------------------------------------------------------------
@@ -861,16 +892,18 @@ def _check_reached(
 
 
 def test_no_fact_the_statistics_episodes_reach_is_judged_impossible(
-    tiny_full: WorldResult, runtime: RuntimeDefinition
+    no_attachment: WorldResult, runtime: RuntimeDefinition
 ) -> None:
-    reach = tiny_full.reachability
-    assert reach is not None and reach.level == tiny_full.config.analysis.reachability
+    reach = no_attachment.reachability
+    assert reach is not None and reach.level == no_attachment.config.analysis.reachability
     generator = EpisodeGenerator(
-        runtime, Relatedness.from_statics(tiny_full.statics, runtime), EpisodeSettings()
+        runtime,
+        Relatedness.from_statics(no_attachment.statics, runtime),
+        EpisodeSettings(),
     )
     occurred: set[str] = set()
     checked = 0
-    for history in generator.run(tiny_full.config.seed, WALK_EPISODES, STATS_STREAM):
+    for history in generator.run(no_attachment.config.seed, WALK_EPISODES, STATS_STREAM):
         states = replay(runtime, history)
         for k, state in enumerate(states):
             _check_reached(reach, _observed(runtime, reach, state), k, history.label)
@@ -884,15 +917,15 @@ def test_no_fact_the_statistics_episodes_reach_is_judged_impossible(
     # what the analysis says can never hold never held in the walks either (the analysis is
     # an over-approximation, so this direction is not promised; it is reported when it fails)
     never = set(reach.never())
-    assert never, "tiny_full has no impossible fact value, so the never side is untested"
+    assert never, "no_attachment has no impossible fact value, so the never side is untested"
 
 
 def test_no_fact_a_breadth_first_search_reaches_is_judged_impossible(
-    tiny_full: WorldResult, runtime: RuntimeDefinition
+    no_attachment: WorldResult, runtime: RuntimeDefinition
 ) -> None:
     """From the world's initial state, every single legal event, layer by layer: a fact the
     search reaches at layer k has depth at most k in the analysis."""
-    reach = tiny_full.reachability
+    reach = no_attachment.reachability
     assert reach is not None
     start = initial_state(runtime)
     _check_reached(reach, _observed(runtime, reach, start), 0, "initial")
@@ -1017,15 +1050,14 @@ def _check_the_rules(result: WorldResult) -> None:
         ), fluent.label
 
 
-@pytest.mark.parametrize("name", ["tiny", "tiny_full", "tiny_pairs", "tiny_place_chain"])
+@pytest.mark.parametrize("name", ["tiny", "tiny_pairs", "tiny_place_chain", "tiny_carry"])
 def test_the_rules_of_phase_c_give_the_same_results_through_the_analysis(name: str) -> None:
     _check_the_rules(define(load_config(DATA / f"{name}.yaml")))
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("name", ["default", "default_full"])
-def test_the_rules_of_phase_c_give_the_same_results_on_the_default_worlds(name: str) -> None:
-    _check_the_rules(define(load_config(DATA / f"{name}.yaml")))
+def test_the_rules_of_phase_c_give_the_same_results_on_the_default_world() -> None:
+    _check_the_rules(define(load_config(DATA / "default.yaml")))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1034,10 +1066,10 @@ def test_the_rules_of_phase_c_give_the_same_results_on_the_default_worlds(name: 
 
 
 def test_the_reachability_files_describe_every_fact_and_event_type(
-    tiny_full: WorldResult, runtime: RuntimeDefinition, tmp_path: Path
+    no_attachment: WorldResult, runtime: RuntimeDefinition, tmp_path: Path
 ) -> None:
-    folder = tiny_full.write(tmp_path / "tiny_full")
-    reach = tiny_full.reachability
+    folder = no_attachment.write(tmp_path / "tiny")
+    reach = no_attachment.reachability
     assert reach is not None
     frame = pl.read_csv(folder / "derived" / REACHABILITY_FILE)
     assert frame.columns == ["fact", "kind", "can_true", "can_false", "depth_true", "depth_false"]
@@ -1066,7 +1098,7 @@ def test_the_reachability_files_describe_every_fact_and_event_type(
     assert any(kind == NUMERIC_FACT for kind in kinds) == bool(runtime.numeric_fluents)
     del kinds
     assert (folder / "derived" / REACHABILITY_INDIVIDUAL_FILE).exists() == (
-        tiny_full.config.analysis.reachability == "individual"
+        no_attachment.config.analysis.reachability == "individual"
     )
     dependencies = pl.read_csv(folder / "derived" / DEPENDENCIES_FILE)
     assert dependencies.columns == ["event_type", "depth", "enabler", "fact", "value"]
@@ -1076,18 +1108,18 @@ def test_the_reachability_files_describe_every_fact_and_event_type(
         label: reach.depths[label] for label in _performable(runtime)
     }
     edges = dependencies.filter(pl.col("enabler").is_not_null())
-    assert len(edges) == len(reach.edges) == tiny_full.stats["dependencies"]["edges"]
+    assert len(edges) == len(reach.edges) == no_attachment.stats["dependencies"]["edges"]
     for row in edges.iter_rows(named=True):
         assert row["fact"] in facts and row["enabler"] in reach.depths
         # the enabler produces the value the enabled needs
         assert (row["fact"], bool(row["value"])) in reach.requires[row["event_type"]]
-    block = tiny_full.stats["reachability"]
-    assert block["level"] == tiny_full.config.analysis.reachability
+    block = no_attachment.stats["reachability"]
+    assert block["level"] == no_attachment.config.analysis.reachability
     assert block["facts"] == len(reach.facts)
     assert sum(block["by_kind"].values()) == len(reach.facts)
     assert set(block["never_true"]) == {f for f, v in reach.never() if v}
     assert set(block["never_false"]) == {f for f, v in reach.never() if not v}
-    summary = tiny_full.stats["dependencies"]
+    summary = no_attachment.stats["dependencies"]
     assert summary["event_types"] == len(_performable(runtime))
     assert sum(summary["depths"].values()) == summary["event_types"]
     assert sum(summary["fact_depths"].values()) == 2 * len(reach.facts)
@@ -1096,20 +1128,20 @@ def test_the_reachability_files_describe_every_fact_and_event_type(
         "rounds", "event_types", "depths", "max_depth", "edges", "branches", "shared_subgoals",
         "fact_depths",
     }  # fmt: skip
-    if tiny_full.config.analysis.reachability == "individual":
+    if no_attachment.config.analysis.reachability == "individual":
         keys.add("by_individual")
     assert set(summary) == keys
 
 
 def test_the_individual_level_adds_the_exceptions_and_changes_nothing_else(
-    tiny_full: WorldResult, runtime: RuntimeDefinition, tmp_path: Path
+    no_attachment: WorldResult, runtime: RuntimeDefinition, tmp_path: Path
 ) -> None:
-    by_individual = _world("tiny_full", {"analysis": {"reachability": "individual"}})
-    assert by_individual.rule_set_id == tiny_full.rule_set_id
-    assert by_individual.definition.record() == tiny_full.definition.record()
+    by_individual = _world("tiny", {"analysis": {"reachability": "individual"}})
+    assert by_individual.rule_set_id == no_attachment.rule_set_id
+    assert by_individual.definition.record() == no_attachment.definition.record()
     reach = by_individual.reachability
     assert reach is not None and reach.level == "individual"
-    symbol = tiny_full.reachability
+    symbol = no_attachment.reachability
     assert symbol is not None
     assert (
         reach.facts == symbol.facts
@@ -1137,11 +1169,11 @@ def test_the_individual_level_adds_the_exceptions_and_changes_nothing_else(
 
 
 def test_the_role_analysis_reads_the_effects(
-    tiny_full: WorldResult, runtime: RuntimeDefinition, tmp_path: Path
+    no_attachment: WorldResult, runtime: RuntimeDefinition, tmp_path: Path
 ) -> None:
     rows = role_rows(runtime)
-    assert rows == list(tiny_full.roles)
-    folder = tiny_full.write(tmp_path / "tiny_full")
+    assert rows == list(no_attachment.roles)
+    folder = no_attachment.write(tmp_path / "tiny")
     frame = pl.read_csv(folder / "derived" / ROLES_FILE)
     assert frame.columns == [
         "event_type", "event_kind", "role", "sort", "character", "patient_effects", "theme_effects"
@@ -1189,7 +1221,7 @@ def test_the_role_analysis_reads_the_effects(
             assert row["character"] == NEITHER  # the place of a move is neither
         if et.move and row["role"] == "agent":
             assert row["character"] in (THEME, BOTH)
-    summary = tiny_full.stats["roles"]
+    summary = no_attachment.stats["roles"]
     assert summary["roles"] == len(rows)
     assert sum(summary["by_character"].values()) == len(rows)
     assert set(summary["by_character"]) == set(CHARACTERS)
@@ -1245,7 +1277,7 @@ def _with_pair_fluent(key: str) -> str:
     return key.split(".WITH.")[0].split(".", 1)[1]
 
 
-@pytest.mark.parametrize("settings", [(), (HEAVY_SETTINGS,)], ids=["tiny_full", "heavy"])
+@pytest.mark.parametrize("settings", [(), (HEAVY_SETTINGS,)], ids=["tiny", "heavy"])
 def test_the_form_2_rule_inputs_come_from_a_draw_of_their_own_after_the_effects(
     settings: tuple[dict[str, Any], ...],
 ) -> None:
@@ -1254,8 +1286,8 @@ def test_the_form_2_rule_inputs_come_from_a_draw_of_their_own_after_the_effects(
     literal, keeping the truth table, a fluent of the layer below, and a quota rule's pair
     literals; the literal's pair fluent can hold by the effects-only reading (a positive rate
     or an add somewhere), and the rules the draw did not pick are the off world's."""
-    on = _world("tiny_full", *settings)
-    off = _world("tiny_full", *settings, {"pair_fluents": {"with_share": 0}})
+    on = _world("tiny", *settings)
+    off = _world("tiny", *settings, {"pair_fluents": {"with_share": 0}})
     assert on.config.pair_fluents.with_share > 0 and off.config.pair_fluents.with_share == 0
     counts = on.stats["computed"]["rule_replacements"]
     assert "rule_replacements" not in off.stats["computed"]
@@ -1317,7 +1349,7 @@ def test_the_form_2_rule_inputs_come_from_a_draw_of_their_own_after_the_effects(
 
 
 def test_the_depth_by_individual_is_a_measurement_only(
-    tiny_full: WorldResult, runtime: RuntimeDefinition
+    no_attachment: WorldResult, runtime: RuntimeDefinition
 ) -> None:
     """Jon's ruling WM.111: under ``analysis.reachability: individual`` the dependencies block
     reports, for each performable event type, the median depth of the individuals of its
@@ -1327,15 +1359,15 @@ def test_the_depth_by_individual_is_a_measurement_only(
     depth."""
     from semantic_world.world.reachability import _Individuals
 
-    assert tiny_full.config.analysis.reachability == "individual"
-    symbol = _world("tiny_full", {"analysis": {"reachability": "symbol"}})
-    assert symbol.rule_set_id == tiny_full.rule_set_id
-    assert symbol.definition.record() == tiny_full.definition.record()
+    assert no_attachment.config.analysis.reachability == "individual"
+    symbol = _world("tiny", {"analysis": {"reachability": "symbol"}})
+    assert symbol.rule_set_id == no_attachment.rule_set_id
+    assert symbol.definition.record() == no_attachment.definition.record()
     assert "by_individual" not in symbol.stats["dependencies"]
-    block = tiny_full.stats["dependencies"]["by_individual"]
+    block = no_attachment.stats["dependencies"]["by_individual"]
     rows = block["event_types"]
     assert set(rows) == set(_performable(runtime))
-    reach = tiny_full.reachability
+    reach = no_attachment.reachability
     assert reach is not None and reach.individual_depths == block
     n = runtime.entity_count
     two_or_more = 0
@@ -1358,10 +1390,12 @@ def test_the_depth_by_individual_is_a_measurement_only(
     analysis.run()
     index = {label: i for i, label in enumerate(runtime.entity_labels)}
     generator = EpisodeGenerator(
-        runtime, Relatedness.from_statics(tiny_full.statics, runtime), EpisodeSettings()
+        runtime,
+        Relatedness.from_statics(no_attachment.statics, runtime),
+        EpisodeSettings(),
     )
     seen = 0
-    for history in generator.run(tiny_full.config.seed, WALK_EPISODES, STATS_STREAM):
+    for history in generator.run(no_attachment.config.seed, WALK_EPISODES, STATS_STREAM):
         for step in history.steps:
             for event in step.events:
                 depth = int(analysis.event_depth[event.type][index[event.agent]])

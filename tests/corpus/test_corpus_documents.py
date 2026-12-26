@@ -86,8 +86,8 @@ WORLDS = (
     pytest.param("default", marks=pytest.mark.slow),
     "deep",
     "still",
-    # the worlds with the phase (d) features (stage d7a), on which the corpus says nothing new
-    "tiny_full",
+    # the worlds with carrying and an attachment given by hand (stage d7a), on which, as on the
+    # tiny and default worlds since stage d7b, the corpus says nothing about phase (d)
     "tiny_carry",
     "tiny_assembly",
 )
@@ -96,7 +96,6 @@ COUNTS = {
     "default": 300,
     "deep": 150,
     "still": 120,
-    "tiny_full": 120,
     "tiny_carry": 120,
     "tiny_assembly": 120,
 }

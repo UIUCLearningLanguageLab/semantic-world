@@ -23,7 +23,6 @@ its own temporary folder, and every bound is stated from the configuration.
 
 from __future__ import annotations
 
-import dataclasses
 import itertools
 import json
 import math
@@ -33,11 +32,24 @@ from typing import Any
 import numpy as np
 import pytest
 import yaml
+from world_support import random_state
 
 from semantic_world.taxonomy.config import ConfigError
+from semantic_world.world.carry import CARRIED_CAUSE, with_carries
 from semantic_world.world.config import config_from_mapping, load_config
 from semantic_world.world.definition import RuntimeDefinition, runtime_definition
-from semantic_world.world.dynamics import PAIR_KIND, PAIR_SAME, PAIR_SOME, PAIR_SOMEOF, PairLiteral
+from semantic_world.world.dynamics import (
+    ACT_ORIGIN,
+    ADJACENT_ORIGIN,
+    CARRY_ORIGIN,
+    MOVE_ORIGIN,
+    PAIR_KIND,
+    PAIR_SAME,
+    PAIR_SOME,
+    PAIR_SOMEOF,
+    VERTICAL_ORIGIN,
+    PairLiteral,
+)
 from semantic_world.world.episodes import (
     STATS_STREAM,
     EpisodeGenerator,
@@ -60,9 +72,12 @@ from semantic_world.world.generate import WorldResult, _initial_present, define
 from semantic_world.world.history import replay
 from semantic_world.world.identity import rule_set_id
 from semantic_world.world.locations import expected_leaf_habitats, habitat_weights
-from semantic_world.world.pair_fluents import draw_initial_pairs, profile_violations
+from semantic_world.world.pair_fluents import profile_violations
 from semantic_world.world.place_dynamics import (
+    PLACE_COMPUTED_STATS,
+    PLACE_CONDITION_STATS,
     PLACE_DYNAMICS_STATS,
+    PLACE_SPACE_STATS,
     check_place_dynamics,
     random_place_pair_literal,
     redraw_place_preconditions,
@@ -131,21 +146,7 @@ def _performable(definition: RuntimeDefinition) -> list[str]:
     return [et.label for et in definition.event_types if et.performable]
 
 
-def _random_state(definition: RuntimeDefinition, rng: np.random.Generator) -> State:
-    n = definition.entity_count
-    values = rng.integers(0, 2, size=(n, len(definition.base_fluents)), dtype=np.uint8)
-    low, high = definition.range_bounds
-    numeric = rng.uniform(low, high, size=(n, len(definition.numeric_fluents)))
-    pairs = []
-    for fluent in definition.pair_fluents:
-        if fluent.total:
-            matrix = np.zeros((n, definition.place_count), dtype=bool)
-            matrix[np.arange(n), rng.integers(0, definition.place_count, size=n)] = True
-            pairs.append(matrix)
-            continue
-        rate = float(rng.choice([0.0, 0.3, 0.6]))
-        pairs.append(draw_initial_pairs(dataclasses.replace(fluent, initial_rate=rate), n, rng))
-    return State(values, numeric, tuple(pairs))
+_random_state = random_state  # a state under the links and the carry profiles (stage d7b)
 
 
 def _brute_state(definition: RuntimeDefinition, state: State) -> dict[str, frozenset[str]]:
@@ -285,7 +286,10 @@ def test_every_place_event_type_has_dynamics_with_a_place_kind_that_agrees(name:
     every literal
     is achievable over every effect of the world (WM.66), every further literal, effect, and
     condition reads the agent (or ``SOMEOF`` of the place, in a move), and no drawn condition
-    reads a place's features."""
+    reads a place's features. Since stage d7b the worlds carry the phase (d) features: a move
+    may carry an adjacency or a vertical literal on the location fluent (stage d4) and the
+    carry literal and effect of the attachment (stage d3b), which stand beside the move's own
+    literal and add."""
     result = define(load_config(DATA / f"{name}.yaml"))
     assert result.places is not None
     location = _location_of(result)
@@ -297,17 +301,31 @@ def test_every_place_event_type_has_dynamics_with_a_place_kind_that_agrees(name:
         entry = record[et.label]
         assert entry["place_kind"] == et.dynamics_kind
         assert list(entry)[:3] == ["label", "kind", "place_kind"]
-        last = et.precondition[-1]
+        own = [
+            lit
+            for lit in et.precondition
+            if isinstance(lit, PairLiteral) and lit.origin in (MOVE_ORIGIN, ACT_ORIGIN)
+        ]
+        assert len(own) == 1
+        last = own[0]
         assert isinstance(last, PairLiteral) and last.kind == PAIR_KIND
         assert (last.first, last.second, last.pair_fluent) == ("agent", "patient", location)
         if et.move:
             assert last.value is False and last.origin == "move"
             assert et.effects[0].pair and et.effects[0].value and et.effects[0].fluent == location
-            assert sum(1 for e in et.effects if e.pair) == 1
+            assert sum(1 for e in et.effects if e.pair and not e.carry) == 1
         else:
             assert last.value is True and last.origin == "act"
             assert not any(e.pair for e in et.effects)
-        for lit in et.precondition[:-1]:
+        for lit in et.precondition:
+            if lit is last:
+                continue
+            if isinstance(lit, PairLiteral) and lit.origin in (ADJACENT_ORIGIN, VERTICAL_ORIGIN):
+                assert et.move and lit.pair_fluent == location
+                continue
+            if isinstance(lit, PairLiteral) and lit.origin == CARRY_ORIGIN:
+                assert lit.kind == PAIR_SOME and lit.first == "agent" and lit.value is False
+                continue
             if isinstance(lit, PairLiteral):
                 fluent = result.pair_fluents[lit.pair_fluent]
                 if fluent.total:
@@ -331,7 +349,7 @@ def test_every_place_event_type_has_dynamics_with_a_place_kind_that_agrees(name:
                     assert not lit.symbol.startswith("PLACE")
     assert kinds["move"] + kinds["act"] == len(result.places.event_types)
     # the invariants, with every effect of the world in the pool
-    present = _present(result)
+    present = _present(result) | set(result.event_types.derived_achievable)  # WM.147, WM.164
     place_effects = [e for et in result.places.event_types for e in et.effects]
     entity_effects = [e for et in result.event_types.event_types for e in et.effects]
     features = tuple(f.label for f in result.taxonomy.features.features)
@@ -356,6 +374,7 @@ def test_every_place_event_type_has_dynamics_with_a_place_kind_that_agrees(name:
         },
         result.numeric,
         result.pair_fluents,
+        links=result.definition.runtime().links,
     )
     stats = result.stats["places"]
     assert stats["place_event_types_by_kind"] == {
@@ -364,7 +383,11 @@ def test_every_place_event_type_has_dynamics_with_a_place_kind_that_agrees(name:
         "without_dynamics": 0,
         "explicit": 0,
     }
-    assert set(stats["dynamics"]) == set(PLACE_DYNAMICS_STATS)
+    # with the computed replacements, the carry conditions, and the places in space (stages
+    # d2 to d4) on, the block holds their counts too
+    assert set(stats["dynamics"]) == set(
+        PLACE_DYNAMICS_STATS + PLACE_COMPUTED_STATS + PLACE_CONDITION_STATS + PLACE_SPACE_STATS
+    )
     assert stats["dynamics"]["drawn"] == len(result.places.event_types)
 
 
@@ -386,13 +409,16 @@ def test_a_move_draws_its_further_effects_by_the_effects_count_with_its_add_firs
     agent, every act two effects on the agent; at 1, a move has its add alone."""
     two = _world("tiny", place_event_types={"count": 6}, event_types={"effects": {"count": {2: 1}}})
     for et in two.places.event_types:  # type: ignore[union-attr]
-        assert len(et.effects) == 2
+        # the carry effect and the automatic endings (stages d3b and d3a) stand apart
+        effects = [e for e in et.effects if not e.carry and not e.ending]
+        assert len(effects) == 2
         if et.move:
-            assert et.effects[0].pair and not et.effects[1].pair
+            assert effects[0].pair and not effects[1].pair
     one = _world("tiny", place_event_types={"count": 6}, event_types={"effects": {"count": {1: 1}}})
     for et in one.places.event_types:  # type: ignore[union-attr]
-        assert len(et.effects) == 1
-        assert et.effects[0].pair == et.move
+        effects = [e for e in et.effects if not e.carry and not e.ending]
+        assert len(effects) == 1
+        assert effects[0].pair == et.move
 
 
 def test_the_drawn_pair_literals_of_place_event_types_take_the_allowed_forms() -> None:
@@ -403,13 +429,17 @@ def test_the_drawn_pair_literals_of_place_event_types_take_the_allowed_forms() -
     full = _world(
         "tiny",
         place_event_types={"count": 8},
-        event_types={"preconditions": {"pair_share": 1.0, "literals": {2: 1}}},
-        pair_fluents={"literal_kinds": {"pair": 0, "same": 0, "some": 1}},
+        event_types={"preconditions": {"pair_share": 1.0, "literals": {2: 1}, "computed_share": 0}},
+        pair_fluents={
+            "literal_kinds": {"pair": 0, "same": 0, "some": 1, "partners": 0, "chain": 0}
+        },
     )
     location = _location_of(full)
     forms = {"agent": 0, "place": 0}
     for et in full.places.event_types:  # type: ignore[union-attr]
         for lit in et.precondition[:-1]:
+            if getattr(lit, "origin", None) is not None:
+                continue  # a compiled literal: adjacency, vertical, or carry (stages d3b, d4)
             assert isinstance(lit, PairLiteral), lit.text
             if lit.pair_fluent == location:
                 assert lit.kind == PAIR_SOMEOF and lit.first == "patient" and lit.value and et.move
@@ -423,11 +453,15 @@ def test_the_drawn_pair_literals_of_place_event_types_take_the_allowed_forms() -
     none = _world(
         "tiny",
         place_event_types={"count": 8},
-        event_types={"preconditions": {"pair_share": 1.0}},
-        pair_fluents={"literal_kinds": {"pair": 1, "same": 1, "some": 0}},
+        event_types={"preconditions": {"pair_share": 1.0, "computed_share": 0}},
+        pair_fluents={
+            "literal_kinds": {"pair": 1, "same": 1, "some": 0, "partners": 0, "chain": 0}
+        },
     )
     for et in none.places.event_types:  # type: ignore[union-attr]
-        assert not any(isinstance(lit, PairLiteral) for lit in et.precondition[:-1])
+        assert not any(
+            isinstance(lit, PairLiteral) and lit.origin is None for lit in et.precondition[:-1]
+        )
     assert none.stats["places"]["dynamics"]["pair_replacement_draws"] == 0
     rng = np.random.default_rng(3)
     seen = set()
@@ -448,7 +482,7 @@ def test_conditions_of_place_event_types_read_the_agent_or_the_place_column() ->
     result = _world(
         "tiny",
         place_event_types={"count": 8},
-        event_types={"effects": {"conditional_share": 1.0, "count": {2: 1}}},
+        event_types={"effects": {"conditional_share": 1.0, "count": {2: 1}, "computed_share": 0}},
     )
     location = _location_of(result)
     kinds = {"feature": 0, "fluent": 0, "numeric": 0, "pair": 0}
@@ -479,7 +513,7 @@ def test_conditions_of_place_event_types_read_the_agent_or_the_place_column() ->
         1
         for et in result.places.event_types
         for e in et.effects
-        if not e.pair  # type: ignore[union-attr]
+        if not e.pair and not e.carry and not e.ending  # type: ignore[union-attr]
     )
 
 
@@ -671,7 +705,18 @@ def test_the_quota_draws_from_its_own_part_and_changes_nothing_else(tiny: WorldR
         for et in binary
         if many.statics.relations.matrix(et.label).any()  # type: ignore[union-attr]
     ]
-    assert set(many.event_types.same_quota) == set(qualifying)
+    # every qualifying two-place event type requires SAME on the location fluent: by the quota,
+    # or already by the compiled scope literal of an add on the attachment (stage d3a)
+    assert set(many.event_types.same_quota) <= set(qualifying)
+    location = _location_of(many)
+    for et in binary:
+        if et.label in qualifying:
+            assert any(
+                isinstance(lit, PairLiteral)
+                and lit.kind == PAIR_SAME
+                and lit.pair_fluent == location
+                for lit in et.precondition
+            ), et.label
 
 
 def test_same_on_a_location_fluent_is_drawn_at_the_share_from_its_own_part() -> None:
@@ -682,7 +727,10 @@ def test_same_on_a_location_fluent_is_drawn_at_the_share_from_its_own_part() -> 
     not be drawn at all."""
     result = _world(
         "tiny",
-        pair_fluents={"same_rules": 0, "literal_kinds": {"pair": 0, "same": 1, "some": 0}},
+        pair_fluents={
+            "same_rules": 0,
+            "literal_kinds": {"pair": 0, "same": 1, "some": 0, "partners": 0, "chain": 0},
+        },
         event_types={"preconditions": {"pair_share": 1.0, "literals": {2: 1}}},
     )
     location = _location_of(result)
@@ -737,7 +785,7 @@ def test_the_loader_checks_place_kind(tiny: WorldResult) -> None:
         data["rule_set_id"] = rule_set_id(
             data["symbols"], data["literals"], data["rules"], data["event_types"]
         )
-        with pytest.raises(DefinitionError, match="place_kind|written as"):
+        with pytest.raises(DefinitionError, match="place_kind|written as|carry effect"):
             runtime_definition(data, entities, places)
 
     place = next(e for e in record["event_types"] if e["kind"] == "place_event_type")
@@ -840,13 +888,23 @@ def test_redrawing_a_place_event_types_literals_keeps_its_kind_effects_and_liter
         tiny.taxonomy.instances.values,
         present,
         [e for et in tiny.event_types.event_types for e in et.effects],
+        links=tiny.definition.runtime().links,
     )
+    # the carry literals follow the redraw, as ``define`` adds them (stage d3b)
+    redrawn = with_carries(redrawn, tiny.pair_fluents, tiny.definition.runtime().links)
     before, after = places.event_type(label), redrawn.event_type(label)
     assert after.dynamics_kind == before.dynamics_kind and after.location == before.location
-    assert after.effects == before.effects and after.precondition[-1] == before.precondition[-1]
+    assert after.effects == before.effects
+
+    def compiled(et: Any) -> list[Any]:
+        return [lit for lit in et.precondition if getattr(lit, "origin", None) is not None]
+
+    # the move, adjacency, vertical, and carry literals stay
+    assert compiled(after) == compiled(before)
     assert redrawn.event_types[1:] == places.event_types[1:]
-    for lit in after.precondition[:-1]:
-        assert lit.role == "agent" or (isinstance(lit, PairLiteral) and lit.first == "patient")
+    for lit in after.precondition:
+        if getattr(lit, "origin", None) is None:
+            assert lit.role == "agent" or (isinstance(lit, PairLiteral) and lit.first == "patient")
     check_place_dynamics(
         redrawn,
         tiny.fluents,
@@ -855,6 +913,7 @@ def test_redrawing_a_place_event_types_literals_keeps_its_kind_effects_and_liter
         set(),
         tiny.numeric,
         tiny.pair_fluents,
+        links=tiny.definition.runtime().links,
     )
 
 
@@ -964,9 +1023,26 @@ def _check_episodes(result: WorldResult, seed: int, count: int) -> dict[str, int
                             for e in step.events
                             if definition.event_type(e.type).move
                         }
-                        others = [p for p in range(definition.entity_count) if p not in movers]
+                        # the carried entities move with their carrier (stage d3b)
+                        carried = {
+                            definition.entity_index(c.first)
+                            for e in step.events
+                            for c in e.changes
+                            if c.pair and c.cause == CARRIED_CAUSE
+                        }
+                        others = [
+                            p
+                            for p in range(definition.entity_count)
+                            if p not in movers and p not in carried
+                        ]
                         assert np.array_equal(before.pairs[k][others], after.pairs[k][others])
-                        changes = [c for c in event.changes if c.pair]
+                        # the mover's own changes of place: not the carried ones, nor the
+                        # automatic endings of its scoped pairs (stage d3a)
+                        changes = [
+                            c
+                            for c in event.changes
+                            if c.pair and c.pair_fluent == location and c.first == event.agent
+                        ]
                         assert [(c.second, c.to) for c in changes] == [  # type: ignore[union-attr]
                             (
                                 definition.place_labels[
@@ -997,8 +1073,10 @@ def test_episodes_of_tiny_keep_every_entity_at_one_place(tiny: WorldResult) -> N
 @SLOW
 def test_episodes_of_default_keep_every_entity_at_one_place(default: WorldResult) -> None:
     counts = _check_episodes(default, 5, EPISODES // 2)
-    assert counts["moves"] > 0 and counts["acts"] > 0
-    assert counts["changes"] == 2 * counts["moves"]
+    assert counts["moves"] > 0 and counts["changes"] == 2 * counts["moves"]
+    # the default world of stage d7b drew four moves and no act at seed 1
+    if any(et.act for et in default.places.event_types):  # type: ignore[union-attr]
+        assert counts["acts"] > 0
 
 
 def test_the_statistics_episodes_break_no_profile_and_report_the_shares(
@@ -1024,22 +1102,31 @@ def test_the_statistics_episodes_break_no_profile_and_report_the_shares(
 
 
 def test_generated_fixtures_of_tiny_pass_both_checkers(tiny: WorldResult) -> None:
-    fixtures = world_fixtures(tiny.definition, "tiny")
+    moves = _check_generated_fixtures(tiny, "tiny")
+    if moves == 0:
+        # the tiny world of stage d7b rarely moves at seed 1 (no move is legal at TIME.1), so
+        # the moves in generated fixtures are checked on the carry example's world
+        moves = _check_generated_fixtures(
+            define(load_config(DATA / "tiny_carry.yaml")), "tiny_carry"
+        )
+    assert moves > 0
+
+
+def _check_generated_fixtures(result: WorldResult, name: str) -> int:
+    """Both checkers on the generated fixtures of a world; the number of moves in their steps."""
+    fixtures = world_fixtures(result.definition, name)
     assert len(fixtures) == 6
+    runtime = result.definition.runtime()
     moves = 0
     for fixture in fixtures:
-        assert fixture["initial_places"] and fixture["rule_set_id"] == tiny.rule_set_id
+        assert fixture["initial_places"] and fixture["rule_set_id"] == result.rule_set_id
         for entry in fixture["definition"]["event_types"]:
             assert (entry["kind"] == "place_event_type") == ("place_kind" in entry)
         for step in fixture["steps"]:
-            moves += sum(
-                1
-                for e in step["events"]
-                if tiny.definition.runtime().event_type(e["event_type"]).move
-            )
+            moves += sum(1 for e in step["events"] if runtime.event_type(e["event_type"]).move)
         check_fixture(fixture)
         check_fixture_brute(fixture)
-    assert moves > 0
+    return moves
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1055,7 +1142,11 @@ def test_the_location_statistics_are_written_only_with_location_fluents(
     places, pairs, episodes = stats["places"], stats["pair_fluents"], stats["episodes"]
     assert pairs["between_entities"] == 2 and pairs["locations"] == 1 and pairs["count"] == 3
     place_block = pairs["place_event_types"]
-    assert place_block["compiled_literals"]["total"] == len(tiny.places.event_types)  # type: ignore[union-attr]
+    by_origin = place_block["compiled_literals"]["by_origin"]
+    # one move or act literal per place event type; since stage d7b the adjacency, vertical,
+    # and carry literals stand beside them
+    assert by_origin.get("move", 0) + by_origin.get("act", 0) == len(tiny.places.event_types)  # type: ignore[union-attr]
+    assert place_block["compiled_literals"]["total"] == sum(by_origin.values())
     assert (
         place_block["effects"]["by_kind"]["location"]
         == places["place_event_types_by_kind"]["moves"]

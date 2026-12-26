@@ -44,7 +44,7 @@ from semantic_world.world.comparisons import COMPARISON_CLASSES_FILE, comparison
 from semantic_world.world.computed import ComputedFact, parse_relation
 from semantic_world.world.computed_literals import ComputedPool, computed_pool
 from semantic_world.world.config import Config
-from semantic_world.world.constraints import Relations, constraint_label, leaf_pair_density
+from semantic_world.world.constraints import constraint_label, relations_with_own
 from semantic_world.world.definition import (
     Definition,
     DefinitionReport,
@@ -1193,30 +1193,7 @@ def redraw_requirements(
             else:
                 own[label] = constraint_sampler.sample(constraint_label(label))
             by_label[own[label].label] = constraint_from_relation(own[label])
-        density = relations.constraint_density
-        if density is not None:
-            leaves = taxonomy.tree.leaves
-            leaf_values = np.stack([leaf.values for leaf in leaves])
-            leaf_scalars = np.stack([leaf.scalars for leaf in leaves])
-            leaf_counts = np.stack([leaf.counts for leaf in leaves])
-            density = dict(density)
-            for label in two_place:
-                density[own[label].label] = leaf_pair_density(
-                    [own[label]], leaf_values, leaf_scalars, leaf_counts
-                )
-        new_relations = Relations(
-            relations.event_tree,
-            relations.feature_constraints,
-            own,
-            relations.instances,
-            constraint_density=density,
-            event_type_density=relations.event_type_density,
-            event_type_tries=relations.event_type_tries,
-            outside_range=relations.outside_range,
-            warnings=relations.warnings,
-            category_redraws=relations.category_redraws,
-            explicit=relations.explicit,
-        )
+        new_relations = relations_with_own(relations, own, taxonomy.tree, two_place)
         relation_stats = compute_relation_stats(
             settings,
             taxonomy.config.analysis,

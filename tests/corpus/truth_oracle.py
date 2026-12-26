@@ -81,6 +81,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -167,6 +168,7 @@ class Oracle:
             for s in self.record["symbols"]
             if s["kind"] == COUNT
         }
+        self._fixing: set[tuple] = set()  # the fixed tests of determined parts under way
         self.derived = {
             s["label"]
             for s in self.record["symbols"]
@@ -242,6 +244,16 @@ class Oracle:
         )
         self.generative = {
             row["label"]: dict(row.items()) for row in generative.iter_rows(named=True)
+        }
+        # the defining values (``categories_defining.csv``): a free part property (stage d5)
+        # whose raw bit is defining at a category but whose part varies there is written as
+        # varying (NaN), while the generative file carries its gated value 0; the fixed test
+        # holds such a property only where the defining file gives a value (stage d7b)
+        defining_values = pl.read_csv(
+            folder / "taxonomy" / "categories_defining.csv", infer_schema_length=None
+        )
+        self.defining_values = {
+            row["label"]: dict(row.items()) for row in defining_values.iter_rows(named=True)
         }
         config = yaml.safe_load((folder / "taxonomy" / "config.yaml").read_text(encoding="utf-8"))
         self.drift = config["scalars"]["drift"]["values"]
@@ -543,14 +555,30 @@ class Oracle:
             index = 2 * index + bit
         return int(rule["truth_table"][index])
 
-    def _count_bits(self, term: dict[str, Any], count: str, threshold: int) -> int | None:
+    def _count_bits(
+        self, term: dict[str, Any], count: str, threshold: int, held: dict[str, int]
+    ) -> int | None:
         """The bits of "the count is at least k" of a count threshold when it is fixed for a
         category term, else None (the taxonomy's rule, ``taxonomy.fixed``): 0 when the part is
         fixed absent; when the part is fixed present, the category's typical count against
         the threshold, if the exception's count (one fewer, never below 1, at a positive
         exception rate) agrees; open otherwise, and open for the generic noun, which has no
-        typical count. Whether the part is fixed is this oracle's own fixed test."""
-        has = self.fixed(term, self.count_part[count])
+        typical count. A free part is fixed by the held values (the category's defining values
+        and the restriction's literals on it), as the taxonomy's test reads it; a determined
+        part by this oracle's own fixed test, guarded against the cone of the term's
+        restriction leading back to this count (stage d7b)."""
+        part = self.count_part[count]
+        if part in self.free:
+            has: int | None = held.get(part)
+        else:
+            key = (term["category"], tuple(term["restriction"]), part)
+            if key in self._fixing:
+                return None
+            self._fixing.add(key)
+            try:
+                has = self.fixed(term, part)
+            finally:
+                self._fixing.discard(key)
         if has is None:
             return None
         if has == 0:
@@ -564,6 +592,15 @@ class Oracle:
             return int(typical >= threshold)
         return None
 
+    def _defined(self, category: str, feature: str) -> bool:
+        """Whether the defining file gives the feature a value at the category (not NaN): for
+        a free part property, whether its gated value is fixed there, which its raw bit alone
+        is not when the part varies among the members."""
+        value = self.defining_values.get(category, {}).get(feature)
+        if value is None:
+            return False
+        return not (isinstance(value, float) and math.isnan(value))
+
     def fixed(self, term: dict[str, Any], feature: str) -> int | None:
         """The value that every possible member of a category term has on a feature, or None
         when the feature varies. Every setting of the free features that are not held, and every
@@ -574,7 +611,11 @@ class Oracle:
         instance_drift = self.place_instance_drift if place else self.instance_drift
         held: dict[str, int] = {}
         if category != THING:
-            held = {f: int(self.generative[category][f]) for f in self.defining[category]}
+            held = {
+                f: int(self.generative[category][f])
+                for f in self.defining[category]
+                if f not in self.gate or self._defined(category, f)
+            }
         filters: list[tuple[str, int]] = []
         for literal in term["restriction"]:
             value = int(not literal.startswith("not "))
@@ -613,7 +654,7 @@ class Oracle:
         held_counts: dict[tuple[str, int], int] = {}
         count_groups: dict[str, list[int]] = {}
         for count, threshold in sorted(counts):
-            bits = self._count_bits(term, count, threshold)
+            bits = self._count_bits(term, count, threshold, held)
             if bits is None:
                 count_groups.setdefault(count, []).append(threshold)
             else:
@@ -1272,9 +1313,13 @@ class Oracle:
         direction: str | None,
         condition: set[tuple],
     ) -> bool:
+        if effect.get("kind") in ("ending", "carry"):
+            return False  # a compiled ending or carry effect (stage d3) makes no statement
         literals = (effect.get("condition") or {}).get("literals", [])
-        if any(lit["kind"].startswith("pair") for lit in literals):
-            return False  # a pair condition makes no statement in phase (c) (WM.59)
+        if any(lit["kind"] not in ("feature", "fluent", "numeric") for lit in literals):
+            # a pair literal (WM.59) or a computed literal (stage d7, nothing new is said) in
+            # the condition makes no statement
+            return False
         if effect.get("kind") == "pair":
             # a pair effect (stage c5a): the entry of a statement about its pair fluent
             pair = self._pair_statement(fluent)

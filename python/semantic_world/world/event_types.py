@@ -340,6 +340,10 @@ class EventTypes:
     reachable (``_Dynamics.derived_achievable``, Jon's ruling WM.147, stage d7), which the
     checks of the dynamics and the redraws of never-legal event types read beside the values
     present at the start."""
+    chain_quota: dict[str, PairLiteral] = field(default_factory=dict)
+    """The chain literals ``CHAIN.PAIRFL.k(x, y)`` the quota ``pair_fluents.chain_rules`` gave
+    (stage d7b, Jon's ruling WM.163), by event type; kept, as the other quotas' literals are,
+    when a precondition is drawn again."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "_constraints", {c.label: c for c in self.constraints})
@@ -1193,6 +1197,18 @@ class _Dynamics:
         )
         """The part of ``world:acyclic`` that replaces a drawn pair literal of a condition by a
         chain literal at the kind's share; None when the kind is off."""
+        self.chain_rules_on = self.pair_config.chain_rules > 0 and any(
+            f.acyclic for f in self.pair_fluents.between_entities
+        )
+        """Whether the quota ``chain_rules`` draws (stage d7b, Jon's ruling WM.163): a positive
+        quota and an acyclic pair fluent between entities to read a chain of."""
+        self.rng_chain_rules: np.random.Generator | None = (
+            streams.part("acyclic", "chain_rules") if self.chain_rules_on else None
+        )
+        """The part of ``world:acyclic`` the quota ``chain_rules`` draws from; None when the
+        quota reads nothing."""
+        self.chain_quota: dict[str, PairLiteral] = {}
+        self._draw_achievable_cache: tuple[tuple[Effect, ...], set[tuple[str, bool]]] | None = None
         # stage d5b: the attach and detach effects and the arrangement preconditions, from
         # parts of ``world:part_quota``, created only when a quota is on
         self.rng_attachment_effects = (
@@ -1290,6 +1306,10 @@ class _Dynamics:
                     if self.pair_fluents.locations
                     else {}
                 ),
+                # the quota chain_rules (stage d7b): its shortfall is the whole quota in a
+                # world without an acyclic pair fluent between entities
+                "chain_rules_added": 0,
+                "chain_rules_short": 0,
             }
             if len(self.pair_fluents)
             else {}
@@ -1945,9 +1965,25 @@ class _Dynamics:
         return sorted(values)
 
     def achievable(self) -> set[tuple[str, bool]]:
-        """The Boolean values the drawn preconditions may ask for: every value some effect
-        produces, and every value present at the start, of a base or a derived fluent."""
+        """The Boolean values present at the start or produced by some effect, of a base or a
+        derived fluent: the start values. Until stage d7b the drawn preconditions read these
+        alone; since Jon's ruling WM.164 every draw reads ``draw_achievable``."""
         return set(self.produced()) | self.initial_values
+
+    def draw_achievable(self) -> set[tuple[str, bool]]:
+        """The Boolean values a drawn precondition or condition literal may ask for (stage d7b,
+        Jon's ruling WM.164: one notion of achievability for every draw): the start values
+        (``achievable``) and the derived values the reachability analysis over the effects
+        finds reachable (``derived_achievable``), as the quotas, the explicit preconditions,
+        and the redraws read them since WM.147. Cached against the effects, which the fix-up
+        rounds may change."""
+        effects = tuple(self.all_effects())
+        cache = self._draw_achievable_cache
+        if cache is None or cache[0] != effects:
+            found = self.achievable() | self.derived_achievable()
+            self._draw_achievable_cache = (effects, found)
+            return set(found)
+        return set(cache[1])
 
     def derived_achievable(self) -> set[tuple[str, bool]]:
         """The values of the derived fluents that can hold in some state (Jon's ruling WM.147,
@@ -1959,10 +1995,10 @@ class _Dynamics:
         the entities. The values present at the start are among them. Read by the quotas'
         draws (``apply_arrangement_quota``) and the explicit preconditions and conditions
         (``check_explicit_achievable``) in place of the start values alone, so that a fact
-        false everywhere at the start but made true by events can be read; the drawn
-        preconditions keep ``achievable``, so that the worlds without the quotas draw as
-        before. The analysis is generous (``reachability``): a value it calls possible may
-        still be out of reach, but a value it calls impossible is impossible."""
+        false everywhere at the start but made true by events can be read; since stage d7b
+        (Jon's ruling WM.164) the drawn preconditions and conditions read it too, through
+        ``draw_achievable``. The analysis is generous (``reachability``): a value it calls
+        possible may still be out of reach, but a value it calls impossible is impossible."""
         derived = {f.label for f in self.fluents.derived}
         if not derived:
             return set()
@@ -2086,7 +2122,7 @@ class _Dynamics:
         if not self.all_labels and not self.numeric_labels:
             return
         cfg = self.preconditions_config
-        achievable = self.achievable()
+        achievable = self.draw_achievable()
         produced = self.produced()
         for et in self.static.unary:
             n = _draw(self.rng_preconditions, cfg.literals)
@@ -2118,7 +2154,7 @@ class _Dynamics:
         if draft.explicit is not None and draft.explicit.precondition is not None:
             draft.precondition = draft.explicit.precondition
             return
-        achievable = self.achievable()
+        achievable = self.draw_achievable()
         produced = self.produced()
         kept: dict[tuple, AnyLiteral] = {}
         compiled = self.virtual_compiled(draft)
@@ -2185,6 +2221,16 @@ class _Dynamics:
         for lit in draft.precondition:
             if isinstance(lit, PairLiteral) and lit.kind == PAIR_KIND:
                 required[pair_literal_key(lit, self.pair_fluents[lit.pair_fluent])] = lit.value
+        # and so does a delete of a pair that a compiled literal of one of the draft's adds
+        # fixes (stage d7b): the asymmetry literal of an add of (u, v) makes a delete of
+        # (v, u), conditional or not, change nothing, as ``check_dynamics`` reports once the
+        # literals are compiled; the links' literals the same way
+        for effect in draft.effects:
+            if effect.pair and effect.value and effect.fluent in self.pair_fluents:
+                for lit in self.compiled(effect, self.pair_fluents[effect.fluent]):
+                    if lit.kind == PAIR_KIND and lit.pair_fluent in self.pair_fluents:
+                        key = pair_literal_key(lit, self.pair_fluents[lit.pair_fluent])
+                        required.setdefault(key, lit.value)
         changed = False
         kept: dict[tuple, Effect] = {_effect_slot(e, self.pair_fluents): e for e in draft.effects}
         for effect in list(draft.effects):
@@ -3279,7 +3325,7 @@ class _Dynamics:
         if cfg.conditional_share <= 0 or not (self.base_labels or self.numeric_labels):
             return
         rng = self.rng_conditions
-        achievable = self.achievable()
+        achievable = self.draw_achievable()
         for feature in self.static.features:
             effect = self.feature_effects.get(feature)
             if effect is None or keeps_no_condition(effect, self.pair_fluents):
@@ -3394,9 +3440,12 @@ class _Dynamics:
         precondition: its slot is free, it adds no reverse pair of a kept add on an asymmetric
         pair fluent, no compiled literal of it or of a kept add names a pair the event type
         would then write (an add of ``A`` included in ``B`` beside an add or a delete of that
-        ``B`` pair), its compiled literals contradict no compiled literal of a kept add and no
-        literal of the precondition, and no literal requires what it writes already. The
-        fix-ups skip the quota's effects, so the quota checks what they would check."""
+        ``B`` pair; the reverse pair of an attach on an asymmetric pair fluent beside a delete
+        of that pair, conditional or not, which the attach's compiled literal would make
+        change nothing, stage d7b), its compiled literals contradict no compiled literal of a
+        kept add and no literal of the precondition, and no literal requires what it writes
+        already. The fix-ups skip the quota's effects, so the quota checks what they would
+        check."""
         fluents = self.pair_fluents
         slots = {_effect_slot(e, fluents) for e in kept}
         if _effect_slot(effect, fluents) in slots:
@@ -3406,12 +3455,17 @@ class _Dynamics:
         fluent = fluents[effect.fluent]
         key = pair_effect_key(effect, fluent)
         written = link_written_keys([*kept, effect], fluents)
+        written_pairs = {
+            pair_effect_key(e, fluents[e.fluent]) for e in kept if e.pair and e.fluent in fluents
+        }
         mine = {
             pair_literal_key(lit, fluents[lit.pair_fluent]): lit.value
             for lit in self.compiled(effect, fluent)
         }
         for lit in self.compiled(effect, fluent):
             lit_key = pair_literal_key(lit, fluents[lit.pair_fluent])
+            if lit_key in written_pairs:
+                return False  # the effect's literal fixes a pair a kept effect writes
             if lit.origin in (LINK_ORIGIN, SCOPE_ORIGIN) and lit_key in written.get(
                 lit.pair_fluent, set()
             ):
@@ -3639,6 +3693,69 @@ class _Dynamics:
             self.adjacent_quota[draft.event_type.label] = literal
             self.pair_stats["adjacent_rules_added"] += 1
 
+    def apply_chain_quota(self) -> None:
+        """Give ``pair_fluents.chain_rules`` two-place event types a chain literal
+        ``CHAIN.PAIRFL.k(x, y)`` on an acyclic pair fluent between entities (stage d7b, Jon's
+        ruling WM.163), drawn from the part ``world:acyclic:chain_rules`` as ``same_rules`` and
+        ``adjacent_rules`` draw: the event types are drawn uniformly without replacement among
+        the two-place leaves without an explicit precondition that have an able binding and
+        carry no chain literal, in label order, and each gets the first of its candidates
+        (``_chain_candidates``: every acyclic pair fluent between entities, both directions,
+        both polarities, tried in an order drawn from the same part, so that the first is
+        uniform among them) that fits: it fills no slot the precondition fills, is achievable,
+        clashes with no pair condition of the effects, and is neither implied by, contradicted
+        by, nor implies a kept literal. The literal stays through the fix-ups and the redraws,
+        as the other quotas' literals do. Nothing is drawn, and the shortfall is the quota,
+        in a world without an acyclic pair fluent between entities."""
+        quota = self.pair_config.chain_rules
+        if quota <= 0 or not len(self.pair_fluents):
+            return
+        rng = self.rng_chain_rules
+        if rng is None:
+            self.pair_stats["chain_rules_short"] = quota
+            return
+        adds, deletes = self.pair_adds_and_deletes()
+        candidates: list[tuple[_Draft, list[tuple[PairLiteral, PairFluent]]]] = []
+        for draft in self.drafts.values():
+            et = draft.event_type
+            if et.arity != 2 or et.category:
+                continue
+            if draft.explicit is not None and draft.explicit.precondition is not None:
+                continue
+            if not self.able_bindings(et).any():
+                continue
+            if any(
+                isinstance(lit, PairLiteral) and lit.kind == COMPUTED_CHAIN
+                for lit in draft.precondition
+            ):
+                continue
+            kept = list(draft.precondition) + self.virtual_compiled(draft)
+            taken = {_literal_slot(lit, self.pair_fluents) for lit in draft.precondition}
+            fitting = [
+                (candidate, fluent)
+                for candidate, fluent in self._chain_candidates(et.roles)
+                if _literal_slot(candidate, self.pair_fluents) not in taken
+                and pair_literal_achievable(candidate, fluent, adds, deletes)
+                and precondition_literal_fits_conditions(
+                    candidate, draft.effects, self.pair_fluents, et.roles
+                )
+                and not implied_conflict(candidate, kept, self.pair_fluents, et.roles)
+            ]
+            if fitting:
+                candidates.append((draft, fitting))
+        count = min(quota, len(candidates))
+        self.pair_stats["chain_rules_short"] = quota - count
+        if count == 0:
+            return
+        chosen = sorted(int(i) for i in rng.choice(len(candidates), size=count, replace=False))
+        for index in chosen:
+            draft, fitting = candidates[index]
+            literal, _ = fitting[int(rng.permutation(len(fitting))[0])]
+            draft.precondition = draft.precondition + (literal,)
+            draft.quota_literal_keys.add(_literal_slot(literal, self.pair_fluents))
+            self.chain_quota[draft.event_type.label] = literal
+            self.pair_stats["chain_rules_added"] += 1
+
     # The replacement draws, after the quotas (stage d4 follow-up, WM.132) ---------------------
 
     def apply_replacements(self) -> None:
@@ -3776,6 +3893,7 @@ class _Dynamics:
             self.resolve_preconditions(draft)
         self.apply_same_quota()
         self.apply_adjacent_quota()
+        self.apply_chain_quota()
         self.apply_arrangement_quota()
         for _ in range(MAX_FIX_ROUNDS):
             changed = False
@@ -3785,7 +3903,7 @@ class _Dynamics:
                     changed |= self.fix_compiled_contradictions(draft)
                     changed |= self.fix_dead_deletes(draft)
                     changed |= self.fix_dead_booleans(draft)
-            achievable = self.achievable()
+            achievable = self.draw_achievable()
             produced = self.produced()
             for draft in self.drafts.values():
                 if draft.explicit is None or draft.explicit.precondition is None:
@@ -3830,6 +3948,7 @@ class _Dynamics:
             dict(self.arrangement_quota),
             dict(self.parts_stats),
             frozenset(self.derived_achievable()),
+            chain_quota=dict(self.chain_quota),
         )
 
 
@@ -3971,8 +4090,9 @@ def redraw_preconditions(
     feature literal's replacement that did not fit this inheritor, stage d7a) is left out, as the
     generator drops an inherited literal. No other event type changes. ``extra_effects`` (stage
     c3b, WM.66: the place event types' effects) widen the pool of achievable values; the ``SAME``
-    literal the quota ``same_rules`` gave stays, as the compiled literals do, and the
-    part draws ``SAME`` on a location fluent at the share as the first draw did. A computed
+    literal the quota ``same_rules`` gave stays, as the compiled literals and the literals of
+    the quotas ``adjacent_rules``, ``chain_rules``, and ``arrangement_preconditions`` do, and
+    the part draws ``SAME`` on a location fluent at the share as the first draw did. A computed
     literal (stage d2) replaces the drawn literal at ``computed_share`` from the part
     ``world:computed:<label>`` (``computed_parts``), after the other replacements."""
     cfg = config.event_types.preconditions
@@ -3996,6 +4116,8 @@ def redraw_preconditions(
         numeric_rng = (numeric_parts or {}).get(label)
         pair_rng = (pair_parts or {}).get(label)
         computed_rng = (computed_parts or {}).get(label)
+        empty = {(e.role, e.fluent, e.value) for e in et.effects if e.boolean}
+        empty_pairs = {(_effect_slot(e, pair_fluents), e.value) for e in et.effects if e.pair}
         inherited: dict[tuple, AnyLiteral] = {}
         for feature in event_types.features:
             literal = feature_literals.get(feature)
@@ -4006,18 +4128,21 @@ def redraw_preconditions(
                 # leaves the effects' conditions as conditions, as ``apply_replacements``
                 # and ``redraw_feature_literals`` require of a feature literal's replacement
                 # (stage d7a: a feature literal replaced by a chain literal that did not fit
-                # an inheritor's conditions was re-added here, and fixed a condition's value)
+                # an inheritor's conditions was re-added here, and fixed a condition's value),
+                # and where it makes no own pair effect empty (stage d7b: an inheritor that
+                # had dropped the literal for its delete of the pair got it back here)
                 fluent = pair_fluents[literal.pair_fluent]
-                if pair_literal_achievable(
-                    literal, fluent, adds, deletes
-                ) and precondition_literal_fits_conditions(
-                    literal, et.effects, pair_fluents, et.roles
+                slot = _literal_slot(literal, pair_fluents)
+                if (
+                    pair_literal_achievable(literal, fluent, adds, deletes)
+                    and precondition_literal_fits_conditions(
+                        literal, et.effects, pair_fluents, et.roles
+                    )
+                    and (slot, literal.value) not in empty_pairs
                 ):
-                    inherited.setdefault(_literal_slot(literal, pair_fluents), literal)
+                    inherited.setdefault(slot, literal)
             elif ok(literal):
                 inherited.setdefault((literal.role, literal.fluent), literal)
-        empty = {(e.role, e.fluent, e.value) for e in et.effects if e.boolean}
-        empty_pairs = {(_effect_slot(e, pair_fluents), e.value) for e in et.effects if e.pair}
         read = condition_keys(et.effects)
         kept: dict[tuple, AnyLiteral] = dict(inherited)
         # The compiled literals of stage c2a (origin profile) stay with the event type, and so
@@ -4028,6 +4153,7 @@ def redraw_preconditions(
         for quota in (
             event_types.same_quota.get(label),
             event_types.adjacent_quota.get(label),
+            event_types.chain_quota.get(label),
             event_types.arrangement_quota.get(label),
         ):
             if quota is not None:

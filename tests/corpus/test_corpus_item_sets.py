@@ -145,6 +145,11 @@ UNFILLED_IN_DEFAULT = (
     "event_object_blocked",
     "event_object_impossible",
     "state_object_changed",
+    # since stage d7b the two-place event types read ``SAME`` on the location fluent, pair
+    # literals with a profile, and the chain literal, which a role swap breaks: a possible
+    # event with its roles swapped is rare (4 pairs in the slow tier's run of 200 documents,
+    # 315 of 500 in the shipped default run)
+    "event_role_possible",
 )
 """The sets of stage c4c that the default world may not fill, and may leave empty in a run of
 a few hundred documents: a role swap of a pair between entities needs a pair fluent between
@@ -315,8 +320,13 @@ def test_a_corpus_without_narratives_has_class_level_sets_only(runs) -> None:
     assert all(
         (count > 0) == name.startswith("class")
         for name, count in sizes.items()
-        if name not in CAUSAL_SETS + PROFILE_SETS
+        if name not in CAUSAL_SETS + PROFILE_SETS and not name.endswith("_lawlike")
     ), sizes
+    # a law-like class set needs a rule statement with a false counterpart under its change,
+    # which the tiny world's few stated rule terms may not give (stage d7b: the subject change
+    # has none at seed 1)
+    lawlike = [name for name in sizes if name.startswith("class") and name.endswith("_lawlike")]
+    assert lawlike and any(sizes[name] > 0 for name in lawlike)
     assert any(sizes[name] > 0 for name in CAUSAL_SETS)
 
 

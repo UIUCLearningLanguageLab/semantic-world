@@ -52,6 +52,9 @@ from semantic_world.corpus.testsets import CAUSAL_LEVELS, LAWLIKE, ROLE, STATE_C
 
 HEAVY_WORLD = {
     "numeric_fluents": {"count": 2, "rule_weight": 50},
+    # the form-2 replacement of a rule input (WM.109) would take the tiny world's one derived
+    # rule's threshold input (stage d7b)
+    "pair_fluents": {"with_share": 0},
     "event_types": {
         "effects": {
             "numeric_share": 0.6,
