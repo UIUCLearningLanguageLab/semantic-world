@@ -15,6 +15,11 @@ that the word-form pipeline reads (``request:`` in its configuration). The reque
   use;
 - ``function_words``: the glosses of the language's function words, most frequent first, by
   their counts in the documents. Function words with the same count keep the lexicon's order;
+- ``function_word_order``: the same glosses in the lexicon's order, the order of the grammar's
+  fixed list (stage d8a, Jon's ruling WF.57): the pipeline gives the first function words of
+  the list two-sound short forms as long as the bank's two-sound class lasts, and later ones
+  three-sound short forms, whatever their frequency; the frequency order picks the short or the
+  long form each word uses (WF.53);
 - ``affixes``: the gloss and the position of every inflection that the grammar settings realize
   as an affix;
 - ``inflect``: the lexemes that appear inflected, in a document or in a test item, with the
@@ -132,6 +137,7 @@ def wordform_request(corpus: Corpus) -> dict[str, Any]:
         "lexemes": lexemes,
         "takes": takes(config),
         "function_words": [lexeme.gloss for _, lexeme in function],
+        "function_word_order": [lexeme.gloss for lexeme in lexicon.function_lexemes],
         "affixes": affixes,
         "inflect": entries,
         "meanings": MEANINGS_FILE,

@@ -118,6 +118,7 @@ from semantic_world.corpus.lexicon import (
     ABLE_NOW_WORD,
     ADJECTIVE,
     BEFORE_WORD,
+    PHASE_D_TYPES,
     THAN_WORD,
     THEM_WORD,
     Lexeme,
@@ -228,9 +229,21 @@ class Realizer:
             COMPARATIVE: self.morphology.comparative,
         }
         # The fixed adjective order: a random ordering of the adjective concepts, drawn once.
-        adjectives = [c.label for c in lexicon.concepts if c.pos == ADJECTIVE]
+        # The adjectives of phase (d) (stage d8a: the part property adjectives) each take a rank
+        # of their own from a part of the stream keyed to their label, among the ranks of the
+        # adjectives of before, so that the order of before holds whether or not a world has
+        # them, and an adjective added later moves no other (WM.93's pattern for the words).
+        adjectives = [
+            c.label for c in lexicon.concepts if c.pos == ADJECTIVE and c.type not in PHASE_D_TYPES
+        ]
         order = streams.substream("grammar", "adjective_order").permutation(len(adjectives))
-        self.adjective_rank = {adjectives[int(i)]: rank for rank, i in enumerate(order)}
+        self.adjective_rank: dict[str, float] = {
+            adjectives[int(i)]: float(rank) for rank, i in enumerate(order)
+        }
+        for concept in lexicon.concepts:
+            if concept.pos == ADJECTIVE and concept.type in PHASE_D_TYPES:
+                keyed = streams.substream("grammar", f"adjective_order:{concept.label}")
+                self.adjective_rank[concept.label] = float(keyed.uniform(0, len(adjectives)))
 
     def realize(self, plan: SentencePlan, rng: np.random.Generator) -> Sentence:
         """The words and the tree of a sentence plan. ``rng`` supplies the grammar's own

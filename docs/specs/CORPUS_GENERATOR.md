@@ -81,6 +81,8 @@ Lexeme labels are numbered in this order: the first lexeme of every named conten
 
 `a`, `the`, `all`, `most`, `some`, `no`, `not`, `can`, `is`, `has`, `with`, `without`, `and`, `that` (relative clauses), and `it` (pronoun). With verb agreement on, `are` and `have` are added as the plural forms of `is` and `has`. When an inflection is realized as a separate word, one function word is added for each inflectional value, glossed like the affix (`PLURAL`, `PAST`, `PROGRESSIVE`; see "Morphology"). The set is fixed by the settings. Function words are ordinary lexemes with their own word forms.
 
+**Note (phase (d), stage d8a).** Since stage c5a the list ends with `them`, and since stage d8a (December 26, 2026, Jon's ruling WM.90) the number words `one` to the largest typical count of a part in the world, `at_least`, `at_most`, and `only` follow it, at `quantifiers.numbers.enabled`, before the words a grammar setting adds; the corpus writes the list's order into the word-form request as `function_word_order`, which decides which function words own the shortest forms (WF.57). See `docs/specs/WORLD_PHASE_D.md`, "Lexicon".
+
 ### Synonyms and homonyms
 
 The default is one lexeme per concept and one concept per lexeme. Two parameters, both 0 by default, add ambiguity for later experiments:

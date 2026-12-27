@@ -417,14 +417,14 @@ tiny:
     scenes: 17
     events: 131
     lexemes:
-      total: 79
-      content: 60
-      function: 19
+      total: 95
+      content: 69
+      function: 26
       without_word: {}
     test_sets:
       count: 56
-      pairs: 652
-      items: 1304
+      pairs: 651
+      items: 1302
       by_set:
         class_predicate: {pairs: 20, true_items_seen_share: 0.4}
         class_predicate_lawlike: {pairs: 19, true_items_seen_share: 0.315789}
@@ -479,12 +479,16 @@ tiny:
         causal_precondition_event_lawlike: {pairs: 8, true_items_seen_share: 0.5, true_statements: 5}
         causal_precondition_role: {pairs: 5, true_items_seen_share: 0.2, true_statements: 5}
         causal_precondition_role_lawlike: {pairs: 0, true_items_seen_share: null, true_statements: 0}
-        profile_predicate: {pairs: 1, true_items_seen_share: 0.0, true_statements: 1}
+        profile_predicate: {pairs: 0, true_items_seen_share: null, true_statements: 0}
         profile_predicate_lawlike: {pairs: 0, true_items_seen_share: null, true_statements: 0}
         profile_form: {pairs: 1, true_items_seen_share: 0.0, true_statements: 1}
     seen: {min_share: 0.0, min_set: instance_role, max_share: 1.0, max_set: event_predicate_possible,
       min_set_code: '`instance_role`', max_set_code: '`event_predicate_possible`'}
-    rule_statements: {rules: 9, terms: 35, stated: 9}
+    rule_statements:
+      rules: 9
+      terms: 35
+      stated: 9
+      places: {rules: 1, terms: 3, stated: 0}
     causal:
       causal_sentences: 7
       effect_sentences: 4
@@ -540,7 +544,7 @@ tiny:
       move_share: 0.061069
       place_mentions: 7
       place_definite_not_distinguished_share: 0.0
-      prepositions: 4
+      prepositions: 10
       state_items_by_kind: {boolean: 40, numeric: 22, pair: 4, location: 5, same: 28}
       place_event_pairs: 13
     class_places:
@@ -558,7 +562,7 @@ tiny:
       nec_sentences: 0
       relation_sentences: 6
       entity_relation_facts: {event_type: 23, place_event_type: 0, place_share: 0.0}
-      profile_pairs: 2
+      profile_pairs: 1
     narratives_short: {entity: 0.75, situational: 0.0}
     cooccurrence:
       pairs: 6
@@ -577,14 +581,14 @@ tiny:
     ambiguity: {ambiguous: 8, share: 0.043243}
     changed_items_share: {state_predicate_changed: 0.5, state_subject_changed: 0.5, state_role_changed: null,
       state_object_changed: 0.5}
-    wrote_line: 20 documents, 185 sentences, 929 tokens, 17 scenes, 56 test sets with 652 pairs
-    wrote_code: '`20 documents, 185 sentences, 929 tokens, 17 scenes, 56 test sets with 652 pairs`'
+    wrote_line: 20 documents, 185 sentences, 929 tokens, 17 scenes, 56 test sets with 651 pairs
+    wrote_code: '`20 documents, 185 sentences, 929 tokens, 17 scenes, 56 test sets with 651 pairs`'
     quick_start_block: '
 
       ```
 
       wrote runs/corpus/tiny_seed1: 20 documents, 185 sentences, 929 tokens, 17 scenes, 56 test sets with
-      652 pairs
+      651 pairs
 
       ```
 
@@ -1154,27 +1158,27 @@ default:
     seed: 1
     world: c30ef0e524a5
     documents: 10000
-    sentences: 99566
-    by_level: {class: 49236, instance: 6136, event: 28723, state: 3780, change: 9072, able_now: 2619}
-    tokens: 476276
+    sentences: 99570
+    by_level: {class: 49240, instance: 6136, event: 28723, state: 3780, change: 9072, able_now: 2619}
+    tokens: 476442
     scenes: 10089
     events: 83150
     lexemes:
-      total: 258
-      content: 239
-      function: 19
+      total: 277
+      content: 251
+      function: 26
       without_word: {}
     test_sets:
       count: 56
-      pairs: 18366
-      items: 36732
+      pairs: 18322
+      items: 36644
       by_set:
-        class_predicate: {pairs: 500, true_items_seen_share: 0.676}
-        class_predicate_lawlike: {pairs: 433, true_items_seen_share: 0.660508}
+        class_predicate: {pairs: 500, true_items_seen_share: 0.724}
+        class_predicate_lawlike: {pairs: 391, true_items_seen_share: 0.647059}
         class_subject: {pairs: 500, true_items_seen_share: 0.642}
         class_subject_lawlike: {pairs: 337, true_items_seen_share: 0.664688}
-        class_quantifier: {pairs: 500, true_items_seen_share: 0.772}
-        class_quantifier_lawlike: {pairs: 500, true_items_seen_share: 0.614}
+        class_quantifier: {pairs: 500, true_items_seen_share: 0.764}
+        class_quantifier_lawlike: {pairs: 500, true_items_seen_share: 0.632}
         class_role: {pairs: 500, true_items_seen_share: 0.344}
         instance_predicate: {pairs: 500, true_items_seen_share: 0.406}
         instance_subject: {pairs: 500, true_items_seen_share: 0.514}
@@ -1222,12 +1226,16 @@ default:
         causal_precondition_event_lawlike: {pairs: 132, true_items_seen_share: 1.0, true_statements: 30}
         causal_precondition_role: {pairs: 29, true_items_seen_share: 1.0, true_statements: 29}
         causal_precondition_role_lawlike: {pairs: 4, true_items_seen_share: 1.0, true_statements: 4}
-        profile_predicate: {pairs: 4, true_items_seen_share: 1.0, true_statements: 2}
+        profile_predicate: {pairs: 2, true_items_seen_share: 1.0, true_statements: 2}
         profile_predicate_lawlike: {pairs: 0, true_items_seen_share: null, true_statements: 0}
         profile_form: {pairs: 2, true_items_seen_share: 1.0, true_statements: 2}
     seen: {min_share: 0.012, min_set: instance_role, max_share: 1.0, max_set: event_object_possible, min_set_code: '`instance_role`',
       max_set_code: '`event_object_possible`'}
-    rule_statements: {rules: 50, terms: 108, stated: 61}
+    rule_statements:
+      rules: 50
+      terms: 108
+      stated: 61
+      places: {rules: 3, terms: 6, stated: 1}
     causal:
       causal_sentences: 2725
       effect_sentences: 1461
@@ -1258,7 +1266,7 @@ default:
       place_comparative_sentences: 82
       numeric_comparative_sentences: 460
       pole_modifiers: 2727
-      pole_restrictions: 317
+      pole_restrictions: 311
       compared_poles_across_classes: {participants: 13, places: 23}
       made_on_another_scalar: {participants: 0, places: 0}
       skipped_not_told_apart: {participants: 0, places: 0}
@@ -1284,7 +1292,7 @@ default:
       move_share: 0.063536
       place_mentions: 4617
       place_definite_not_distinguished_share: 0.010381
-      prepositions: 6
+      prepositions: 13
       state_items_by_kind: {boolean: 1285, numeric: 538, pair: 129, location: 286, same: 645}
       place_event_pairs: 1171
     class_places:
@@ -1293,16 +1301,16 @@ default:
       by_topic: {category: 2445, place_category: 560, property: 542, part: 512, event_unary: 245, event: 308,
         fluent: 83, numeric_fluent: 22, place_property: 157, place_part: 0, place_event: 47, pair_fluent: 63,
         about_places: 764, about_pair_fluents: 63}
-      class_sentences: 5183
-      feature_sentences: 3013
+      class_sentences: 5187
+      feature_sentences: 3017
       capacity_sentences: 279
       pole_sentences: 218
       comparison_fact_sentences: 793
       membership_sentences: 880
-      nec_sentences: 1106
+      nec_sentences: 1144
       relation_sentences: 2079
       entity_relation_facts: {event_type: 6258, place_event_type: 102, place_share: 0.016038}
-      profile_pairs: 6
+      profile_pairs: 4
     narratives_short: {entity: 0.436627, situational: 0.386786}
     cooccurrence:
       pairs: 741
@@ -1318,19 +1326,19 @@ default:
         referents:
           thematic_situational_above_encyclopedic: {pearson: true, spearman: true}
           taxonomic_situational_below_encyclopedic: {pearson: true, spearman: true}
-    ambiguity: {ambiguous: 5586, share: 0.056103}
+    ambiguity: {ambiguous: 5586, share: 0.056101}
     changed_items_share: {state_predicate_changed: 0.518, state_subject_changed: 0.519, state_role_changed: null,
       state_object_changed: 0.621372}
-    wrote_line: 10000 documents, 99566 sentences, 476276 tokens, 10089 scenes, 56 test sets with 18366
+    wrote_line: 10000 documents, 99570 sentences, 476442 tokens, 10089 scenes, 56 test sets with 18322
       pairs
-    wrote_code: '`10000 documents, 99566 sentences, 476276 tokens, 10089 scenes, 56 test sets with 18366
+    wrote_code: '`10000 documents, 99570 sentences, 476442 tokens, 10089 scenes, 56 test sets with 18322
       pairs`'
     quick_start_block: '
 
       ```
 
-      wrote runs/corpus/default_seed1: 10000 documents, 99566 sentences, 476276 tokens, 10089 scenes,
-      56 test sets with 18366 pairs
+      wrote runs/corpus/default_seed1: 10000 documents, 99570 sentences, 476442 tokens, 10089 scenes,
+      56 test sets with 18322 pairs
 
       ```
 
@@ -2514,7 +2522,7 @@ tiny_assembly:
 baselines:
   conditional_effects_off:
     tiny: {rule_set_id: b68ed257b463c1ace78ebb321acecab9b5276fec3e0d856cca1ec07a41558f8d, rule_set_short: b68ed257b463,
-      rule_set_code: '`b68ed257b463...`', documents_sha256: cca0c5fb9ee427af6074a9d523e75db91fecd0fafbc07143fe00f2f3cbc19057}
+      rule_set_code: '`b68ed257b463...`', documents_sha256: d50ad278067d79949c45ed818cdcc5e6ddb09262318f005cad84dd81f3ebdadc}
     default: {rule_set_id: 9a8deb7cab73fdf4a6a8eb7fd66ef46cc6f70d8d9cbd85bcb6bf132c677ce2fb, rule_set_short: 9a8deb7cab73,
       rule_set_code: '`9a8deb7cab73...`'}
   fluents_off:
@@ -2622,3 +2630,6 @@ baselines:
       rule_set_code: '`0f2964479c4d...`'}
     default: {rule_set_id: 6956717a53dc5e3d5acb776625a65e37892e5983c62df8dab7f42c814be6d6b3, rule_set_short: 6956717a53dc,
       rule_set_code: '`6956717a53dc...`'}
+  corpus_settings_off:
+    tiny: {documents_sha256: 1fcccd885a6b0d3faaaf07e3ae5c1c672632d115079b515454d0cbc214546b42}
+    default: {documents_sha256: 583c4c993e9e151317453e516ef3cd3cca553e747248f6d7556d07a377bfe3b0}

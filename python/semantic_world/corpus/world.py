@@ -90,6 +90,9 @@ SCALAR_POLES = ("HIGH", "LOW")
 PROPERTY_KIND = "property"
 PART_KIND = "part"
 SOMEPLACE = "SOMEPLACE"
+PART_PROPERTY_MARK = "PARTPROPERTY."
+"""The start of the shared part property's label inside a gated feature's label
+(``PART.5.PARTPROPERTY.2``, stage d5a): the adjective's concept is ``PARTPROPERTY.2``."""
 """The generic head noun for places (stage c5a, ``WORLD_PHASE_C.md``, WM.49), as ``THING`` is
 for things: "things that go to places"."""
 PLACE_EVENT_PREFIX = "PLACEEVENTTYPE."
@@ -456,7 +459,9 @@ class World:
                 label: kind for kind, labels in self.place_features.items() for label in labels
             }
             every_place = np.arange(len(self.places))
-            self._place_below = {EVERYPLACE: every_place}
+            # the generic noun for places ranges over every place too (stage d8a: the subject
+            # of a rule statement about places, "places that are dry are sandy", WM.78)
+            self._place_below = {EVERYPLACE: every_place, SOMEPLACE: every_place}
             for label in self.place_categories:
                 self._place_below[label] = np.flatnonzero(
                     np.array([label in path for path in self.place_paths], dtype=bool)
@@ -757,6 +762,75 @@ class World:
             found += [lit for effect in et.effects for lit in effect.condition if lit.pair]
         return found
 
+    # The words of phase (d) (stage d8a, ``WORLD_PHASE_D.md``, "Lexicon") -------------------------
+
+    def computed_read(self) -> tuple[str, ...]:
+        """The computed facts with a pair reading that get a preposition (stage d8a): the
+        declared computed facts of two arguments other than ``SAME`` (form 1 with a relation,
+        ``PARTNERS.PAIRFL.k.R``; form 3, ``VIA`` and ``VIAOF``; form 4, ``CHAIN.PAIRFL.k``)
+        that some precondition literal or condition literal of some event type names, the
+        compiled literals included, in the definition's order. A form-2 fact (``SOME`` or
+        ``SOMEOF ... WITH``) is said with its pair fluent's preposition and a modifier, and
+        gets no word of its own."""
+        named = {lit.fact for lit in self._pair_literals() if lit.fact is not None}
+        return tuple(
+            fact.label
+            for fact in self.definition.computed
+            if fact.label in named and len(self.signature(fact.label)) == 2 and not fact.same
+        )
+
+    def backward_candidates(self) -> tuple[str, ...]:
+        """The pair fluents that get a backward word (stage d8a, WM.80): those the dynamics
+        use, so that they have a preposition (ruling 1 of WM.75), and that are not symmetric,
+        the location fluents included, in label order. The word's concept is
+        ``PAIRFL.k.BACKWARD``."""
+        return tuple(f for f in self.pair_fluents_used() if not self.symmetric(f))
+
+    @property
+    def place_relation(self) -> str | None:
+        """The adjacency relation between places (stage d4, ``PLACERELATION.ADJACENT``), which
+        gets a preposition (stage d8a); None in a world without places in space."""
+        space = self.definition.space
+        return None if space is None else space.get("relation")
+
+    @property
+    def part_property_labels(self) -> tuple[str, ...]:
+        """The shared part properties ``PARTPROPERTY.<m>`` (stage d5a, WM.87), by number: the
+        concepts of the part property adjectives (stage d8a), one for each shared property,
+        which every gated feature ``PART.<n>.PARTPROPERTY.<m>`` of a rich kind of part reads."""
+        found = {label[label.index(PART_PROPERTY_MARK) :] for label in self.part_properties}
+        return tuple(sorted(found, key=lambda label: int(label.rsplit(".", 1)[1])))
+
+    @property
+    def attachment(self) -> str | None:
+        """The attachment pair fluent (stage d5b, WM.84), or None."""
+        return next((f for f, info in self.pair_fluent_info.items() if info.attachment), None)
+
+    @property
+    def arrangement_facts(self) -> tuple[str, ...]:
+        """The arrangement facts (stage d5b, WM.99): the derived fluents whose rule reads a
+        form-2 literal on the attachment pair fluent from the host's side
+        (``SOMEOF.<attachment>.WITH.F``), in label order. Each gets a noun (stage d8a), whose
+        concept is the fluent's label with ``.NOUN``."""
+        attachment = self.attachment
+        if attachment is None:
+            return ()
+        prefix = f"SOMEOF.{attachment}.WITH."
+        return tuple(
+            rule.output
+            for rule in self.definition.entity_rules
+            if rule.output in self.definition.derived_fluents
+            and any(item.startswith(prefix) for item in rule.inputs)
+        )
+
+    @property
+    def largest_count(self) -> int:
+        """The largest typical count of the taxonomy's parts (``parts.counts``, stage d5a): the
+        number words run from one to it (stage d8a, WM.90). 0 in a taxonomy without rich kinds
+        of part."""
+        parts = self._taxonomy.config.parts
+        return max(parts.counts) if parts.on and parts.counts else 0
+
     # Places (stage c4b) ----------------------------------------------------------------------
 
     def is_place(self, label: str) -> bool:
@@ -1053,6 +1127,41 @@ class World:
     @property
     def rule_count(self) -> int:
         return len(self._rules.rules)
+
+    def place_rule_terms(self) -> tuple[RuleTerm, ...]:
+        """Every term of the minimal DNF of every rule of the place taxonomy (stage d8a,
+        WM.78), in rule order and then term order: the sufficient conditions of the determined
+        place properties and parts, read from the place taxonomy's own rules as
+        :meth:`rule_terms` reads the entities'. A term that reads a place scalar's threshold
+        (a coordinate's included) is marked, as an entity term's is. None in a world without
+        places."""
+        if self._place_side is None:
+            return ()
+        terms = []
+        for rule in self._place_side.rules.rules:
+            output = rule.output.label
+            kind = self.place_feature_kind.get(output)
+            if kind is None:
+                continue
+            for number, term in enumerate(minimal_dnf(rule.table), start=1):
+                used = [
+                    (item, value)
+                    for item, value in zip(rule.inputs, term, strict=True)
+                    if value is not None
+                ]
+                threshold = any(isinstance(item, Threshold | CountThreshold) for item, _ in used)
+                literals = tuple(
+                    (item.label, bool(value))
+                    for item, value in used
+                    if not isinstance(item, Threshold | CountThreshold)
+                )
+                terms.append(RuleTerm(output, kind, number, literals, threshold))
+        return tuple(terms)
+
+    @property
+    def place_rule_count(self) -> int:
+        """The rules of the place taxonomy (stage d8a); 0 in a world without places."""
+        return 0 if self._place_side is None else len(self._place_side.rules.rules)
 
     # Files -----------------------------------------------------------------------------------
 

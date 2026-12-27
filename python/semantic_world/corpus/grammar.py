@@ -238,10 +238,15 @@ class NounPhrase:
 
     def is_place_category(self, sorts: Sorts) -> bool:
         """Whether the phrase is a class-level noun phrase about a category of places (stage
-        c5b), by the declared category prefix of the place sort: the subject of a class-level
-        fact about places, or the object of a place event type in a relation fact ("owls can
-        go to deserts"). It takes place features as its modifiers, and no relative clause."""
-        return self.kind == CLASS_NP and sorts.category_sort(self.referent) == PLACE_SORT
+        c5b), by the declared category prefix of the place sort, or (stage d8a, WM.78) the
+        generic noun for places, ``SOMEPLACE``, the subject of a rule statement about places:
+        the subject of a class-level fact about places, or the object of a place event type in
+        a relation fact ("owls can go to deserts"). It takes place features as its modifiers,
+        and no relative clause."""
+        return self.kind == CLASS_NP and (
+            sorts.category_sort(self.referent) == PLACE_SORT
+            or sorts.sort_of_generic_noun(self.referent) == PLACE_SORT
+        )
 
     @property
     def negated(self) -> tuple[Literal, ...]:

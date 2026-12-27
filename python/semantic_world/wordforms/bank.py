@@ -19,6 +19,7 @@ configuration asks for is generated again to the larger count, and the forms it 
 checked to be the prefix of the new ones.
 
 **Streams.** ``bank:content``, ``bank:short_forms_2``, ``bank:short_forms_3``,
+``bank:short_forms_4`` (the third class of short forms, Jon's ruling WF.57, bank version 3),
 ``bank:suffixes``, ``bank:prefixes``, and ``bank:affix_stems``
 are seeded from the bank's seed. The keyed draws of the assignment are too: ``assign:<label>``
 for a concept (``assign:<label>:<k>`` for its k-th synonym), ``assign:affix:<gloss>`` for an
@@ -67,7 +68,7 @@ from semantic_world.wordforms.labels import affix_label, joined_label, prefix_la
 from semantic_world.wordforms.phonemes import load_tables
 from semantic_world.wordforms.spelling import Speller
 
-BANK_VERSION = 2
+BANK_VERSION = 3
 """The generator's version, part of every bank's identity. Raise it when a change to the
 generators would change the forms of an existing bank. Version 2 (December 20, 2026) draws the
 three-phoneme short forms apart from the whole two-phoneme class, for the pairs of Jon's ruling
@@ -145,6 +146,7 @@ def shape_settings(config: Config) -> ClosedClassConfig:
         return config.closed_class
     return ClosedClassConfig(
         glosses=(),
+        gloss_order=(),
         function_source="pseudo",
         function_shapes=dict(DEFAULT_FUNCTION_SHAPES),
         min_distance=2,
@@ -233,7 +235,8 @@ class Bank:
     """The content forms, ``WORD.<n>`` by position in the bank, from 1."""
     short_forms: list[WordForm]
     """The short forms for function words, ``SHORTFORM.<n>``: the two-phoneme forms first, in
-    the bank's order, then the three-phoneme forms."""
+    the bank's order, then the three-phoneme forms, then, since bank version 3 (WF.57), the
+    four-phoneme forms."""
     affixes: list[Any]
     """The affixes (``closed_class.Affix``), ``AFFIX.<n>``: the suffixes, then the prefixes."""
     derived: dict[tuple[str, str], DerivedEntry] = field(default_factory=dict)
@@ -259,6 +262,11 @@ class Bank:
 
     def three_phoneme(self) -> list[WordForm]:
         return [w for w in self.short_forms if len(w.phones) == 3]
+
+    def four_phoneme(self) -> list[WordForm]:
+        """The third class of short forms (WF.57): the long forms of the function words beyond
+        the two-phoneme class."""
+        return [w for w in self.short_forms if len(w.phones) == 4]
 
     def affixes_at(self, position: str) -> list[Any]:
         return [a for a in self.affixes if a.position == position]
@@ -317,6 +325,7 @@ class Bank:
         ``short_forms`` of each shape class, and the first affixes of each position."""
         two = self.two_phoneme()[: config.short_forms]
         three = self.three_phoneme()[: config.short_forms]
+        four = self.four_phoneme()[: config.short_forms]
         affixes = self.affixes_at("suffix")[: config.suffixes]
         affixes += self.affixes_at("prefix")[: config.prefixes]
         return Bank(
@@ -325,7 +334,7 @@ class Bank:
             self.seed,
             self.settings,
             self.words[: config.count],
-            two + three,
+            two + three + four,
             affixes,
             self.derived,
             self.summary,
@@ -342,10 +351,14 @@ class Bank:
         enough_three = len(self.three_phoneme()) >= config.short_forms or made.get(
             "three_phoneme_exhausted"
         )
+        enough_four = len(self.four_phoneme()) >= config.short_forms or made.get(
+            "four_phoneme_exhausted"
+        )
         return bool(
             self.count >= config.count
             and enough_two
             and enough_three
+            and enough_four
             and len(self.affixes_at("suffix")) >= config.suffixes
             and len(self.affixes_at("prefix")) >= config.prefixes
         )
@@ -589,24 +602,32 @@ def _generate_short_forms(
     per_class: int,
 ) -> tuple[list[WordForm], dict[str, Any]]:
     """The short forms: up to ``per_class`` two-phoneme forms (the shapes CV, VC, and V, by
-    their weights) from the stream ``bank:short_forms_2``, and up to ``per_class`` three-phoneme
-    forms (CVC) from ``bank:short_forms_3``, every one at least ``min_distance`` from every
-    short form of its class before it, drawn as a run's function words were drawn before the
-    bank. Since the pairs of Jon's ruling WF.53 (bank version 2) every three-phoneme form is
-    also at least ``min_distance`` from every two-phoneme form the rules allow, the whole class
-    and not only the first ``per_class``, so that any short form and any long form of the bank
-    are apart, whatever a configuration's ``bank.short_forms``. Each class has its own stream
-    and its own distance check, so that each list is a prefix of the list of a larger
-    ``per_class``. A class whose rules leave no more form ends early, and the report says so."""
+    their weights) from the stream ``bank:short_forms_2``, up to ``per_class`` three-phoneme
+    forms (CVC) from ``bank:short_forms_3``, and, since Jon's ruling WF.57 (bank version 3), up
+    to ``per_class`` four-phoneme forms (CVCC and CCVC, by the weights of
+    ``closed_class.function_words.shapes`` where it weights a four-sound shape, else
+    ``DEFAULT_LONG_SHAPES``) from ``bank:short_forms_4``, every one at least ``min_distance``
+    from every short form of its class before it, drawn as a run's function words were drawn
+    before the bank. Since the pairs of Jon's ruling WF.53 (bank version 2) every three-phoneme
+    form, and every four-phoneme form, is also at least ``min_distance`` from every two-phoneme
+    form the rules allow, the whole class and not only the first ``per_class``, so that any
+    two-phoneme short form and any long form of the bank are apart, whatever a configuration's
+    ``bank.short_forms``; the three-phoneme class is not complete, so a four-phoneme form is
+    kept apart from the three-phoneme forms by the run, which keeps every pair of function
+    words apart from every other, and not by the bank, so that each class stays a prefix of the
+    class of a larger ``per_class``. Each class has its own stream and its own distance check.
+    A class whose rules leave no more form ends early, and the report says so."""
     from semantic_world.wordforms.closed_class import (
         _add_statistics,
         _draw,
         _draw_shape,
         function_candidates,
+        function_shape_weights,
     )
 
+    weights = function_shape_weights(shapes)
     pools: dict[str, list[tuple[Syllable, float]]] = {}
-    for shape in shapes.function_shapes:
+    for shape in weights:
         possible = function_candidates(english, shape)
         legal = [(s, w) for s, w in possible if english.phonotactic(s.phones)]
         pools[shape] = [(s, w) for s, w in legal if not english.is_common_pronunciation(s.phones)]
@@ -617,13 +638,13 @@ def _generate_short_forms(
         ``min_distance`` from ``apart_from`` and from the forms of the class before it."""
         rng = bank_stream(seed, f"short_forms_{length}")
         accepted = list(apart_from)
-        allowed = {s for s in shapes.function_shapes if len(s) == length}
+        allowed = {s for s in weights if len(s) == length}
         syllables: list[tuple[str, Syllable]] = []
         while limit is None or len(syllables) < limit:
             used_up: set[str] = set()
             syllable = None
             while True:
-                shape = _draw_shape(rng, shapes.function_shapes, used_up, allowed)
+                shape = _draw_shape(rng, weights, used_up, allowed)
                 if shape is None:
                     break
                 live = [
@@ -644,11 +665,13 @@ def _generate_short_forms(
 
     # the whole two-phoneme class, so that the three-phoneme forms are apart from all of it
     two_all = draw_class(2, None, [])
-    three = draw_class(3, per_class, [strip_stress(s.phones) for _, s in two_all])
+    apart = [strip_stress(s.phones) for _, s in two_all]
+    three = draw_class(3, per_class, apart)
+    four = draw_class(4, per_class, apart)
     two = two_all[:per_class]
     forms: list[WordForm] = []
     spellings: set[str] = set()
-    for name, made in (("two_phoneme", two), ("three_phoneme", three)):
+    for name, made in (("two_phoneme", two), ("three_phoneme", three), ("four_phoneme", four)):
         for shape, syllable in made:
             report["shapes"][shape] = report["shapes"].get(shape, 0) + 1
             form = WordForm(
@@ -744,6 +767,7 @@ def ensure_bank(config: Config, english: English | None = None, progress=None) -
                 config.bank.short_forms,
                 len(existing.two_phoneme()),
                 len(existing.three_phoneme()),
+                len(existing.four_phoneme()),
             ),
             suffixes=max(config.bank.suffixes, len(existing.affixes_at("suffix"))),
             prefixes=max(config.bank.prefixes, len(existing.affixes_at("prefix"))),
@@ -764,6 +788,7 @@ def _check_prefix(existing: Bank, bank: Bank) -> None:
         ("content forms", existing.words, bank.words),
         ("two-phoneme short forms", existing.two_phoneme(), bank.two_phoneme()),
         ("three-phoneme short forms", existing.three_phoneme(), bank.three_phoneme()),
+        ("four-phoneme short forms", existing.four_phoneme(), bank.four_phoneme()),
         ("suffixes", existing.affixes_at("suffix"), bank.affixes_at("suffix")),
         ("prefixes", existing.affixes_at("prefix"), bank.affixes_at("prefix")),
     )

@@ -75,11 +75,13 @@ def test_formal_rendering(tiny_world) -> None:
     # fluent and one for SAME on it, two place nouns, four place adjectives, two place pole
     # adjectives, two place verbs, and one place patient capacity) stand before the function
     # words, and so do the generic noun for places (stage c5a) and, after it, the two
-    # prepositions of the pair fluents that no literal reads as a pair (stage c5b, WM.75), so
-    # "the" is the 62nd lexeme (the 60th in stage c5a, the 59th in stage c4b, the 46th in stage
-    # b3b, the 42nd in b3a)
-    assert formal([the, noun, verb]) == "the/LEXEME.62 CATEGORY.1.1/LEXEME.2 EVENTTYPE1.2/LEXEME.28"
-    assert formal_word(lexicon.function_word("no")) == "no/LEXEME.66"
+    # prepositions of the pair fluents that no literal reads as a pair (stage c5b, WM.75), and
+    # the nine phase (d) lexemes of stage d8a (three computed facts, two backward words, the
+    # adjacency preposition, two part property adjectives, and one arrangement noun) follow
+    # those, so "the" is the 71st lexeme (the 62nd in stage c5b, the 60th in stage
+    # c5a, the 59th in stage c4b, the 46th in stage b3b, the 42nd in b3a)
+    assert formal([the, noun, verb]) == "the/LEXEME.71 CATEGORY.1.1/LEXEME.2 EVENTTYPE1.2/LEXEME.28"
+    assert formal_word(lexicon.function_word("no")) == "no/LEXEME.75"
     assert formal([]) == ""
     for lexeme in lexicon.lexemes:
         gloss, label = formal_word(lexeme).split("/")

@@ -1054,6 +1054,12 @@ class Planner:
             rules = list(
                 dict.fromkeys(facts.rule_statements(topic) + facts.rule_statements_reading(topic))
             )
+        elif place_kind:
+            # a document about a place feature holds the rule statements about places (stage
+            # d8a, WM.78): the terms that make the feature true, and those it is a literal of
+            rules = list(
+                dict.fromkeys(facts.rule_statements(topic) + facts.rule_statements_reading(topic))
+            )
         if is_verb or is_place_verb or topic_kind == CAN:
             causal = list(facts.causal_statements(event_type=topic))
         categories = facts.categories
@@ -1403,18 +1409,22 @@ class Planner:
         polarity: bool,
         scene: History,
         step: int,
-    ) -> Proposition:
-        proposition = self.truth.grounded(
-            Proposition(
-                level,
-                subject,
-                predicate,
-                polarity,
-                scene=scene.label,
-                time=time_label(step),
-                tense=self._tense,
-            )
+    ) -> Proposition | None:
+        candidate = Proposition(
+            level,
+            subject,
+            predicate,
+            polarity,
+            scene=scene.label,
+            time=time_label(step),
+            tense=self._tense,
         )
+        if self.truth.empty(candidate):
+            # an empty truth (stage d8a, WM.92): a state of a fluent whose other value can never
+            # hold, or a blocked event type that no binding can ever perform; the document says
+            # nothing in its place, and the statistics count it
+            return None
+        proposition = self.truth.grounded(candidate)
         if proposition is None:
             raise CorpusError(f"a {level} sentence about {scene.label} at step {step} is not true")
         return proposition
@@ -1482,6 +1492,8 @@ class Planner:
             return None
         predicate = pool[int(facts_rng.integers(len(pool)))]
         proposition = self._timed(STATE, participant, predicate, polarity, scene, step)
+        if proposition is None:
+            return None
         return _Item(INITIAL_STATE, proposition, self._timed_plan(rng, proposition, mentions))
 
     def _result(
@@ -1547,6 +1559,8 @@ class Planner:
             return None
         entity, predicate, value = candidates[int(facts_rng.integers(len(candidates)))]
         proposition = self._timed(CHANGE, entity, predicate, value, scene, step)
+        if proposition is None:
+            return None
         return _Item(RESULT, proposition, self._timed_plan(rng, proposition, mentions))
 
     def _blocked(
@@ -1615,6 +1629,8 @@ class Planner:
         proposition = self._timed(
             ABLE_NOW, agent, Predicate(kind, label, patient), not negative, scene, step
         )
+        if proposition is None:
+            return None
         return _Item(BLOCKED, proposition, self._timed_plan(rng, proposition, mentions))
 
     def _comparative(

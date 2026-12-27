@@ -33,6 +33,7 @@ from semantic_world.wordforms.bank import (
     generate_bank,
     load_bank,
 )
+from semantic_world.wordforms.closed_class import shape_of
 from semantic_world.wordforms.config import BankConfig, ConfigError, parse_config, real_word_slot
 from semantic_world.wordforms.english import strip_stress, syllabify
 from semantic_world.wordforms.generate import GenerationError, _Sampler, draw_pseudoword
@@ -112,6 +113,9 @@ def test_the_bank_is_prefix_stable(tmp_path, english, wordforms):
     assert [w.real_word for w in small.words] == [w.real_word for w in large.words[:40]]
     assert [w.arpabet for w in small.two_phoneme()] == [w.arpabet for w in large.two_phoneme()][:5]
     assert [w.arpabet for w in small.three_phoneme()] == [w.arpabet for w in large.three_phoneme()][
+        :5
+    ]
+    assert [w.arpabet for w in small.four_phoneme()] == [w.arpabet for w in large.four_phoneme()][
         :5
     ]
     assert [a.arpabet for a in small.affixes_at("suffix")] == [
@@ -259,11 +263,16 @@ def test_the_banks_forms_follow_the_sound_rules_within_their_margins(tmp_path, e
     stripped = [w.stripped for w in bank.words]
     assert len(set(stripped)) == len(stripped)
     for word in bank.short_forms:
-        assert len(word.phones) in (2, 3) and english.phonotactic(word.phones)
+        assert len(word.phones) in (2, 3, 4) and english.phonotactic(word.phones)
         assert not english.is_common_pronunciation(word.phones)
-    two, three = bank.two_phoneme(), bank.three_phoneme()
-    assert [w.label for w in two + three] == [w.label for w in bank.short_forms]
+    two, three, four = bank.two_phoneme(), bank.three_phoneme(), bank.four_phoneme()
+    assert [w.label for w in two + three + four] == [w.label for w in bank.short_forms]
     assert bank.summary["short_forms"]["two_phoneme"] == len(two)
+    assert bank.summary["short_forms"]["four_phoneme"] == len(four) > 0
+    # the four-phoneme forms (stage d8a, WF.57) are CVCC or CCVC, apart from every two-phoneme
+    # form of the bank; the three-phoneme forms are kept apart from them by the run, not the bank
+    assert all(shape_of(w.phones) in ("CVCC", "CCVC") for w in four)
+    assert not {w.stripped for w in four} & {w.stripped for w in two}
     for affix in bank.affixes:
         assert affix.position == "suffix" and affix.shape in ("C", "VC", "V")
     assert len({a.phones for a in bank.affixes}) == len(bank.affixes)

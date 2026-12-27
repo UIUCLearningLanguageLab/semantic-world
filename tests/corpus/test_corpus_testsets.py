@@ -42,6 +42,7 @@ from semantic_world.corpus.testsets import (
     changes_for,
     falsify,
 )
+from semantic_world.corpus.world import SOMEPLACE
 
 WORLDS = (
     "tiny",
@@ -275,7 +276,8 @@ def test_rule_statements_have_false_versions(cases) -> None:
         assert falsify(facts, statement, SUBJECT, rng) is None
         swapped = falsify(facts, statement, PREDICATE, rng)
         assert swapped is not None and swapped.subject == statement.subject
-        assert swapped.subject.category == THING and swapped.rule is None
+        # the generic noun of things, or (stage d8a, WM.78) of places
+        assert swapped.subject.category in (THING, SOMEPLACE) and swapped.rule is None
         assert oracle.truth(swapped.to_json()) is False
         denied = falsify(facts, statement, QUANTIFIER, rng)
         assert denied is not None and denied.quantifier == NEC_NO  # the only statable false one

@@ -405,6 +405,7 @@ def test_the_statistics_count_what_the_documents_hold(runs, tmp_path, name) -> N
         "propositions",
         "lexicon",
         "rule_statements",
+        "vacuous",
         "cooccurrence",
         "test_sets",
         "lexeme_frequencies",

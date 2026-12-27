@@ -44,7 +44,14 @@ from semantic_world.corpus.grammar import (
     them,
 )
 from semantic_world.corpus.interpret import interpret
-from semantic_world.corpus.lexicon import FUNCTION_WORDS, GENERIC, NOUN, PREPOSITION, THEM_WORD
+from semantic_world.corpus.lexicon import (
+    FUNCTION_WORDS,
+    GENERIC,
+    NOUN,
+    PHASE_D_TYPES,
+    PREPOSITION,
+    THEM_WORD,
+)
 from semantic_world.corpus.logical import logical_form, with_cut
 from semantic_world.corpus.mentions import Mentions, plan_for
 from semantic_world.corpus.planner import (
@@ -184,12 +191,16 @@ def test_them_and_someplace_are_the_new_words(runs, tmp_path) -> None:
     assert last.pos == NOUN and last.content
     assert last.label == f"LEXEME.{position + 1}"
     assert lexicon.is_named("SOMEPLACE")
-    # after it come the prepositions of WM.75 alone, in label order
+    # after it come the prepositions of WM.75, in label order, and then (stage d8a) the phase
+    # (d) lexemes alone
     world = corpus.planner.world
     read = world.pair_fluents_read()
-    later = [x.concept for x in content[position + 1 :]]
-    assert later == [f for f in world.pair_fluents_used() if f not in read]
-    assert all(x.pos == PREPOSITION for x in content[position + 1 :])
+    expected = [f for f in world.pair_fluents_used() if f not in read]
+    later = content[position + 1 : position + 1 + len(expected)]
+    assert [x.concept for x in later] == expected
+    assert all(x.pos == PREPOSITION for x in later)
+    rest = content[position + 1 + len(expected) :]
+    assert rest and all(lexicon.concept(x.concept).type in PHASE_D_TYPES for x in rest)
     request = wordform_request(corpus)
     assert THEM_WORD in request["function_words"]
     assert request["lexemes"][position] == {

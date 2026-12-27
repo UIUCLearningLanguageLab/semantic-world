@@ -26,6 +26,7 @@ import re
 import numpy as np
 import pytest
 
+from semantic_world.corpus.lexicon import PHASE_D_TYPES
 from semantic_world.world.computed import ADJACENT
 from semantic_world.world.history import replay
 from semantic_world.world.runtime import relation_matrix
@@ -59,9 +60,15 @@ def test_no_sentence_or_item_names_a_new_symbol(cases, runs, name) -> None:
     corpus = runs(name)
     new = _new_symbols(case.world.result.definition)
     assert new, "the test needs a world with symbols of the new kinds"
-    lexemes = {x.concept for x in corpus.planner.lexicon.lexemes}
-    assert not lexemes & new, lexemes & new
-    assert not any(NEW_LABELS.search(x.concept) for x in corpus.planner.lexicon.lexemes)
+    # since stage d8a the lexicon has words for some of the new symbols (the computed facts
+    # with a pair reading, the adjacency relation, the part properties, the arrangement facts),
+    # and no sentence or item uses them until stage d8b
+    lexicon = corpus.planner.lexicon
+    old_lexemes = {
+        x.concept for x in lexicon.lexemes if lexicon.concept(x.concept).type not in PHASE_D_TYPES
+    }
+    assert not old_lexemes & new, old_lexemes & new
+    assert not any(NEW_LABELS.search(concept) for concept in old_lexemes)
     for document in corpus.documents:
         text = json.dumps(document.to_json())
         assert not NEW_LABELS.search(text), (document.label, NEW_LABELS.search(text))

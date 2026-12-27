@@ -48,6 +48,7 @@ from semantic_world.corpus.propositions import (
     Predicate,
     Proposition,
 )
+from semantic_world.corpus.world import SOMEPLACE
 
 WORLDS = ("tiny", pytest.param("default", marks=pytest.mark.slow), "deep", "still")
 EXTENSIONAL = {"quantifiers": {"universal_words": "extensional"}}
@@ -418,7 +419,8 @@ def test_rule_statements_are_nec_all(cases, name) -> None:
     for statement in statements:
         form = statement.to_json()
         assert statement.quantifier == NEC_ALL and statement.polarity
-        assert statement.level == CLASS and statement.subject.category == THING
+        # about entities, or (stage d8a, WM.78) about places
+        assert statement.level == CLASS and statement.subject.category in (THING, SOMEPLACE)
         # true as a law, by the engine and by the independent recomputation
         assert oracle.truth(form) is True, form
         assert statement.grounding["fixed"] is True and statement.grounding["test"] == EXACT
@@ -440,7 +442,8 @@ def test_rule_statements_are_the_terms_of_the_minimal_dnf(cases, name) -> None:
     # skipped, once.
     case = cases(name)
     facts = case.facts()
-    statements = {s.rule: s for s in facts.rule_statements()}
+    # the rule statements about places (stage d8a) are tested in test_corpus_stage_d8a
+    statements = {s.rule: s for s in facts.rule_statements() if s.subject.category == THING}
     rules = yaml.safe_load((case.folder / "taxonomy" / "rules.yaml").read_text(encoding="utf-8"))
     rules = [(r["output"], r["inputs"], r["truth_table"]) for r in rules]
     rules += one_place_requirements(case.folder)
@@ -474,7 +477,9 @@ def test_rule_statements_are_the_terms_of_the_minimal_dnf(cases, name) -> None:
                     continue
             assert key not in statements
     assert not statements
-    report = facts.rule_report
+    report = dict(facts.rule_report)
+    places = report.pop("places", None)
+    assert (places is not None) == (case.world.place_rule_count > 0)
     assert report == {
         "rules": len(rules),
         "terms": terms,
@@ -501,12 +506,17 @@ def test_the_rule_report_of_the_default_world(cases) -> None:
         len(world.features[IS]) + len(world.features[HAS]) + len(world.part_properties)
     ) - len(world.free)
     assert report["rules"] == determined + len(world.unary)
-    assert report["stated"] == len(statements) > 0
+    # the statements of the entities' rules, and (stage d8a, WM.78) of the places' rules, which
+    # the report counts apart
+    places = report["places"]
+    assert report["stated"] + places["stated"] == len(statements) > 0
     assert report["stated"] + sum(report["skipped"].values()) == report["terms"]
-    assert set(report["skipped"]) == set(SKIP_REASONS)
+    assert places["stated"] + sum(places["skipped"].values()) == places["terms"]
+    assert places["rules"] == world.place_rule_count > 0 and places["stated"] > 0
+    assert set(report["skipped"]) == set(places["skipped"]) == set(SKIP_REASONS)
     assert report["skipped"][SKIP_THRESHOLD] > 0 and report["skipped"][SKIP_NO_INSTANCE] > 0
     for reason in (SKIP_MAX_LITERALS, SKIP_NO_WORD, SKIP_UNCONFIRMED):
-        assert report["skipped"][reason] == 0
+        assert report["skipped"][reason] == 0 and places["skipped"][reason] == 0
 
 
 @pytest.mark.slow
@@ -575,7 +585,7 @@ def test_a_drawn_rule_statement_is_always_nec_all(cases) -> None:
     for statement in drawn[:200]:
         assert oracle.truth(statement.to_json()) is True
         assert statement.rule is not None and statement.polarity
-        assert statement.subject.category == THING
+        assert statement.subject.category in (THING, SOMEPLACE)  # a place rule's (stage d8a)
     assert len({p.rule for p in drawn}) == len(facts.rule_statements())  # every one is drawn
     # a pool limits the draw: the sufficient conditions of one feature
     feature = facts.rule_statements()[0].predicate.label

@@ -34,11 +34,13 @@ from corpus_support import REPO, Case
 from semantic_world.corpus import interpret, parse_propositional, proposition_of
 from semantic_world.corpus.generate import generate
 from semantic_world.corpus.grammar import INSTANCE_NP, NounPhrase
+from semantic_world.corpus.lexicon import PHASE_D_TYPES
 from semantic_world.corpus.planner import (
     CAUSAL,
     PARTICIPANTS,
     PROFILE_SECTION,
     RELATION,
+    RULE,
     Planner,
 )
 from semantic_world.corpus.propositions import (
@@ -76,6 +78,7 @@ from semantic_world.corpus.testsets import (
     SUBJECT,
     false_items,
 )
+from semantic_world.corpus.world import SOMEPLACE
 
 WORLDS = ("tiny", pytest.param("default", marks=pytest.mark.slow))
 HAND_WORLDS = ("tiny_pairs", "tiny_place_chain")
@@ -475,8 +478,14 @@ def test_documents_about_places_and_pair_fluents(cases, runs, name) -> None:
                 if proposition.quantifier in NEC_QUANTIFIERS:
                     kinds["nec"] += 1
             elif place_feature:
-                # which categories of places have the feature, and which lack it
-                assert truth.is_place_term(subject) and predicate.label == topic
+                # which categories of places have the feature, and which lack it; and (stage
+                # d8a, WM.78) the rule statements about places that read the topic
+                assert truth.is_place_term(subject)
+                if proposition.rule is not None:
+                    assert subject.category == SOMEPLACE and sentence.section == RULE
+                    assert topic in {predicate.label, *(lit.feature for lit in subject.restriction)}
+                else:
+                    assert predicate.label == topic
             elif place_verb:
                 if proposition.causal:
                     assert subject.event_type == topic and sentence.section == CAUSAL
@@ -747,9 +756,14 @@ def test_every_used_pair_fluent_has_a_preposition(worlds, name) -> None:
     assert all(not lexicon.is_named(f) for f in pair_fluents if f not in used)
     later = [f for f in pair_fluents if f in used and f not in read_as_pair]
     content = [x.concept for x in lexicon.content_lexemes]
-    assert content[len(content) - len(later) :] == later
+    # after the generic noun for places, before the phase (d) concepts (stage d8a)
+    end = next(
+        (i for i, c in enumerate(content) if lexicon.concept(c).type in PHASE_D_TYPES),
+        len(content),
+    )
+    assert content[end - len(later) : end] == later
     if case.world.place_categories:
-        assert content[len(content) - len(later) - 1] == "SOMEPLACE"
+        assert content[end - len(later) - 1] == "SOMEPLACE"
     # every content lexeme before them keeps the label its position gives it
     for position, lexeme in enumerate(lexicon.content_lexemes, start=1):
         assert lexeme.label == f"LEXEME.{position}"

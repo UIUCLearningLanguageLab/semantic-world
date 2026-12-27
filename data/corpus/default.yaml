@@ -14,7 +14,7 @@ world: {config: data/world/default.yaml, seed: 1}
 
 lexicon:
   # the proportion of concepts of each type that get a word (state: the Boolean fluents, whose words are state adjectives; numeric: the numeric fluents, each with two absolute adjectives, named together; since stage c4b: pair and same, the prepositions of the pair fluents and the SAME literals that some precondition or condition reads; place_category, place_is, place_has, place_scalar, place_event, and place_patient_projection, the places' nouns, adjectives, part nouns, pole adjectives, transitive verbs, and patient-capacity adjectives)
-  named_proportion: {category: 1.0, property: 1.0, part: 1.0, state: 1.0, event_unary: 1.0, event: 1.0, event_category: 1.0, patient_projection: 0.25, scalar: 1.0, numeric: 1.0, pair: 1.0, same: 1.0, place_category: 1.0, place_is: 1.0, place_has: 1.0, place_scalar: 1.0, place_event: 1.0, place_patient_projection: 0.25}
+  named_proportion: {category: 1.0, property: 1.0, part: 1.0, state: 1.0, event_unary: 1.0, event: 1.0, event_category: 1.0, patient_projection: 0.25, scalar: 1.0, numeric: 1.0, pair: 1.0, same: 1.0, place_category: 1.0, place_is: 1.0, place_has: 1.0, place_scalar: 1.0, place_event: 1.0, place_patient_projection: 0.25, computed: 1.0, backward: 1.0, place_relation: 1.0, part_property: 1.0, arrangement: 1.0}
   synonym_rate: 0.0              # the probability that a content concept gets a second lexeme
   homonym_rate: 0.0              # the probability that a content lexeme shares its word form
   homonym_same_pos: 0.5          # the share of homonym pairs within one part of speech
@@ -43,7 +43,8 @@ propositions:
   negation_rate: {class: 0.1, instance: 0.1, state: 0.1, able_now: 0.8}   # state: initial-state sentences; able_now: blocked sentences ("could not" rather than "could")
   rule_statement_rate: 0.3       # share of feature-topic sentences that state rules
   causal_statement_rate: 0.5     # share of sentences of a feature document about an event type or a fluent that are causal statements
-  rule_statements: {max_literals: null}   # a number skips the rule terms with more literals; null: no cap
+  rule_statements: {max_literals: null, places: true}   # a number skips the rule terms with more literals; null: no cap; places: the rules of the determined place features stated with the generic noun for places (stage d8a, WM.78)
+  vacuous: skip                  # skip | state: whether a sentence or a test item whose truth follows from the world's reachability analysis alone is left out (stage d8a, WM.92)
   restriction_rate: 0.1          # the probability that a class-level subject takes a restriction ("red penguins")
   events: {tense: past}          # the tense of every event (past or present)
 
@@ -54,6 +55,7 @@ quantifiers:
   some: {exclude_all: true}
   bare_plural: {expresses: [most]}   # the quantifiers a bare plural can express (nec_all, all, most, some); membership and rule statements may always use it, for nec_all
   generic_rate: 0.5              # share of class-level sentences that use a bare plural when it can express their quantifier
+  numbers: {enabled: true}       # the number and count words, one to the largest typical count of a part, at_least, at_most, and only (stage d8a, WM.90); their grammar comes with stage d8b
   weights: {nec_all: 1.0, all: 1.0, most: 1.0, some: 1.0, none: 1.0, nec_none: 1.0}   # how often a document states the facts of each quantifier (none: "no", nec_none: "nec_no"); equal weights change nothing
 
 scene:
