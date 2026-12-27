@@ -643,7 +643,9 @@ def test_with_shuffle_0_encyclopedic_documents_follow_the_template(corpora) -> N
                 # places as its patient
                 assert kind in (VERB, PLACE_EVENT)
             elif sentence.section == RULE:
-                assert proposition.rule is not None and proposition.subject.category == "THING"
+                # a rule about things, or (stage d8a, WM.78) about places
+                assert proposition.rule is not None
+                assert proposition.subject.category in ("THING", "SOMEPLACE")
             elif sentence.section == CONTRAST:
                 assert index > 0 and document.sentences[index - 1].section != CONTRAST
             elif sentence.section == CAUSAL:

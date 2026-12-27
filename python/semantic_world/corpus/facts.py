@@ -134,7 +134,15 @@ from semantic_world.corpus.propositions import (
     pair_fluent_of_label,
     pole_dimension,
 )
-from semantic_world.corpus.world import ENTITY, EVERYPLACE, PROPERTY_PREFIX, THING, World
+from semantic_world.corpus.world import (
+    ENTITY,
+    EVERYPLACE,
+    PROPERTY_PREFIX,
+    SOMEPLACE,
+    THING,
+    RuleTerm,
+    World,
+)
 from semantic_world.world.runtime import RANGE
 from semantic_world.world.sorts import PLACE_SORT
 
@@ -235,7 +243,9 @@ class Facts:
             f for f in self.pair_prepositions if not world.is_location_fluent(f)
         )
         self.state_pair_prepositions = tuple(
-            f for f in self.entity_pair_prepositions if self.truth.can_hold(f)
+            f
+            for f in self.entity_pair_prepositions
+            if self.truth.can_hold(f) or not self.truth.skips_vacuous
         )
         """The pair fluents between entities with a preposition that a pair state can be about
         (Jon's ruling 3 of WM.76): those of which a pair can ever hold. Of a pair fluent with no
@@ -774,46 +784,77 @@ class Facts:
         )
 
     def _build_rule_statements(self) -> tuple[Proposition, ...]:
-        cap = self.config.propositions.rule_max_literals
-        skipped = dict.fromkeys(SKIP_REASONS, 0)
-        statements: list[Proposition] = []
+        """The rule statements of the entities' rules, with ``THING``, and (stage d8a, Jon's
+        ruling WM.78, under ``propositions.rule_statements.places``) those of the place
+        taxonomy's rules, with the generic noun for places, ``SOMEPLACE``: "places that are dry
+        and not cold are sandy". Each term of a rule's minimal DNF is one statement, a
+        sufficient condition for the determined feature, ``nec_all``; the report counts the
+        terms skipped by reason, for the entities' rules and for the places' apart."""
         terms = self.world.rule_terms()
-        for term in terms:
-            if term.threshold:
-                skipped[SKIP_THRESHOLD] += 1
-                continue
-            literals = tuple(Literal(label, value) for label, value in term.literals)
-            if cap is not None and len(literals) > cap:
-                skipped[SKIP_MAX_LITERALS] += 1
-                continue
-            statement = Proposition(
-                CLASS,
-                CategoryTerm(THING, literals),
-                Predicate(term.kind, term.output),
-                True,
-                NEC_ALL,
-                rule=(term.output, term.number),
-            )
-            if not self.expressible(statement):
-                skipped[SKIP_NO_WORD] += 1
-                continue
-            if len(self.truth.members(statement.subject)) == 0:
-                skipped[SKIP_NO_INSTANCE] += 1
-                continue
-            grounded = self.truth.grounded(statement)
-            if grounded is None:
-                # The term is a sufficient condition, so the statement is true. The truth
-                # test fails to confirm it only when the cone is too large to enumerate.
-                skipped[SKIP_UNCONFIRMED] += 1
-                continue
-            statements.append(grounded)
+        skipped = dict.fromkeys(SKIP_REASONS, 0)
+        statements = [
+            statement
+            for term in terms
+            if (statement := self._rule_statement(term, THING, skipped)) is not None
+        ]
         self.rule_report = {
             "rules": self.world.rule_count,
             "terms": len(terms),
             "stated": len(statements),
             "skipped": skipped,
         }
+        if self.config.propositions.place_rule_statements and self.world.place_rule_count:
+            place_terms = self.world.place_rule_terms()
+            place_skipped = dict.fromkeys(SKIP_REASONS, 0)
+            place_statements = [
+                statement
+                for term in place_terms
+                if (statement := self._rule_statement(term, SOMEPLACE, place_skipped)) is not None
+            ]
+            self.rule_report["places"] = {
+                "rules": self.world.place_rule_count,
+                "terms": len(place_terms),
+                "stated": len(place_statements),
+                "skipped": place_skipped,
+            }
+            statements += place_statements
         return tuple(statements)
+
+    def _rule_statement(
+        self, term: RuleTerm, head: str, skipped: dict[str, int]
+    ) -> Proposition | None:
+        """The rule statement of one term of a rule's minimal DNF, with ``head`` (``THING`` or
+        ``SOMEPLACE``) as its subject's generic noun, or None when the term is skipped, with the
+        reason counted in ``skipped``."""
+        cap = self.config.propositions.rule_max_literals
+        if term.threshold:
+            skipped[SKIP_THRESHOLD] += 1
+            return None
+        literals = tuple(Literal(label, value) for label, value in term.literals)
+        if cap is not None and len(literals) > cap:
+            skipped[SKIP_MAX_LITERALS] += 1
+            return None
+        statement = Proposition(
+            CLASS,
+            CategoryTerm(head, literals),
+            Predicate(term.kind, term.output),
+            True,
+            NEC_ALL,
+            rule=(term.output, term.number),
+        )
+        if not self.expressible(statement):
+            skipped[SKIP_NO_WORD] += 1
+            return None
+        if len(self.truth.members(statement.subject)) == 0:
+            skipped[SKIP_NO_INSTANCE] += 1
+            return None
+        grounded = self.truth.grounded(statement)
+        if grounded is None:
+            # The term is a sufficient condition, so the statement is true. The truth test
+            # fails to confirm it only when the cone is too large to enumerate.
+            skipped[SKIP_UNCONFIRMED] += 1
+            return None
+        return grounded
 
     # Causal statements -----------------------------------------------------------------------
 
@@ -1108,10 +1149,9 @@ class Facts:
                 symmetry = self.world.pair_fluent_info[fluent].symmetry
                 if symmetry not in PROFILE_FORMS:
                     continue
-                if not self.truth.can_hold(fluent):
-                    # a pair fluent that can never hold makes its statement true of no pair:
-                    # it teaches nothing, and is left out (Jon's ruling 2 of WM.75)
-                    continue
+                # a pair fluent that can never hold makes its statement true of no pair: it
+                # teaches nothing, and is left out (Jon's ruling 2 of WM.75) by the general
+                # rule against empty statements (stage d8a, WM.92), in ``Truth.grounded``
                 candidate = Proposition(
                     CLASS,
                     PairTerm(fluent),

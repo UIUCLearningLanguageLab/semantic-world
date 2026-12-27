@@ -56,6 +56,11 @@ CONCEPT_TYPES = (
     "place_scalar",
     "place_event",
     "place_patient_projection",
+    "computed",
+    "backward",
+    "place_relation",
+    "part_property",
+    "arrangement",
 )
 """The concept types whose share of named concepts is a parameter. ``numeric`` (stage b3b) is
 the two absolute adjectives of a numeric fluent (``NUMFL.1.HIGH`` and ``NUMFL.1.LOW``), named
@@ -64,7 +69,14 @@ together as the two poles of a scalar are. The last eight are phase (c)'s (stage
 ``SAME`` literals that some precondition or condition reads, the nouns of the categories of
 places, the adjectives and part nouns of the place properties and parts, the two pole adjectives
 of each place scalar (named together), the transitive verbs of the place event types, and the
-adjectives of the place patient capacities (a quarter by default, as for entities)."""
+adjectives of the place patient capacities (a quarter by default, as for entities). The last
+five are phase (d)'s (stage d8a, ``docs/specs/WORLD_PHASE_D.md``, "Lexicon"): the prepositions
+of the computed facts with a pair reading that some literal reads
+(``PARTNERS.PAIRFL.5.PLACERELATION.ADJACENT``, ``VIA``, ``VIAOF``, ``CHAIN``), the backward
+words of the pair fluents with a preposition that are not symmetric (``PAIRFL.3.BACKWARD``),
+the preposition of the adjacency relation between places (``PLACERELATION.ADJACENT``), the
+adjectives of the shared part properties (``PARTPROPERTY.2``), and the nouns of the arrangement
+facts (``BOOLFL.9.NOUN``)."""
 NAMED_PROPORTION_DEFAULTS = {
     **dict.fromkeys(CONCEPT_TYPES, 1.0),
     "patient_projection": 0.25,
@@ -82,6 +94,9 @@ NEGATION_LEVELS = ("class", "instance", "state", "able_now")
 """The keys of ``propositions.negation_rate``: the class level, the instance level, the state
 sentences of narratives (initial states), and the blocked sentences (``ABLE_NOW``)."""
 NEGATION_DEFAULTS = {"class": 0.1, "instance": 0.1, "state": 0.1, "able_now": 0.8}
+VACUOUS = ("skip", "state")
+"""``propositions.vacuous`` (stage d8a, WM.92): ``skip`` makes no sentence and no test item whose
+truth follows from the world's reachability analysis alone; ``state`` lets a study state them."""
 CAN_WORDS = ("shared", "distinct")
 """``lexicon.can_words``: with ``shared``, "can" expresses both ``ABLE`` and ``ABLE_NOW``; with
 ``distinct``, ``ABLE_NOW`` gets a function word of its own (``can_now``)."""
@@ -298,6 +313,12 @@ class PropositionsConfig:
     rule_max_literals: int | None
     """The most literals in the term of a rule statement; a longer term is skipped and counted.
     None: no cap."""
+    place_rule_statements: bool
+    """Whether the rules of the determined place features are stated as rule statements, with
+    the generic noun for places (``propositions.rule_statements.places``, stage d8a, WM.78)."""
+    vacuous: str
+    """``skip`` or ``state`` (stage d8a, WM.92): whether a sentence or a test item whose truth
+    follows from the reachability analysis alone is skipped, or stated."""
     restriction_rate: float
     """The probability that the subject of a class-level fact in an encyclopedic document takes
     a restriction ("red penguins")."""
@@ -310,9 +331,13 @@ class PropositionsConfig:
             "negation_rate": dict(self.negation_rate),
             "rule_statement_rate": self.rule_statement_rate,
             "causal_statement_rate": self.causal_statement_rate,
-            "rule_statements": {"max_literals": self.rule_max_literals},
+            "rule_statements": {
+                "max_literals": self.rule_max_literals,
+                "places": self.place_rule_statements,
+            },
             "restriction_rate": self.restriction_rate,
             "events": {"tense": self.event_tense},
+            "vacuous": self.vacuous,
         }
 
 
@@ -332,6 +357,11 @@ class QuantifiersConfig:
     """The quantifiers a bare plural can express. Membership and rule statements may always use
     the bare plural, for ``NEC_ALL``."""
     generic_rate: float
+    numbers_enabled: bool
+    """Whether the language has number and count words (``quantifiers.numbers.enabled``, stage
+    d8a, WM.90): ``ONE`` to the largest typical count of the world's parts, ``AT_LEAST``,
+    ``AT_MOST``, and ``ONLY``, appended at the end of the function words. Stage d8b gives them
+    their grammar."""
     weights: dict[str, float]
     """How often a document states the facts of each quantifier, by quantifier. A fact is still
     stated with its strongest true quantifier. The weights change only which facts a document
@@ -350,6 +380,7 @@ class QuantifiersConfig:
             "some": {"exclude_all": self.some_exclude_all},
             "bare_plural": {"expresses": list(self.bare_plural_expresses)},
             "generic_rate": self.generic_rate,
+            "numbers": {"enabled": self.numbers_enabled},
             "weights": {key: self.weights[q] for key, q in QUANTIFIER_WEIGHTS.items()},
         }
 
@@ -791,6 +822,7 @@ def _read_propositions(node: _Node) -> PropositionsConfig:
     max_literals = statements.get("max_literals", None, nullable=True)
     if max_literals is not None:
         statements.check_int("max_literals", max_literals, min=1)
+    places = statements.bool("places", True)
     statements.finish()
     events = node.mapping("events")
     _renamed(
@@ -806,6 +838,8 @@ def _read_propositions(node: _Node) -> PropositionsConfig:
         rule_statement_rate=node.probability("rule_statement_rate", 0.3),
         causal_statement_rate=node.probability("causal_statement_rate", 0.5),
         rule_max_literals=max_literals,
+        place_rule_statements=places,
+        vacuous=node.choice("vacuous", "skip", VACUOUS),
         restriction_rate=node.probability("restriction_rate", 0.1),
         event_tense=event_tense,
     )
@@ -847,6 +881,9 @@ def _read_quantifiers(node: _Node) -> QuantifiersConfig:
             f"{', '.join(BARE_PLURAL_QUANTIFIERS)}, found {_describe(expresses)}",
         )
     bare.finish()
+    numbers = node.mapping("numbers")
+    numbers_enabled = numbers.bool("enabled", True)
+    numbers.finish()
     weights_node = node.mapping("weights")
     for key in weights_node.data:
         if key is False or key == "no":
@@ -868,6 +905,7 @@ def _read_quantifiers(node: _Node) -> QuantifiersConfig:
         some_exclude_all=exclude_all,
         bare_plural_expresses=tuple(expresses),
         generic_rate=node.probability("generic_rate", 0.5),
+        numbers_enabled=numbers_enabled,
         weights=weights,
     )
     node.finish()

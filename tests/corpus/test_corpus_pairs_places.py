@@ -46,7 +46,7 @@ from semantic_world.corpus.grammar import (
 )
 from semantic_world.corpus.histories import scene_events
 from semantic_world.corpus.interpret import interpret
-from semantic_world.corpus.lexicon import PREPOSITION
+from semantic_world.corpus.lexicon import PHASE_D_TYPES, PREPOSITION
 from semantic_world.corpus.logical import logical_form, with_cut
 from semantic_world.corpus.planner import (
     BLOCKED,
@@ -315,7 +315,12 @@ def test_the_lexicon_names_the_pair_fluents_and_the_places(cases, runs, name) ->
     assert [c.label for c in of("pair")] == [f for f in world.pair_fluents if f in read] + later
     assert all(not lexicon.is_named(f) for f in world.pair_fluents if f not in used)
     content = [x.concept for x in lexicon.content_lexemes]
-    assert content[content.index("SOMEPLACE") + 1 :] == later
+    place_noun = content.index("SOMEPLACE")
+    assert content[place_noun + 1 : place_noun + 1 + len(later)] == later
+    # the phase (d) concepts (stage d8a) follow them
+    assert all(
+        lexicon.concept(c).type in PHASE_D_TYPES for c in content[place_noun + 1 + len(later) :]
+    )
     assert world.location_fluents[0] in read  # a move's compiled literal reads it
     assert [c.label for c in of("same")] == [f"SAME.{f}" for f in world.pair_fluents if f in same]
     assert all(c.pos == PREPOSITION for c in of("pair") + of("same"))
@@ -342,7 +347,11 @@ def test_the_lexicon_names_the_pair_fluents_and_the_places(cases, runs, name) ->
     # last content lexeme of that stage; since stage c5b the prepositions of WM.75 follow it,
     # and nothing else (tests/corpus/test_corpus_class_pairs.py)
     assert any(x.gloss == "them" for x in lexicon.lexemes)
-    assert lexicon.content_lexemes[-1 - len(later)].concept == "SOMEPLACE"
+    phase_d = [
+        x for x in lexicon.content_lexemes if lexicon.concept(x.concept).type in PHASE_D_TYPES
+    ]
+    # and since stage d8a the phase (d) lexemes follow those
+    assert lexicon.content_lexemes[-1 - len(later) - len(phase_d)].concept == "SOMEPLACE"
     # the earlier content lexemes keep their labels: every lexeme before the first phase (c)
     # lexeme names no phase (c) concept, and the generic noun stands right before them
     first = next(i for i, x in enumerate(lexicon.content_lexemes) if _carries(x.concept))

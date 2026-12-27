@@ -174,6 +174,7 @@ from semantic_world.corpus.world import (
     PLACE_PROPERTY_PREFIX,
     PROPERTY_PREFIX,
     SAME_PREFIX,
+    SOMEPLACE,
     World,
 )
 from semantic_world.world.runtime import RANGE
@@ -931,6 +932,9 @@ def _kind(world: World, label: str) -> str:
     signature (stage d1: a one-place event type, a place event type, or a two-place event type
     or category); the other kinds are kinds of symbol, the same for every sort, told by the
     label's prefix."""
+    if label == SOMEPLACE:
+        # the generic noun for places (stage d8a): the subject of a rule statement about places
+        return MEMBER
     if world.is_event_type(label):
         return world.event_kind(label)
     for prefix, kind in (

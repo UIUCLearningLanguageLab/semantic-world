@@ -29,7 +29,7 @@ from semantic_world.corpus import CorpusError, render, wordform_request
 from semantic_world.corpus.__main__ import main
 from semantic_world.corpus.generate import generate
 from semantic_world.corpus.io import corpus_text
-from semantic_world.corpus.lexicon import FUNCTION_WORDS, LEXICON_COLUMNS
+from semantic_world.corpus.lexicon import FUNCTION_WORDS, LEXICON_COLUMNS, function_word_glosses
 from semantic_world.corpus.render import wordform_draws, wordform_identity
 from semantic_world.corpus.request import MEANINGS_FILE, REQUEST_FILE, affix_items, takes
 
@@ -122,7 +122,15 @@ def test_the_request_lists_what_the_corpus_needs(cases, chains, name) -> None:
     corpus, before, folder, _, _ = chains(name, **INFLECTED)
     request = yaml.safe_load(before[REQUEST_FILE])
     assert request == wordform_request(corpus)
-    assert list(request) == ["lexemes", "takes", "function_words", "affixes", "inflect", "meanings"]
+    assert list(request) == [
+        "lexemes",
+        "takes",
+        "function_words",
+        "function_word_order",  # the order the short forms are owned in (stage d8a, WF.57)
+        "affixes",
+        "inflect",
+        "meanings",
+    ]
     lexicon = corpus.planner.lexicon
     # every content lexeme, with its concept and its part of speech
     assert [x["label"] for x in request["lexemes"]] == [x.label for x in lexicon.content_lexemes]
@@ -215,7 +223,9 @@ def test_the_request_of_a_language_without_inflection(chains) -> None:
     }
     for entry in request["inflect"]:
         assert entry["affixes"] == ["COMPARATIVE"] and set(entry["lexemes"]) <= poles
-    assert len(request["function_words"]) == len(FUNCTION_WORDS)
+    glosses = function_word_glosses(corpus.config, corpus.planner.world)
+    assert len(request["function_words"]) == len(glosses) > len(FUNCTION_WORDS)
+    assert request["function_word_order"] == list(glosses)
     assert "become" in request["function_words"]
     assert "before" in request["function_words"]
     assert "than" in request["function_words"]
@@ -610,7 +620,7 @@ def test_the_word_form_configuration_for_the_default_corpus() -> None:
     content = lexicon.content_lexemes
     assert 0 < len(content) <= config.bank.count
     assert sum(x.same_form_as is None for x in content) == len(content)  # no homonyms
-    assert len(lexicon.function_lexemes) == len(FUNCTION_WORDS)
+    assert len(lexicon.function_lexemes) == len(function_word_glosses(corpus, load_world(corpus)))
 
 
 def test_render_errors_leave_the_folder_unchanged(cases, chains, tmp_path, capsys) -> None:

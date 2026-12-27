@@ -131,8 +131,8 @@ def test_closed_class_settings_and_their_errors():
     function_field = "closed_class.function_words"
     cases = [
         (
-            {"function_words": {"shapes": {"CVCC": 1}}},
-            f"{function_field}.shapes.CVCC",
+            {"function_words": {"shapes": {"CCVCC": 1}}},
+            f"{function_field}.shapes.CCVCC",
             "unknown shape",
         ),
         ({"function_words": {"shapes": {"CV": 0}}}, f"{function_field}.shapes", "positive"),
@@ -308,12 +308,14 @@ def test_function_words_meet_every_rule(common_english):
         assert any(len(w.phones) == 3 for w in function)
 
 
-def test_a_function_word_beyond_the_two_phoneme_class_has_its_long_form_alone():
+def test_a_function_word_beyond_the_two_phoneme_class_owns_a_three_sound_pair():
     """The two-phoneme class is small (its forms, two phonemes apart, pair consonants with
-    vowels), and the bank holds every form of it the rules allow. A request with more function
-    words than that gives every word a long form, and a short form to as many words as the
-    class holds, in frequency order; a word with no short form left uses its long form whatever
-    its frequency, and the report names it. The words before it keep their pairs."""
+    vowels), and the bank holds every form of it the rules allow. Jon's ruling WF.57 (stage
+    d8a): the function words own their short forms in the order of the list; the earliest own a
+    two-phoneme short form and a three-phoneme long form while a usable two-phoneme form is
+    left, and the words after that own a three-phoneme short form and a four-phoneme long form.
+    Frequency still picks the form each word uses (WF.53). The report names the words of the
+    three-sound class, and the words before them keep their pairs when the list grows."""
     glosses = [f"g{i}" for i in range(1, 31)]
     run = run_forms(config_with({"function_words": {"glosses": glosses}}))
     bank = run.bank
@@ -322,31 +324,38 @@ def test_a_function_word_beyond_the_two_phoneme_class_has_its_long_form_alone():
     report = run.lexicon.closed_class["function_words"]
     function = forms_of(run, "function")
     assert [w.gloss for w in function] == glosses and report["count"] == 30
-    without = report["without_a_short_form"]
-    assert without and set(without) <= set(glosses)
+    three_sound = report["three_sound_class"]
+    assert three_sound and set(three_sound) <= set(glosses)
     other = {w.stripped for w in run.lexicon.words if w.kind != "function"}
     free = [c for c in bank.two_phoneme() if c.stripped not in other]
-    with_short = [g for g in glosses if report["pairs"][g]["short"] is not None]
-    # every two-phoneme form the run does not hold otherwise went to a function word
-    assert len(with_short) == len(free) and len(with_short) + len(without) == 30
-    assert sorted(report["pairs"][g]["short"] for g in with_short) == sorted(c.label for c in free)
+    two_sound = [g for g in glosses if report["pairs"][g]["class"] == "two_sound"]
+    # every two-phoneme form the run does not hold otherwise went to a function word, the
+    # earliest in the list; the rest of the list is the three-sound class
+    assert len(two_sound) == len(free) and two_sound + three_sound == glosses
+    assert sorted(report["pairs"][g]["short"] for g in two_sound) == sorted(c.label for c in free)
     half = math.ceil(len(glosses) / 2)
-    for index, word in enumerate(function):
+    for index, word in enumerate(function):  # the glosses come in order of frequency
         pair = report["pairs"][word.gloss]
-        assert pair["long"] is not None and len(bank_form(bank, pair["long"]).phones) == 3
-        if word.gloss in without:
-            assert pair["short"] is None and pair["used"] == "long" and len(word.phones) == 3
-        else:
-            assert pair["used"] == ("short" if index < half else "long")
-            assert word.bank_form == pair[pair["used"]]
+        short, long = bank_form(bank, pair["short"]), bank_form(bank, pair["long"])
+        sizes = (2, 3) if pair["class"] == "two_sound" else (3, 4)
+        assert (len(short.phones), len(long.phones)) == sizes
+        assert pair["used"] == ("short" if index < half else "long")
+        assert word.bank_form == pair[pair["used"]]
+    # no two function words share a form, and the three-phoneme forms of the two classes are
+    # drawn apart
+    assert len({w.stripped for w in function}) == len(function)
+    forms = [
+        bank_form(bank, report["pairs"][g][k]).stripped for g in glosses for k in ("short", "long")
+    ]
+    assert len(set(forms)) == len(forms)
     # the first fifteen glosses alone give the same pairs
     fewer = run_forms(config_with({"function_words": {"glosses": glosses[:15]}}))
     pairs = fewer.lexicon.closed_class["function_words"]["pairs"]
     for gloss in glosses[:15]:
-        assert {k: pairs[gloss][k] for k in ("short", "long")} == {
-            k: report["pairs"][gloss][k] for k in ("short", "long")
+        assert {k: pairs[gloss][k] for k in ("short", "long", "class")} == {
+            k: report["pairs"][gloss][k] for k in ("short", "long", "class")
         }
-    assert fewer.lexicon.closed_class["function_words"]["without_a_short_form"] == []
+    assert fewer.lexicon.closed_class["function_words"]["three_sound_class"] == []
 
 
 def bank_form(bank, label: str):
@@ -369,8 +378,11 @@ def test_min_distance_between_function_words():
         for b in function[i + 1 :]
     ]
     assert min(distances) >= 1
-    # two-phoneme forms are at most two phonemes apart, so a distance of 4 leaves the bank one
-    with pytest.raises(GenerationError, match="no short form of the bank is left"):
+    # two-phoneme forms are at most two phonemes apart, so a distance of 4 leaves the bank one,
+    # which completes the class (WF.57): the first word owns it, every later word falls into
+    # the three-sound class, whose three-phoneme forms the distance rules out too, so each takes
+    # a four-phoneme long form alone until those run out
+    with pytest.raises(GenerationError, match="no long form of the bank is left"):
         run_forms(config_with({"function_words": {"min_distance": 4, "shapes": {"CV": 1}}}))
 
 

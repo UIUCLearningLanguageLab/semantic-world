@@ -151,7 +151,7 @@ from typing import Any
 
 import numpy as np
 
-from semantic_world.corpus.config import Config
+from semantic_world.corpus.config import VACUOUS, Config
 from semantic_world.corpus.histories import (
     SceneEvent,
     event_of,
@@ -283,6 +283,18 @@ not above them", with ``NOT`` in the scope)."""
 SYMMETRIC = "symmetric"
 ASYMMETRIC = "asymmetric"
 PROFILE_FORMS = (SYMMETRIC, ASYMMETRIC)
+VACUOUS_SKIP, VACUOUS_STATE = VACUOUS
+VACUOUS_FIXED_FLUENT = "fixed_fluent"
+"""A state or change about a Boolean fluent one of whose values can never hold, by the
+reachability analysis (stage d8a, WM.92): a negative about a fact that can never hold, a
+positive about one that can never end, or a change to a value the fluent cannot reach."""
+VACUOUS_PAIR = "pair_never_holds"
+"""A pair state or change, or a profile statement, about a pair fluent (or ``SAME`` on one) of
+which no pair can ever hold: the special cases of Jon's rulings 2 of WM.75 and 3 of WM.76."""
+VACUOUS_EVENT_TYPE = "never_performable"
+"""An ``able_now`` negative, or a causal statement, about an event type that no binding can
+ever perform."""
+VACUOUS_KINDS = (VACUOUS_FIXED_FLUENT, VACUOUS_PAIR, VACUOUS_EVENT_TYPE)
 SOME_PREFIX = "SOME."
 """The prefix of the label of a ``SOME`` literal in a causal statement (stage c5a, WM.55):
 ``SOME.PAIRFL.2`` in ``BEFORE(EVENTVAR.1, NOT SOME.PAIRFL.2(VAR.1))``, "are near no things
@@ -1226,6 +1238,10 @@ class Truth:
         arithmetic: a numeric condition literal of the world whose threshold is exactly one of
         them is stated with the numeric adjective (WM.35)."""
         self.cone_limit = cone_limit
+        self.vacuous_setting = config.propositions.vacuous
+        """``skip`` or ``state`` (stage d8a, WM.92): whether :meth:`grounded` and the test
+        sets leave out a proposition whose truth follows from the reachability analysis."""
+        self._vacuous_seen: dict[str, set[tuple[Any, ...]]] = {k: set() for k in VACUOUS_KINDS}
         self.symmetric_pairs: frozenset[str] = frozenset(
             label for label in world.pair_fluents if world.symmetric(label)
         )
@@ -1295,12 +1311,12 @@ class Truth:
 
     def is_place_term(self, term: Any) -> bool:
         """Whether a term is a category of places (stage c5b, ``WORLD_PHASE_C.md``, "Places in
-        documents"), by the declared category prefixes of the sorts (stage d1): the subject of
-        a class-level fact about places, or the patient of a relation fact about a place event
-        type."""
+        documents"), by the declared category prefixes of the sorts (stage d1), or (stage d8a,
+        WM.78) the generic noun for places, ``SOMEPLACE``, the subject of a rule statement
+        about places: the subject of a class-level fact about places, or the patient of a
+        relation fact about a place event type."""
         return (
-            isinstance(term, CategoryTerm)
-            and self.world.sorts.category_sort(term.category) == PLACE_SORT
+            isinstance(term, CategoryTerm) and self.world.sort_of_class(term.category) == PLACE_SORT
         )
 
     def class_sort(self, term: CategoryTerm) -> str:
@@ -1497,19 +1513,115 @@ class Truth:
         return evaluation.valid and evaluation.true
 
     def grounded(self, proposition: Proposition) -> Proposition | None:
-        """The proposition with its grounding, when it is true and usable in a document."""
+        """The proposition with its grounding, when it is true and usable in a document, and
+        (stage d8a, WM.92) not empty: see :meth:`empty`."""
+        if self.empty(proposition):
+            return None
         evaluation = self.evaluate(proposition)
         if not (evaluation.valid and evaluation.felicitous):
             return None
         return dataclasses.replace(proposition, grounding=evaluation.grounding)
 
+    # Empty truths (stage d8a, WM.92) ---------------------------------------------------------
+
+    @property
+    def skips_vacuous(self) -> bool:
+        """Whether the corpus leaves out the propositions whose truth follows from the
+        reachability analysis alone (``propositions.vacuous: skip``, the default)."""
+        return self.vacuous_setting == VACUOUS_SKIP
+
+    def vacuous(self, proposition: Proposition) -> str | None:
+        """The kind of emptiness of a proposition whose truth, or falsity, follows from the
+        world's reachability analysis alone (``docs/specs/WORLD_PHASE_D.md``, "Empty truths",
+        Jon's ruling WM.92), or None. The analysis is by symbol: a state or a change about a
+        Boolean fluent is empty when the fluent's other value, or the value the change reaches,
+        can never hold (``VACUOUS_FIXED_FLUENT``); a pair state or change, or a profile
+        statement, when no pair of its pair fluent can ever hold (``VACUOUS_PAIR``, the rule of
+        WM.75 (2) and WM.76 (3)); an ``able_now`` negative, or a causal statement, when no
+        binding can ever perform the event type (``VACUOUS_EVENT_TYPE``). A count threshold
+        that no entity meets (the third case of the ruling) waits for the sentences about counts
+        of stage d10. The analysis over-approximates what can hold, so no proposition about a
+        fact the world reaches is called empty."""
+        reachability = self.world.reachability
+        predicate, level = proposition.predicate, proposition.level
+        if level == CLASS:
+            if proposition.profile:
+                return None if self.can_hold(predicate.label) else VACUOUS_PAIR
+            if proposition.causal:
+                assert isinstance(proposition.subject, EventTerm)
+                event_type = proposition.subject.event_type
+                if event_type in reachability.depths and reachability.depths[event_type] is None:
+                    return VACUOUS_EVENT_TYPE
+            return None
+        if level == ABLE_NOW:
+            label = predicate.label
+            if (
+                not proposition.polarity
+                and label in reachability.depths
+                and reachability.depths[label] is None
+            ):
+                return VACUOUS_EVENT_TYPE
+            return None
+        if predicate.kind == PAIR_STATE:
+            label = predicate.label
+            if label in reachability and not reachability.can_true(label):
+                return VACUOUS_PAIR
+            return None
+        if predicate.kind == STATE_KIND and not predicate.numeric and level in (STATE, CHANGE):
+            label = predicate.label
+            if label not in reachability:
+                return None
+            if level == STATE:
+                # the opposite value can never hold: the statement is true of every time point
+                return (
+                    None
+                    if reachability.fact(label).can(not proposition.polarity)
+                    else VACUOUS_FIXED_FLUENT
+                )
+            fact = reachability.fact(label)
+            if not (fact.can_true and fact.can_false):
+                return VACUOUS_FIXED_FLUENT
+        return None
+
+    def empty(self, proposition: Proposition) -> bool:
+        """Whether the corpus leaves the proposition out as empty (WM.92): it is
+        :meth:`vacuous`, and the setting skips such propositions. A skipped proposition is
+        counted once by kind for the statistics (:meth:`vacuous_report`)."""
+        if not self.skips_vacuous:
+            return False
+        kind = self.vacuous(proposition)
+        if kind is None:
+            return False
+        subject = proposition.subject
+        key = (
+            proposition.level,
+            subject if isinstance(subject, str) else repr(subject),
+            proposition.predicate.label,
+            proposition.predicate.patient
+            if isinstance(proposition.predicate.patient, str)
+            else repr(proposition.predicate.patient),
+            proposition.polarity,
+            proposition.scene,
+            proposition.time,
+        )
+        self._vacuous_seen[kind].add(key)
+        return True
+
+    def vacuous_report(self) -> dict[str, Any]:
+        """The ``vacuous`` block of ``stats.yaml``: the setting, and the distinct propositions
+        left out as empty, by kind."""
+        return {
+            "setting": self.vacuous_setting,
+            "skipped": {kind: len(seen) for kind, seen in self._vacuous_seen.items()},
+        }
+
     def _term_problem(self, term: Any, what: str) -> str:
         world = self.world
         if not isinstance(term, CategoryTerm):
             return f"the {what} of a class-level proposition is a category term"
-        if term.category in world.place_category:
-            # a category of places (stage c5b): restricted by place features and place poles,
-            # and never by a relative clause
+        if self.is_place_term(term):
+            # a category of places (stage c5b), or the generic noun for places (stage d8a):
+            # restricted by place features and place poles, and never by a relative clause
             for literal in term.restriction:
                 if literal.pole:
                     if not world.is_place_pole(literal.feature):

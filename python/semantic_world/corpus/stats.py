@@ -27,8 +27,10 @@ They hold:
 - ``mentions``: the mentions of instances, and how many definite mentions could not be told
   apart;
 - ``scenes`` (the histories: steps, events, changes, quiescence), ``propositions``,
-  ``lexicon`` (with the event types that get no word), and ``rule_statements`` (with the rule
-  terms that were skipped, and why);
+  ``lexicon`` (with the event types that get no word), ``rule_statements`` (with the rule
+  terms that were skipped, and why, and since stage d8a the place taxonomy's under
+  ``places``), and ``vacuous`` (stage d8a, WM.92: the setting, and the propositions left out
+  because their truth follows from the reachability analysis alone, by kind);
 - ``places`` (stage c5b): the class-level sentences about categories of places, by the kind
   of their predicate, and the relation facts about place event types; ``documents.by_topic``
   counts the encyclopedic documents by the kind of their topic, with those about places and
@@ -760,6 +762,7 @@ def corpus_stats(
         "propositions": {"distinct": len(propositions)},
         "lexicon": planner.lexicon.stats(),
         "rule_statements": dict(planner.facts.rule_report),
+        "vacuous": planner.facts.truth.vacuous_report(),
         "cooccurrence": cooccurrence(planner, documents),
         "test_sets": {test_set.name: test_set.stats(planner.world) for test_set in test_sets},
         "lexeme_frequencies": frequencies,

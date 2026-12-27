@@ -31,10 +31,12 @@ from semantic_world.corpus.lexicon import (
     NO_PAIR,
     NOUN,
     PART_NOUN,
+    PHASE_D_TYPES,
     PLACE_TYPES,
     PREPOSITION,
     THING,
     TRANSITIVE_VERB,
+    backward_of,
     event_types_without_word,
     function_word_glosses,
     relation_extent,
@@ -100,7 +102,11 @@ def test_concepts_of_the_default_world(default_world) -> None:
     read = world.pair_fluents_read()
     later = [f for f in world.pair_fluents_used() if f not in read]
     concepts = [x.concept for x in lexicon.content_lexemes]
-    assert concepts[len(concepts) - len(later) - 1 :] == ["SOMEPLACE", *later]
+    place_noun = concepts.index("SOMEPLACE")
+    assert concepts[place_noun + 1 : place_noun + 1 + len(later)] == later
+    # and the phase (d) concepts (stage d8a) follow them, the last content lexemes of all
+    phase_d = concepts[place_noun + 1 + len(later) :]
+    assert phase_d and all(lexicon.concept(c).type in PHASE_D_TYPES for c in phase_d)
     # no agent capacity is a concept: the event type itself is the word
     assert not any(c.label.startswith("CAN.") for c in lexicon.concepts)
 
@@ -128,6 +134,13 @@ def test_parts_of_speech(default_world) -> None:
         "place_scalar": ADJECTIVE,
         "place_event": TRANSITIVE_VERB,
         "place_patient_projection": ADJECTIVE,
+        # phase (d) (stage d8a): the prepositions of the computed facts, the backward words,
+        # and the adjacency relation, the part property adjectives, and the arrangement noun
+        "computed": PREPOSITION,
+        "backward": PREPOSITION,
+        "place_relation": PREPOSITION,
+        "part_property": ADJECTIVE,
+        "arrangement": NOUN,
         GENERIC: NOUN,
         FUNCTION: FUNCTION_WORD,
     }
@@ -145,15 +158,12 @@ def test_concept_order_follows_the_specification_table(default_world) -> None:
     # (stage c4b), so that every content lexeme of a world without them keeps its label; the
     # tiny and default place taxonomies have no place parts, so place_has is empty
     phase_c = [t for t in PHASE_C_TYPES if t != "place_has"]
-    # and the generic noun for places (stage c5a) stands after them, followed only by the
+    # and the generic noun for places (stage c5a) stands after them, followed by the
     # prepositions of the pair fluents that no literal reads as a pair (stage c5b, WM.75: the
-    # default world has one)
-    order = (
-        list(CONCEPT_TYPES[: -len(PHASE_C_TYPES)])
-        + [GENERIC]
-        + phase_c
-        + [GENERIC, "pair", FUNCTION]
-    )
+    # default world has one) and then by the phase (d) concepts (stage d8a), in the order of
+    # the specification's table; the default world has every one of their types
+    before = [t for t in CONCEPT_TYPES if t not in PHASE_C_TYPES and t not in PHASE_D_TYPES]
+    order = [*before, GENERIC, *phase_c, GENERIC, "pair", *PHASE_D_TYPES, FUNCTION]
     assert [t for i, t in enumerate(types) if i == 0 or types[i - 1] != t] == order
 
 
@@ -275,6 +285,12 @@ def test_every_concept_type_gets_lexemes_in_the_configured_proportion(
         for concept_type in CONCEPT_TYPES:
             all_units = units(lexicon, concept_type)
             named = [u for u in all_units if lexicon.is_named(u) or lexicon.is_named(u + ".HIGH")]
+            if concept_type == "backward":
+                # a backward word is named only with its preposition (stage d8a): the draw
+                # names its share, and those whose pair fluent has no word are left out
+                assert len(named) <= round_half_up(proportion * len(all_units))
+                assert all(lexicon.is_named(backward_of(u)) for u in named)
+                continue
             assert len(named) == round_half_up(proportion * len(all_units)), concept_type
         # the generic noun and the function words always have words
         assert lexicon.is_named(THING)
@@ -304,8 +320,11 @@ def test_each_type_has_its_own_proportion(default_world) -> None:
     assert concepts["category"] == len(default_world.categories)
     assert concepts["state"] == len(default_world.fluents)
     assert concepts["scalar"] == 2 * len(default_world.scalars)
-    # two generic nouns: of things, and (stage c5a) of places
-    assert counts["concepts"] == {**concepts, GENERIC: 2, FUNCTION: len(FUNCTION_WORDS)}
+    # two generic nouns: of things, and (stage c5a) of places; the function words with the
+    # number and count words of stage d8a
+    function = len(function_word_glosses(corpus_config(DEFAULT_WORLD), default_world))
+    assert function > len(FUNCTION_WORDS)
+    assert counts["concepts"] == {**concepts, GENERIC: 2, FUNCTION: function}
     # the default proportion of a type the test leaves out is 1.0, and a quarter for the place
     # patient capacities (stage c4b), as for the entities'
     named = {
@@ -316,7 +335,7 @@ def test_each_type_has_its_own_proportion(default_world) -> None:
         * (2 if t in ("scalar", "numeric", "place_scalar") else 1)
         for t in CONCEPT_TYPES
     }
-    assert counts["named_concepts"] == {**named, GENERIC: 2, FUNCTION: len(FUNCTION_WORDS)}
+    assert counts["named_concepts"] == {**named, GENERIC: 2, FUNCTION: function}
     assert 0 < named["category"] < concepts["category"] and named["event_category"] == 0
 
 
@@ -400,7 +419,9 @@ def test_lexeme_labels(default_world) -> None:
     # one lexeme per named content concept, then one per function word
     content = len(lexicon.content_lexemes)
     assert content == sum(c.content and lexicon.is_named(c.label) for c in lexicon.concepts)
-    assert len(lexicon.function_lexemes) == len(FUNCTION_WORDS) == total - content
+    glosses = function_word_glosses(corpus_config(DEFAULT_WORLD), default_world)
+    assert len(lexicon.function_lexemes) == len(glosses) == total - content
+    base = len(FUNCTION_WORDS)
     # content lexemes come first, then the function words
     assert all(x.content for x in lexicon.lexemes[:content])
     assert lexicon.lexeme("LEXEME.1").concept == "CATEGORY.1"
@@ -409,20 +430,28 @@ def test_lexeme_labels(default_world) -> None:
     phase_c = [
         x for x in lexicon.content_lexemes if lexicon.concept(x.concept).type in PHASE_C_TYPES
     ]
+    phase_d = [
+        x for x in lexicon.content_lexemes if lexicon.concept(x.concept).type in PHASE_D_TYPES
+    ]
     # the generic noun for places (stage c5a) follows the phase (c) lexemes of stage c4b, and
-    # the prepositions of WM.75 (stage c5b) follow it: they are phase (c) lexemes too, and the
-    # last content lexemes of all
+    # the prepositions of WM.75 (stage c5b) follow it: they are phase (c) lexemes too; the
+    # phase (d) lexemes (stage d8a) come after them, the last content lexemes of all
     concepts = [x.concept for x in lexicon.content_lexemes]
     place_noun = concepts.index("SOMEPLACE")
-    assert all(x in phase_c for x in lexicon.content_lexemes[place_noun + 1 :])
-    assert all(x.pos == "preposition" for x in lexicon.content_lexemes[place_noun + 1 :])
-    assert phase_c and lexicon.content_lexemes[-len(phase_c) - 2].concept == THING
-    assert lexicon.lexeme(f"LEXEME.{content - len(phase_c) - 1}").concept == THING
+    after = lexicon.content_lexemes[place_noun + 1 :]
+    assert all(x in phase_c or x in phase_d for x in after)
+    assert all(x.pos == "preposition" for x in after if x in phase_c)
+    assert phase_d and set(lexicon.content_lexemes[-len(phase_d) :]) == set(phase_d)
+    assert phase_c and lexicon.content_lexemes[-len(phase_c) - len(phase_d) - 2].concept == THING
+    assert lexicon.lexeme(f"LEXEME.{content - len(phase_c) - len(phase_d) - 1}").concept == THING
     assert lexicon.lexeme(f"LEXEME.{content + 1}").gloss == "a"
-    assert lexicon.lexeme(f"LEXEME.{total - 3}").gloss == "become"
-    assert lexicon.lexeme(f"LEXEME.{total - 2}").gloss == "before"
-    assert lexicon.lexeme(f"LEXEME.{total - 1}").gloss == "than"
-    assert lexicon.lexeme(f"LEXEME.{total}").gloss == "them"  # the last base word (stage c5a)
+    assert lexicon.lexeme(f"LEXEME.{content + base - 3}").gloss == "become"
+    assert lexicon.lexeme(f"LEXEME.{content + base - 2}").gloss == "before"
+    assert lexicon.lexeme(f"LEXEME.{content + base - 1}").gloss == "than"
+    assert lexicon.lexeme(f"LEXEME.{content + base}").gloss == "them"  # the last base word
+    # the number and count words of stage d8a follow, at the end of the list, "only" last
+    assert [x.gloss for x in lexicon.function_lexemes[base:]] == list(glosses[base:])
+    assert lexicon.lexeme(f"LEXEME.{total}").gloss == "only"
     with pytest.raises(KeyError, match="unknown lexeme"):
         lexicon.lexeme(f"LEXEME.{total + 1}")
     with pytest.raises(KeyError, match="unknown concept"):
@@ -452,9 +481,15 @@ def test_the_same_seed_gives_the_same_lexicon(default_world) -> None:
 # ---------------------------------------------------------------------------------------------
 
 
-def function_glosses(world, can_words: str = "shared", **morphology: Any) -> list[str]:
+def function_glosses(
+    world, can_words: str = "shared", numbers: bool = True, **morphology: Any
+) -> list[str]:
     lexicon = lexicon_of(
-        world, TINY_WORLD, grammar={"morphology": morphology}, lexicon={"can_words": can_words}
+        world,
+        TINY_WORLD,
+        grammar={"morphology": morphology},
+        lexicon={"can_words": can_words},
+        quantifiers={"numbers": {"enabled": numbers}},
     )
     return [x.gloss for x in lexicon.function_lexemes]
 
@@ -466,7 +501,12 @@ def test_function_words(tiny_world) -> None:
     ]  # fmt: skip
     # them, the bound pronoun of stage c5a, is appended last: the words before it keep their order
     assert list(FUNCTION_WORDS) == base and AGREEMENT_WORDS == ("are", "have")
-    assert function_glosses(tiny_world) == base
+    # the number and count words of stage d8a (WM.90) come after them, one to the largest
+    # typical count of a part in the world, and before the words a grammar setting adds
+    numbers = ["one", "two", "three", "four", "at_least", "at_most", "only"]
+    assert function_glosses(tiny_world) == base + numbers
+    assert function_glosses(tiny_world, numbers=False) == base
+    base = base + numbers
     # with distinct words for ABLE and ABLE_NOW, the language has can_now too
     assert function_glosses(tiny_world, can_words="distinct") == base + ["can_now"]
     # with agreement on, are and have are the plural forms of is and has
@@ -504,7 +544,9 @@ def test_function_words(tiny_world) -> None:
     ]
 
     config = corpus_config(grammar={"morphology": everything})
-    assert list(function_word_glosses(config)) == function_glosses(tiny_world, **everything)
+    assert list(function_word_glosses(config, tiny_world)) == function_glosses(
+        tiny_world, **everything
+    )
 
 
 def test_function_words_are_ordinary_lexemes(tiny_world) -> None:

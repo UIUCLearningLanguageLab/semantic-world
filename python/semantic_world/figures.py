@@ -739,7 +739,13 @@ def corpus_figures(folder: str | Path) -> dict[str, Any]:
             "max_set": max(seen, key=seen.get) if seen else None,
         },
         "rule_statements": {
-            key: stats["rule_statements"][key] for key in ("rules", "terms", "stated")
+            **{key: stats["rule_statements"][key] for key in ("rules", "terms", "stated")},
+            # the place taxonomy's rules (stage d8a, WM.78), in a world whose place taxonomy
+            # has a rule
+            "places": {
+                key: stats["rule_statements"].get("places", {}).get(key)
+                for key in ("rules", "terms", "stated")
+            },
         },
         "causal": dict(stats["causal"]),
         "comparisons": json.loads(json.dumps(stats.get("comparisons", {}))),
@@ -890,9 +896,57 @@ def baseline_identity(name: str, feature: str) -> str:
     return define(world_config_off(name, feature)).rule_set_id
 
 
+CORPUS_SETTINGS_OFF = "corpus_settings_off"
+"""The baseline of the corpus's own language settings off (stage d8a of phase (d)): the hash of
+``documents.jsonl`` of the tiny and default corpora with every new concept type of the stage
+unnamed, no number words, and no rule statements about places (:func:`corpus_config_off`), which
+is the corpus of the stage before. A corpus feature makes no promise of identity in general
+(``CLAUDE.md``, "Random streams for new features"); the words of the stage do, because they
+are appended after every earlier concept and used by no sentence until stage d8b."""
+CORPUS_OFF_SETTINGS: dict[str, Any] = {
+    "lexicon": {
+        "named_proportion": {
+            "computed": 0,
+            "backward": 0,
+            "place_relation": 0,
+            "part_property": 0,
+            "arrangement": 0,
+        }
+    },
+    "quantifiers": {"numbers": {"enabled": False}},
+    "propositions": {"rule_statements": {"places": False}},
+}
+
+
+def corpus_config_off(name: str) -> dict[str, Any]:
+    """The corpus configuration of ``name`` with the corpus settings of stage d8a off, as a
+    mapping: the settings of :data:`CORPUS_OFF_SETTINGS` merged into the file's."""
+    data = yaml.safe_load((REPO / CORPUS_CONFIGS[name]).read_text(encoding="utf-8"))
+    for key, value in CORPUS_OFF_SETTINGS.items():
+        section = dict(data.get(key) or {})
+        for inner, setting in value.items():
+            if isinstance(setting, dict):
+                section[inner] = {**(section.get(inner) or {}), **setting}
+            else:
+                section[inner] = setting
+        data[key] = section
+    return data
+
+
+def corpus_hash_settings_off(name: str, folder: str | Path) -> str:
+    """The hash of ``documents.jsonl`` of the corpus ``name`` with the corpus settings of stage
+    d8a off, generated into ``folder``."""
+    from semantic_world.corpus import config_from_mapping, generate
+
+    corpus = generate(config_from_mapping(corpus_config_off(name)))
+    return documents_hash(corpus.write(Path(folder) / "corpus"))
+
+
 def baselines(names: Sequence[str] = BASELINE_NAMES) -> dict[str, Any]:
-    """The baselines of every off setting for the given worlds: the rule-set identities, and
-    for conditional effects the hash of the tiny corpus's ``documents.jsonl``."""
+    """The baselines of every off setting for the given worlds: the rule-set identities, for
+    conditional effects the hash of the tiny corpus's ``documents.jsonl``, and under
+    :data:`CORPUS_SETTINGS_OFF` the hashes of the tiny and default corpora with the corpus
+    settings of stage d8a off."""
     import tempfile
 
     found: dict[str, Any] = {}
@@ -908,6 +962,11 @@ def baselines(names: Sequence[str] = BASELINE_NAMES) -> dict[str, Any]:
             if feature == "conditional_effects_off" and name == "tiny":
                 entry["documents_sha256"] = tiny_corpus_hash_off(feature, tempfile.mkdtemp())
             found[feature][name] = entry
+    found[CORPUS_SETTINGS_OFF] = {
+        name: {"documents_sha256": corpus_hash_settings_off(name, tempfile.mkdtemp())}
+        for name in names
+        if name in CORPUS_CONFIGS
+    }
     return found
 
 

@@ -59,6 +59,12 @@ def test_default_values() -> None:
         "place_scalar",
         "place_event",
         "place_patient_projection",
+        # phase (d) (stage d8a), after every phase (c) type
+        "computed",
+        "backward",
+        "place_relation",
+        "part_property",
+        "arrangement",
     ]
     assert lexicon.named_proportion["patient_projection"] == 0.25
     quarter = ("patient_projection", "place_patient_projection")
@@ -202,7 +208,11 @@ def test_rule_statement_cap_and_event_level_weights(tmp_path: Path) -> None:
     )
     assert config.propositions.rule_max_literals == 3
     assert config.mention.event_level_weights == (0.0, 1.0)
-    assert config.resolved()["propositions"]["rule_statements"] == {"max_literals": 3}
+    # the resolved block carries the places switch of stage d8a (WM.78) too, on by default
+    assert config.resolved()["propositions"]["rule_statements"] == {
+        "max_literals": 3,
+        "places": True,
+    }
     assert config_from_mapping(config.resolved()) == config
     # a world without two-place event types has no event-type levels to weigh
     plain = corpus_config(write_world(tmp_path, "plain", PLAIN_WORLD))

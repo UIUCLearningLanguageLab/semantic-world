@@ -93,6 +93,10 @@ from semantic_world.world.fixtures import BruteEvent, BruteForce, BrutePairs
 from semantic_world.world.sorts import PLACE_SORT, Sorts
 
 THING = "THING"
+SOMEPLACE = "SOMEPLACE"
+GENERIC_NOUNS = (THING, SOMEPLACE)
+"""The generic nouns, the subjects of the rule statements about entities and (stage d8a, WM.78)
+about places: each ranges over every individual of its sort and holds no feature of its own."""
 PART_PROPERTY = "part_property"
 PART_PROPERTY_INFIX = ".PARTPROPERTY."
 COUNT = "count"
@@ -344,8 +348,8 @@ class Oracle:
 
     def is_place_category(self, category: str) -> bool:
         """Whether a label is a category of places (stage c5b), by the declared category prefix
-        of the place sort (stage d1)."""
-        return self.sorts.category_sort(category) == PLACE_SORT
+        of the place sort (stage d1), or the generic noun for places (stage d8a)."""
+        return self.class_sort(category) == PLACE_SORT
 
     def is_place(self, instance: str) -> bool:
         """Whether an instance label is a place's, by the declared instance prefix (stage d1)."""
@@ -610,7 +614,7 @@ class Oracle:
         drift = self.place_drift if place else self.drift
         instance_drift = self.place_instance_drift if place else self.instance_drift
         held: dict[str, int] = {}
-        if category != THING:
+        if category not in GENERIC_NOUNS:
             held = {
                 f: int(self.generative[category][f])
                 for f in self.defining[category]
@@ -635,7 +639,7 @@ class Oracle:
             self._cone(name, free, thresholds, counts)
         open_features = sorted(free - set(held))
         scalars_fixed = (
-            category != THING
+            category not in GENERIC_NOUNS
             and all(d == 0 for d in drift[self.level[category] - 1 :])
             and instance_drift == 0
         )
@@ -1512,7 +1516,7 @@ class Oracle:
         subject, predicate = form["subject"], form["predicate"]
         quantifier, polarity, kind = form["quantifier"], form["polarity"], predicate["kind"]
         category = subject["category"]
-        if quantifier is not None or category == THING:
+        if quantifier is not None or category in GENERIC_NOUNS:
             return None
         if subject["restriction"] or subject.get("clauses"):
             return None  # a statement about the category, not about a restricted set

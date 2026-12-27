@@ -46,8 +46,14 @@ ACOUSTIC_PROPERTIES = ("pitch", "formants", "duration", "tilt")
 """What a semantic feature can shift: the median pitch (semitones), the formants (a ratio), the
 duration (a factor), or the spectral tilt (decibels per octave)."""
 NON_BINARY_COLUMNS = ("drop", "error")
-FUNCTION_SHAPES = ("CV", "CVC", "VC", "V")
-"""The shapes of a function word: one syllable with at most one consonant on each side."""
+FUNCTION_SHAPES = ("CV", "CVC", "VC", "V", "CVCC", "CCVC")
+"""The shapes of a function word: one syllable with at most one consonant on each side, and,
+since Jon's ruling WF.57 (stage d8a), the four-sound shapes of the bank's third class of short
+forms, with a consonant cluster at one end, which are the long forms of the function words
+beyond the two-sound class."""
+DEFAULT_LONG_SHAPES = {"CVCC": 0.5, "CCVC": 0.5}
+"""The weights of the four-sound shapes when ``closed_class.function_words.shapes`` weights no
+shape of four sounds (WF.57): a configuration of before gets the third class without a change."""
 AFFIX_SHAPES = ("C", "VC", "V")
 AFFIX_POSITIONS = ("suffix", "prefix")
 GLIDES = ("Y", "W")
@@ -684,6 +690,14 @@ class ClosedClassConfig:
 
     glosses: tuple[str, ...]
     """The glosses of the function words, most frequent first; the order is the label order."""
+    gloss_order: tuple[str, ...]
+    """The same glosses in the order of the grammar's fixed list of function words (the
+    request's ``function_word_order``, Jon's ruling WF.57, stage d8a): the order in which the
+    words own their pairs of short forms. The first words of the list own two-sound short forms
+    with three-sound long forms while the bank's two-sound class lasts, and the later ones
+    three-sound short forms with four-sound long forms, whatever their frequency. The
+    frequency order (``glosses``) picks which of its own two forms a word uses (WF.53). A
+    configuration without a request orders the words as ``glosses`` lists them."""
     function_source: str
     """``pseudo``: generated forms; ``english``: each gloss's English pronunciation."""
     function_shapes: dict[str, float]
@@ -738,6 +752,7 @@ class ClosedClassConfig:
         return {
             "function_words": {
                 "glosses": list(self.glosses),
+                "order": list(self.gloss_order),
                 "source": self.function_source,
                 "shapes": dict(self.function_shapes),
                 "min_distance": self.min_distance,
@@ -1629,6 +1644,9 @@ class _RequestFile:
 
     path: str
     glosses: tuple[str, ...]
+    order: tuple[str, ...]
+    """The glosses in the order of the grammar's fixed list (``function_word_order``, WF.57);
+    the glosses' own order when the request gives none."""
     items: tuple[AffixItem, ...]
     inflect: tuple[InflectEntry, ...]
     lexemes: RequestConfig | None
@@ -1709,13 +1727,31 @@ def _read_request_file(path: str, config_source: str) -> _RequestFile:
         raise ConfigError(path, "<file>", f"invalid YAML: {error}") from error
     node = _Node(path, "", {} if data is None else data)
     glosses = _read_glosses(path, "function_words", node.get("function_words", []))
+    order = _read_gloss_order(
+        path, "function_word_order", node.get("function_word_order", None, nullable=True), glosses
+    )
     items = _read_affix_items(path, "affixes", node.get("affixes", []))
     inflect = _read_inflect(path, "inflect", node.get("inflect", []))
     lexemes = _read_lexemes(node, Path(path).parent)
     node.finish()
     if lexemes is not None:
         lexemes = RequestConfig(lexemes.lexemes, lexemes.takes, lexemes.meanings, file=path)
-    return _RequestFile(path, glosses, items, inflect, lexemes)
+    return _RequestFile(path, glosses, order, items, inflect, lexemes)
+
+
+def _read_gloss_order(
+    source: str, field_name: str, value: Any, glosses: tuple[str, ...]
+) -> tuple[str, ...]:
+    """The order in which the function words own their short forms (WF.57): the glosses in
+    another order, or the glosses themselves when the value is null."""
+    if value is None:
+        return glosses
+    order = _read_glosses(source, field_name, value)
+    if sorted(order) != sorted(glosses):
+        raise ConfigError(
+            source, field_name, "must list the same glosses as function_words, in any order"
+        )
+    return order
 
 
 def _read_request(root: _Node) -> tuple[_RequestFile | None, RequestConfig | None]:
@@ -1758,11 +1794,21 @@ def _read_closed_class(
     affix_node = node.mapping("affixes")
     default_items = [{"gloss": g, "position": p} for g, p in DEFAULT_AFFIXES]
     if request is not None:
-        for owner, key in ((function_node, "glosses"), (affix_node, "items"), (node, "inflect")):
+        for owner, key in (
+            (function_node, "glosses"),
+            (function_node, "order"),
+            (affix_node, "items"),
+            (node, "inflect"),
+        ):
             if key in owner.data:
                 raise owner.error(key, "must not be given together with request, which replaces it")
         owner_source = request.path
-        glosses, items, inflect = request.glosses, request.items, request.inflect
+        glosses, order, items, inflect = (
+            request.glosses,
+            request.order,
+            request.items,
+            request.inflect,
+        )
         inflect_field = "inflect"
     else:
         owner_source = root.source
@@ -1770,6 +1816,12 @@ def _read_closed_class(
             root.source,
             function_node.field("glosses"),
             function_node.get("glosses", list(DEFAULT_FUNCTION_WORDS)),
+        )
+        order = _read_gloss_order(
+            root.source,
+            function_node.field("order"),
+            function_node.get("order", None, nullable=True),
+            glosses,
         )
         items = _read_affix_items(
             root.source, affix_node.field("items"), affix_node.get("items", default_items)
@@ -1814,6 +1866,7 @@ def _read_closed_class(
                 )
     config = ClosedClassConfig(
         glosses=glosses,
+        gloss_order=order,
         function_source=function_node.choice("source", "pseudo", CLOSED_CLASS_SOURCES),
         function_shapes=_read_shapes(function_node, DEFAULT_FUNCTION_SHAPES, FUNCTION_SHAPES),
         min_distance=function_node.int("min_distance", 2, min=1),

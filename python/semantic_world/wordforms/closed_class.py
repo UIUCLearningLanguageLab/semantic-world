@@ -48,7 +48,12 @@ from typing import Any
 
 import numpy as np
 
-from semantic_world.wordforms.config import ClosedClassConfig, Config
+from semantic_world.wordforms.config import (
+    DEFAULT_LONG_SHAPES,
+    FUNCTION_SHAPES,
+    ClosedClassConfig,
+    Config,
+)
 from semantic_world.wordforms.english import (
     English,
     Syllable,
@@ -158,19 +163,26 @@ def shape_of(phones: tuple[str, ...]) -> str:
 
 def function_candidates(english: English, shape: str) -> list[tuple[Syllable, float]]:
     """Every syllable of a function-word shape with its weight: the probability of its onset
-    among the single-consonant onsets, times the probability of its rime among the rimes of the
-    shape. The counts are those of a stressed monosyllable, as for content words."""
-    closed = shape.endswith("VC")
+    among the onsets of the shape's length (a single consonant, or, in the four-sound shape
+    CCVC of WF.57, a cluster of two), times the probability of its rime among the rimes of the
+    shape (the vowel with as many consonants as the shape ends with). The counts are those of a
+    stressed monosyllable, as for content words."""
+    vowel = shape.index("V")
+    onset_length, coda_length = vowel, len(shape) - vowel - 1
     rimes = _probabilities(
         {
             rime: n
             for rime, n in english.rime_counts["final", True].items()
-            if len(rime) == (2 if closed else 1)
+            if len(rime) == 1 + coda_length
         }
     )
-    if shape.startswith("C"):
+    if onset_length:
         onsets = _probabilities(
-            {o: n for o, n in english.onset_counts["initial", True].items() if len(o) == 1}
+            {
+                o: n
+                for o, n in english.onset_counts["initial", True].items()
+                if len(o) == onset_length
+            }
         )
     else:
         onsets = [((), 1.0)]
@@ -179,6 +191,17 @@ def function_candidates(english: English, shape: str) -> list[tuple[Syllable, fl
         for onset, p in onsets
         for rime, q in rimes
     ]
+
+
+def function_shape_weights(settings: ClosedClassConfig) -> dict[str, float]:
+    """The weights of the function-word shapes with the four-sound shapes of the bank's third
+    class (WF.57): the configuration's weights, and ``DEFAULT_LONG_SHAPES`` when the
+    configuration weights no shape of four sounds, so that a configuration of before gets the
+    third class without a change."""
+    weights = dict(settings.function_shapes)
+    if not any(len(shape) == 4 and weight > 0 for shape, weight in weights.items()):
+        weights.update(DEFAULT_LONG_SHAPES)
+    return weights
 
 
 def affix_candidates(
@@ -738,33 +761,41 @@ def select_function_words(
     avoid: set[tuple[str, ...]] | None = None,
     requirements: dict[str, list[Affix]] | None = None,
 ) -> tuple[list[WordForm], dict[str, Any]]:
-    """One function word for each gloss, with a pair of forms from the bank's short forms: a
-    short form (two phonemes) and a long form (three phonemes), each by a draw keyed to the
-    gloss (``assign:function:<gloss>:short`` and ``assign:function:<gloss>:long`` of the bank's
-    seed). The glosses come in order of frequency, and the frequency decides only which of its
-    own two forms a word uses: the first ``SHORT_SHARE`` of the glosses (rounded up) use their
-    short forms and the rest their long forms (WM.76 (4), Jon's ruling WF.53). Both forms of a
-    word are reserved, whether used or not, so a word that crosses the boundary when a gloss is
-    added takes its own other form and no other function word changes. A candidate is drawn
-    again when it is a content word of the run or a form in ``avoid`` (a form a content word
-    could have with an affix, a marked form, a marker), when it is within ``min_distance`` of
-    either form of a function word before it (the bank keeps each class of short forms apart,
-    and the run keeps its pairs apart), and, for a gloss that an inflect entry names, when it
-    cannot take the entry's affixes or an inflected form of it would collide with a bank form or
-    a derived entry. A class that the bank's rules left empty (no two-phoneme shape weighted)
-    gives no form, and every word uses the form of the other class. The two-phoneme class is
-    small (its forms, ``min_distance`` apart, pair consonants with vowels: 22 under the default
-    rules), and the bank holds every form of it the rules allow; a word for which none is left
-    gets no short form, uses its long form whatever its frequency, and is named in the report
-    (``without_a_short_form``), so a corpus with more function words than the class holds
-    keeps the pairs of the words before them."""
+    """One function word for each gloss, with a pair of forms from the bank's short forms, a
+    short form and a long form, each by a draw keyed to the gloss
+    (``assign:function:<gloss>:short`` and ``assign:function:<gloss>:long`` of the bank's seed).
+    The words own their pairs in the order of the grammar's fixed list of function words
+    (``settings.gloss_order``, Jon's ruling WF.57, stage d8a), so that a word's pair never
+    depends on a word after it in the list, whatever the frequencies of a corpus: the first
+    words of the list own a two-phoneme short form and a three-phoneme long form while the
+    bank's two-phoneme class lasts, and the later ones, from the first word for which no
+    two-phoneme form is left, own a three-phoneme short form and a four-phoneme long form (the
+    bank's third class). The frequency order (``settings.glosses``, the label order) decides
+    only which of its own two forms a word uses: the first ``SHORT_SHARE`` of the glosses
+    (rounded up) use their short forms and the rest their long forms (WM.76 (4), Jon's ruling
+    WF.53). Both forms of a word are reserved, whether used or not, so a word that crosses the
+    boundary when a gloss is added takes its own other form and no other function word changes.
+    A candidate is drawn again when it is a content word of the run or a form in ``avoid`` (a
+    form a content word could have with an affix, a marked form, a marker), when it is within
+    ``min_distance`` of either form of a function word before it in the list (the bank keeps
+    each class of short forms apart, and the run keeps its pairs apart), and, for a gloss that
+    an inflect entry names, when it cannot take the entry's affixes or an inflected form of it
+    would collide with a bank form or a derived entry. A class that the bank's rules left empty
+    (no two-phoneme shape weighted) gives no form, and every word uses the form of the other
+    class. The two-phoneme class is small (its forms, ``min_distance`` apart, pair consonants
+    with vowels: 22 under the default rules), and the bank holds every form of it the rules
+    allow; a word for which none is left owns a pair of the next two classes, and the report
+    names it (``three_sound_class``), so a corpus with more function words than the class
+    holds keeps the pairs of the words before them."""
     from semantic_world.wordforms.bank import SHORT_FORM_PREFIX, copy_form, keyed_draw
 
     content_forms = {w.stripped for w in content} | (avoid or set())
     requirements = requirements or {}
-    classes = {"short": list(bank.two_phoneme()), "long": list(bank.three_phoneme())}
+    two, three, four = bank.two_phoneme(), bank.three_phoneme(), bank.four_phoneme()
+    order = list(settings.gloss_order) or list(settings.glosses)
+    rank = {gloss: index for index, gloss in enumerate(settings.glosses)}
     short = math.ceil(SHORT_SHARE * len(settings.glosses))
-    words: list[WordForm] = []
+    chosen_words: dict[str, WordForm] = {}
     shapes: Counter[str] = Counter()
     skipped = 0
     taken: set[str] = set()
@@ -798,23 +829,21 @@ def select_function_words(
 
     # the bank holds every two-phoneme form the sound rules allow (the class is small: CV forms
     # min_distance apart pair consonants with vowels), so when none is left for a word, no
-    # setting could give it one, and the word has its long form alone
+    # setting could give it one, and the word owns a pair of the next two classes (WF.57)
     allowed = bank.summary.get("short_forms", {}).get("two_phoneme_allowed")
-    short_class_complete = allowed is not None and len(classes["short"]) >= allowed
-    without_short: list[str] = []
+    short_class_complete = allowed is not None and len(two) >= allowed
+    three_sound_class: list[str] = []
 
-    for index, gloss in enumerate(settings.glosses):
+    for position, gloss in enumerate(order):
+        index = rank[gloss]
+        classes = {"short": two, "long": three}
+        if two and short_class_complete and not any(usable(c, gloss) for c in two):
+            reasons.clear()
+            three_sound_class.append(gloss)
+            classes = {"short": three, "long": four}
         pair: dict[str, WordForm] = {}
         for name, candidates in classes.items():
             if not candidates:
-                continue
-            if (
-                name == "short"
-                and short_class_complete
-                and not any(usable(c, gloss) for c in candidates)
-            ):
-                reasons.clear()
-                without_short.append(gloss)
                 continue
 
             def accept(i: int, gloss: str = gloss, candidates: list[WordForm] = candidates) -> bool:
@@ -834,9 +863,9 @@ def select_function_words(
                 held = sum(1 for c in candidates if c.label in taken)
                 raise GenerationError(
                     f"no {name} form of the bank is left for the function word {gloss!r} "
-                    f"(number {index + 1} of {len(settings.glosses)}): the bank holds "
-                    f"{len(classes['short'])} two-phoneme and {len(classes['long'])} "
-                    f"three-phoneme forms, the function words before it hold {held} of the "
+                    f"(number {position + 1} of {len(order)} in the list): the bank holds "
+                    f"{len(two)} two-phoneme, {len(three)} three-phoneme, and {len(four)} "
+                    f"four-phoneme forms, the function words before it hold {held} of the "
                     f"{len(candidates)} {name} forms, and every {name} form was rejected over "
                     f"{sum(reasons.values())} draws ({why}); raise bank.short_forms, or ask "
                     f"for fewer function words"
@@ -845,15 +874,6 @@ def select_function_words(
             accepted.append(chosen.stripped)
             pair[name] = chosen
         if not pair:
-            if gloss in without_short:
-                raise GenerationError(
-                    f"no short form of the bank is left for the function word {gloss!r} "
-                    f"(number {index + 1} of {len(settings.glosses)}): the bank holds every "
-                    f"two-phoneme form the rules allow ({len(classes['short'])}), the function "
-                    f"words before it and the run's content words hold them all, and the rules "
-                    f"allow no three-phoneme form; ask for fewer function words, or weight a "
-                    f"three-phoneme shape in closed_class.function_words.shapes"
-                )
             raise GenerationError(
                 f"the bank has no short form for the function word {gloss!r}: "
                 f"closed_class.function_words.shapes weights no shape the rules allow"
@@ -866,22 +886,24 @@ def select_function_words(
         word.label = function_word_label(index + 1)
         word.gloss = gloss
         word.bank_form = chosen.label
-        words.append(word)
+        chosen_words[gloss] = word
         shapes[shape_of(chosen.phones)] += 1
         pairs[gloss] = {
             "short": pair["short"].label if "short" in pair else None,
             "long": pair["long"].label if "long" in pair else None,
             "used": used,
+            "class": "three_sound" if gloss in three_sound_class else "two_sound",
         }
+    words = [chosen_words[gloss] for gloss in settings.glosses]
     report = {
         "source": "bank",
         "count": len(words),
         "two_phoneme_words": sum(len(w.phones) == 2 for w in words),
-        "shapes": {s: shapes[s] for s in settings.function_shapes if shapes[s]},
+        "shapes": {s: shapes[s] for s in FUNCTION_SHAPES if shapes[s]},
         "candidates_drawn_again": skipped,
         "bank_forms": {w.gloss: w.bank_form for w in words},
-        "pairs": pairs,
-        "without_a_short_form": without_short,
+        "pairs": {gloss: pairs[gloss] for gloss in settings.glosses},
+        "three_sound_class": three_sound_class,
     }
     assert SHORT_FORM_PREFIX  # the bank's label prefix, named for readers of the report
     return words, report

@@ -199,7 +199,7 @@ from semantic_world.corpus.propositions import (
 from semantic_world.corpus.readings import readings
 from semantic_world.corpus.realize import as_json
 from semantic_world.corpus.renderings import TIMED_OPERATORS, propositional
-from semantic_world.corpus.world import World
+from semantic_world.corpus.world import SOMEPLACE, World
 from semantic_world.world.history import History
 from semantic_world.world.runtime import RANGE
 from semantic_world.world.sorts import PLACE_SORT
@@ -460,7 +460,9 @@ def candidates(
         if predicate.kind == COMPARATIVE:
             return []  # a comparison fact takes the predicate and role swaps alone
         if isinstance(subject, CategoryTerm):
-            if subject.category == THING:
+            if subject.category in (THING, SOMEPLACE):
+                # a generic noun (a rule statement's, THING or, stage d8a, SOMEPLACE) has no
+                # sibling to swap with
                 return []
             # another category of the subject's own tree at its level: of entities, or (stage
             # c5b) of places
@@ -643,6 +645,10 @@ def _valid_false(facts: Facts, option: Proposition) -> Proposition | None:
     if not facts.expressible(candidate):
         return None
     if candidate.level == CLASS and not facts.truth.statable(candidate):
+        return None
+    if facts.truth.empty(candidate):
+        # a false item whose falsity follows from the reachability analysis alone (stage d8a,
+        # WM.92) teaches nothing about the documents
         return None
     evaluation = facts.truth.evaluate(candidate)
     if not evaluation.valid or evaluation.true:

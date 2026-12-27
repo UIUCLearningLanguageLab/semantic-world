@@ -102,6 +102,30 @@ the adjectives and part nouns of the place features, the two pole adjectives of 
 scalar, the transitive verbs of the place event types, and the adjectives of the place patient
 capacities."""
 
+COMPUTED = "computed"
+"""The concept type of the preposition of a computed fact with a pair reading (stage d8a,
+``docs/specs/WORLD_PHASE_D.md``, "Lexicon"): ``PARTNERS.PAIRFL.k.R``, ``VIA`` and ``VIAOF``,
+and ``CHAIN.PAIRFL.k``, when some literal of the dynamics names it."""
+BACKWARD = "backward"
+"""The concept type of the backward word of a pair fluent that is not symmetric (stage d8a,
+WM.80): the preposition ``PAIRFL.k.BACKWARD``, "below" for "above", which stage d8b's backward
+frame uses."""
+BACKWARD_SUFFIX = ".BACKWARD"
+PLACE_RELATION = "place_relation"
+"""The concept type of the preposition of the adjacency relation between places (stage d8a):
+``PLACERELATION.ADJACENT``, in a world with places in space (stage d4)."""
+PART_PROPERTY = "part_property"
+"""The concept type of a shared part property's adjective (stage d8a, WM.87):
+``PARTPROPERTY.<m>``, "long" in "long wings"; the kinds of part keep their part nouns."""
+ARRANGEMENT = "arrangement"
+"""The concept type of an arrangement fact's noun (stage d8a, WM.99): ``BOOLFL.<n>.NOUN``,
+"spear" for the stick with a blade attached."""
+NOUN_SUFFIX = ".NOUN"
+PHASE_D_TYPES = (COMPUTED, BACKWARD, PLACE_RELATION, PART_PROPERTY, ARRANGEMENT)
+"""The concept types of phase (d)'s words (stage d8a), in the order of the specification's
+table. Their concepts come after every earlier content concept, so that every earlier content
+lexeme keeps its label and its word (WM.93)."""
+
 GENERIC = "generic"
 """The concept type of the generic head noun."""
 FUNCTION = "function"
@@ -116,7 +140,17 @@ FUNCTION_WORDS = (
 the fifteen of the corpus generator, then ``become`` (``docs/specs/WORLD_AND_LANGUAGE.md``,
 "States and changes"), ``before`` ("Causal statements"), ``than`` ("Comparatives", stage
 b3a), and ``them`` (``docs/specs/WORLD_PHASE_C.md``, "Grammar", stage c5a), each appended so
-that the words before it keep their order."""
+that the words before it keep their order. The number and count words of phase (d) (stage d8a,
+WM.90) follow them, by the world's largest count: see :func:`number_words`."""
+NUMBER_WORDS = (
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+    "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+    "twenty",
+)  # fmt: skip
+"""The glosses of the number words, from one (``docs/specs/WORLD_PHASE_D.md``, "Lexicon")."""
+COUNT_WORDS = ("at_least", "at_most", "only")
+"""The glosses of the count words of ruling 14 (WM.90), after the number words: ``AT_LEAST``
+and ``AT_MOST`` with a number, ``ONLY`` with ``ONE``."""
 THEM_WORD = "them"
 """The gloss of the bound pronoun of a class-level statement (stage c5a): it refers back to
 the other participant of the restrictor, "things that approach things become near them"."""
@@ -276,14 +310,31 @@ class Lexicon:
 # ---------------------------------------------------------------------------------------------
 
 
-def function_word_glosses(config: Config) -> tuple[str, ...]:
-    """The glosses of the language's function words. The set is fixed by the settings: the base
-    words, ``are`` and ``have`` when verbs agree with their subjects, and one word for each
-    inflection that is realized as a separate word (``PLURAL``, ``PAST``, ``PROGRESSIVE``,
-    ``COMPARATIVE``)."""
+def number_words(config: Config, world: World) -> tuple[str, ...]:
+    """The number and count words of the language (stage d8a, WM.90): ``one`` to the world's
+    largest typical count of a part (``parts.counts``), at least ``one``, then ``at_least``,
+    ``at_most``, and ``only``; none with ``quantifiers.numbers.enabled`` false. A count beyond
+    the table of number words is an error."""
+    if not config.quantifiers.numbers_enabled:
+        return ()
+    largest = max(world.largest_count, 1)
+    if largest > len(NUMBER_WORDS):
+        raise ValueError(
+            f"the largest typical count of a part is {largest}, and the language has number "
+            f"words up to {len(NUMBER_WORDS)} ({NUMBER_WORDS[-1]})"
+        )
+    return NUMBER_WORDS[:largest] + COUNT_WORDS
+
+
+def function_word_glosses(config: Config, world: World) -> tuple[str, ...]:
+    """The glosses of the language's function words. The set is fixed by the settings and the
+    world: the base words, the number and count words (stage d8a, appended at the end of
+    ``FUNCTION_WORDS``), ``can_now`` with distinct words for ``ABLE`` and ``ABLE_NOW``, ``are``
+    and ``have`` when verbs agree with their subjects, and one word for each inflection that is
+    realized as a separate word (``PLURAL``, ``PAST``, ``PROGRESSIVE``, ``COMPARATIVE``)."""
 
     morphology = config.grammar.morphology
-    glosses = FUNCTION_WORDS
+    glosses = FUNCTION_WORDS + number_words(config, world)
     if config.lexicon.can_words == "distinct":
         glosses += (ABLE_NOW_WORD,)
     if morphology.agreement:
@@ -375,7 +426,39 @@ def world_concepts(world: World) -> tuple[Concept, ...]:
     concepts += [
         Concept(f, PAIR, PREPOSITION, f) for f in world.pair_fluents_used() if f not in read
     ]
+    # The words of phase (d) (stage d8a, ``WORLD_PHASE_D.md``, "Lexicon"), in the order of the
+    # specification's table, after every earlier content concept, so that every earlier content
+    # lexeme keeps its label and, with the word bank's keyed draws (WM.93), its word: the
+    # prepositions of the computed facts with a pair reading that some literal names, the
+    # backward words of the pair fluents with a preposition that are not symmetric, the
+    # preposition of the adjacency relation, the adjectives of the shared part properties, and
+    # the nouns of the arrangement facts.
+    concepts += [Concept(f, COMPUTED, PREPOSITION, f) for f in world.computed_read()]
+    concepts += [
+        Concept(f"{f}{BACKWARD_SUFFIX}", BACKWARD, PREPOSITION, f"{f}{BACKWARD_SUFFIX}")
+        for f in world.backward_candidates()
+    ]
+    if world.place_relation is not None:
+        relation = world.place_relation
+        concepts.append(Concept(relation, PLACE_RELATION, PREPOSITION, relation))
+    concepts += [Concept(f, PART_PROPERTY, ADJECTIVE, f) for f in world.part_property_labels]
+    concepts += [
+        Concept(f"{f}{NOUN_SUFFIX}", ARRANGEMENT, NOUN, f"{f}{NOUN_SUFFIX}")
+        for f in world.arrangement_facts
+    ]
     return tuple(concepts)
+
+
+def backward_of(concept: str) -> str | None:
+    """The pair fluent of a backward word's concept (``PAIRFL.3.BACKWARD`` gives ``PAIRFL.3``),
+    or None for any other label."""
+    return concept[: -len(BACKWARD_SUFFIX)] if concept.endswith(BACKWARD_SUFFIX) else None
+
+
+def arrangement_of(concept: str) -> str | None:
+    """The arrangement fact of an arrangement noun's concept (``BOOLFL.9.NOUN`` gives
+    ``BOOLFL.9``), or None for any other label."""
+    return concept[: -len(NOUN_SUFFIX)] if concept.endswith(NOUN_SUFFIX) else None
 
 
 def event_types_without_word(world: World) -> dict[str, str]:
@@ -411,6 +494,11 @@ def _named(config: Config, streams: Streams, concepts: tuple[Concept, ...]) -> s
         units: dict[str, list[str]] = {}
         for concept in concepts:
             if concept.type != concept_type:
+                continue
+            if concept_type == BACKWARD and backward_of(concept.label) not in named:
+                # a backward word belongs to a pair fluent with a preposition (stage d8a): the
+                # pair fluents are drawn before the backward words, and a pair fluent left
+                # without a preposition leaves its backward word out of the draw
                 continue
             unit = (
                 concept.label.rsplit(".", 1)[0]
@@ -491,7 +579,7 @@ def build_lexicon(config: Config, world: World, streams: Streams) -> Lexicon:
 
     function = tuple(
         Concept(gloss.upper(), FUNCTION, FUNCTION_WORD, gloss)
-        for gloss in function_word_glosses(config)
+        for gloss in function_word_glosses(config, world)
     )
     lexemes += [
         Lexeme(f"{LEXEME_PREFIX}{i}", c.pos, c.label, c.gloss)

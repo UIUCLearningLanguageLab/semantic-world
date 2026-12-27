@@ -15,6 +15,7 @@ import pytest
 from semantic_world.corpus import Streams, scene_events
 from semantic_world.corpus.grammar import CLASS_NP, check_plan
 from semantic_world.corpus.interpret import interpret
+from semantic_world.corpus.lexicon import COUNT_WORDS, NUMBER_WORDS
 from semantic_world.corpus.mentions import RelativeClauses, plan_for
 from semantic_world.corpus.propositions import HAS, IS, VERB, CategoryTerm, Literal, Predicate
 from semantic_world.corpus.realize import leaves, token_parts, tree_depth
@@ -367,7 +368,10 @@ def test_the_generated_sentences_cover_the_grammar(cases, plans) -> None:
     # "it" needs a document, "become" a change of a fluent (test_corpus_states.py),
     # "before" a causal statement (test_corpus_causal.py), and "them" a causal statement
     # about a pair literal (stage c5a, test_corpus_class_pairs.py)
-    assert function_words == {x.gloss for x in lexicon.function_lexemes} - {
+    # the number and count words of stage d8a are used by no sentence until stage d8b
+    unused = {x.gloss for x in lexicon.function_lexemes if x.gloss in NUMBER_WORDS + COUNT_WORDS}
+    assert unused
+    assert function_words == {x.gloss for x in lexicon.function_lexemes} - unused - {
         "it",
         "become",
         "before",
