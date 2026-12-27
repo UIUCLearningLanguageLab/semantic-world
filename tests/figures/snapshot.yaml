@@ -8,9 +8,9 @@ tiny:
   world:
     name: tiny
     seed: 1
-    rule_set_id: 9c1cd5d796b318e4ce6f0c91f64758aa0f2165bbea24de032c6948db89d153cc
-    rule_set_short: 9c1cd5d796b3
-    rule_set_code: '`9c1cd5d796b3...`'
+    rule_set_id: b6a9ff4bb7d807743130bc7d7cbd709476bbcc12fc5e27f59c7277ab8ceede37
+    rule_set_short: b6a9ff4bb7d8
+    rule_set_code: '`b6a9ff4bb7d8...`'
     entities: 12
     categories: 6
     fluents: {base: 3, derived: 1}
@@ -81,8 +81,8 @@ tiny:
         by_side: {above: 0, at_or_below: 0}
         by_role: {agent: 0, patient: 0}
       rules_reading_a_threshold: 1
-      changes_per_event: 0.255875
-      drift_changes_per_step: 8.139548
+      changes_per_event: 0.259353
+      drift_changes_per_step: 8.125611
     places:
       'on': true
       places: 4
@@ -92,9 +92,9 @@ tiny:
         place_part: {total: 0, free: 0, determined: 0}
         place_scalar: 1
       place_event_types: 2
-      constraints: 3
-      constraint_families: {agent: 0, patient: 0, cross: 2, key_lock: 1, comparison: 0}
-      density: {mean: 0.1875, min: 0.125, max: 0.25}
+      constraints: 2
+      constraint_families: {agent: 0, patient: 0, cross: 2, key_lock: 0, comparison: 0}
+      density: {mean: 0.166666, min: 0.083333, max: 0.25}
       approximate_capacities: 0.0
       density_band: [0.05, 0.5]
       outside_density: 0
@@ -111,32 +111,32 @@ tiny:
       habitats:
         PAIRFL.3:
           by_place_category:
-            PLACECATEGORY.1: {CATEGORY.1: 0.333333, CATEGORY.2: 0.666667}
-            PLACECATEGORY.2: {CATEGORY.1: 0.666667, CATEGORY.2: 0.333333}
-          largest_deviation: {place_category: PLACECATEGORY.1, superordinate: CATEGORY.1, share: 0.333333,
+            PLACECATEGORY.1: {CATEGORY.1: 0.666667, CATEGORY.2: 0.666667}
+            PLACECATEGORY.2: {CATEGORY.1: 0.333333, CATEGORY.2: 0.333333}
+          largest_deviation: {place_category: PLACECATEGORY.1, superordinate: CATEGORY.1, share: 0.666667,
             uniform_share: 0.5, deviation: 0.166667, entities: 6}
-          entropy_by_category: {CATEGORY.1: 1.459148, CATEGORY.1.1: 0.918296, CATEGORY.1.2: 0.918296,
+          entropy_by_category: {CATEGORY.1: 1.792481, CATEGORY.1.1: 0.918296, CATEGORY.1.2: 1.584963,
             CATEGORY.2: 1.459148, CATEGORY.2.1: 1.584963, CATEGORY.2.2: 0.918296}
-          mean_entropy_by_level: {'1': 1.459148, '2': 1.084963}
+          mean_entropy_by_level: {'1': 1.625815, '2': 1.251629}
           max_entropy: 2.0
           expected_by_leaf:
             level: 2
-            favorite_ratio: {median: 1.0, largest: 1.6, category: CATEGORY.1.2, place_category: PLACECATEGORY.2}
-            entropy: {mean: 0.930482, uniform: 1.0}
+            favorite_ratio: {median: 1.0, largest: 1.0, category: CATEGORY.2.2, place_category: PLACECATEGORY.1}
+            entropy: {mean: 1.0, uniform: 1.0}
       habitat:
         by_place_category:
-          PLACECATEGORY.1: {CATEGORY.1: 0.333333, CATEGORY.2: 0.666667}
-          PLACECATEGORY.2: {CATEGORY.1: 0.666667, CATEGORY.2: 0.333333}
-        largest_deviation: {place_category: PLACECATEGORY.1, superordinate: CATEGORY.1, share: 0.333333,
+          PLACECATEGORY.1: {CATEGORY.1: 0.666667, CATEGORY.2: 0.666667}
+          PLACECATEGORY.2: {CATEGORY.1: 0.333333, CATEGORY.2: 0.333333}
+        largest_deviation: {place_category: PLACECATEGORY.1, superordinate: CATEGORY.1, share: 0.666667,
           uniform_share: 0.5, deviation: 0.166667, entities: 6}
-        entropy_by_category: {CATEGORY.1: 1.459148, CATEGORY.1.1: 0.918296, CATEGORY.1.2: 0.918296, CATEGORY.2: 1.459148,
+        entropy_by_category: {CATEGORY.1: 1.792481, CATEGORY.1.1: 0.918296, CATEGORY.1.2: 1.584963, CATEGORY.2: 1.459148,
           CATEGORY.2.1: 1.584963, CATEGORY.2.2: 0.918296}
-        mean_entropy_by_level: {'1': 1.459148, '2': 1.084963}
+        mean_entropy_by_level: {'1': 1.625815, '2': 1.251629}
         max_entropy: 2.0
         expected_by_leaf:
           level: 2
-          favorite_ratio: {median: 1.0, largest: 1.6, category: CATEGORY.1.2, place_category: PLACECATEGORY.2}
-          entropy: {mean: 0.930482, uniform: 1.0}
+          favorite_ratio: {median: 1.0, largest: 1.0, category: CATEGORY.2.2, place_category: PLACECATEGORY.1}
+          entropy: {mean: 1.0, uniform: 1.0}
     fix_ups: {effects_dropped_contradiction: 0, effects_dropped_duplicate: 0, effects_dropped_empty: 0,
       effects_dropped_no_slot: 0, effects_redrawn: 2, effects_redrawn_dead: 0, effects_dropped_dead: 0,
       literals_dropped_contradiction: 0, literals_dropped_duplicate: 0, literals_dropped_unachievable: 0,
@@ -152,18 +152,18 @@ tiny:
       count: 1000
       steps: 5525
       events: 8340
-      two_place_share: 0.339568
-      mean_changes_per_event: 0.352158
+      two_place_share: 0.330576
+      mean_changes_per_event: 0.351199
       quiescent_share: 0.0
       precondition_redraws: {EVENTTYPE2.1.2: 1}
       never_legal: {}
-      move_share: 0.032254
-      act_share: 0.085612
-      two_place_share_entities: 0.221703
+      move_share: 0.023261
+      act_share: 0.085132
+      two_place_share_entities: 0.222182
       ending_changes_per_move: 0.0
-      caused_pair_changes: {}
-      carried_changes_per_move: 0.0
-      moves_carrying_share: 0.0
+      caused_pair_changes: {carried: 166}
+      carried_changes_per_move: 0.427835
+      moves_carrying_share: 0.417526
       never_legal_count: 0
       longest_chain: {PAIRFL.2: 2}
     pair_fluents:
@@ -173,9 +173,9 @@ tiny:
       fluents:
         PAIRFL.1: {symmetry: symmetric, functional: false, initial_rate: 0.0, initial_pairs: 0}
         PAIRFL.2: {symmetry: asymmetric, functional: true, carry: always, carrier: second, acyclic: true,
-          initial_rate: 0.5, initial_pairs: 4}
+          initial_rate: 0.5, initial_pairs: 5}
         PAIRFL.3: {symmetry: general, functional: true, initial_rate: null, initial_pairs: 12}
-      initial_pairs: 16
+      initial_pairs: 17
       precondition_literals:
         total: 5
         by_kind: {pair: 0, pair_some: 1, pair_someof: 0, pair_same: 2, chain: 1, with: 1}
@@ -209,7 +209,7 @@ tiny:
         chain_condition_replacements: 0, chain_condition_replacements_redrawn: 0, chain_condition_replacements_failed: 0,
         same_location_replacements: 0, same_rules_added: 2, same_rules_short: 0, chain_rules_added: 1,
         chain_rules_short: 0}
-      changes_per_event: 0.075659
+      changes_per_event: 0.072062
       between_entities: 2
       locations: 1
       place_event_types:
@@ -307,7 +307,7 @@ tiny:
       two_place_requiring_adjacent: 0
       adjacent_rules_added: 0
       adjacent_rules_short: 0
-      episodes: {moves: 269, moves_to_neighbors: 269, moves_up: 269, moves_down: 0, moves_to_neighbors_share: 1.0,
+      episodes: {moves: 194, moves_to_neighbors: 194, moves_up: 194, moves_down: 0, moves_to_neighbors_share: 1.0,
         moves_up_share: 1.0, moves_down_share: 0.0}
     parts:
       rich_kinds: [PART.2, PART.5]
@@ -372,7 +372,7 @@ tiny:
           EVENTTYPE2.1.2: {median_depth: 0.0, two_or_more: 0, never: 10, can: 2}
           EVENTTYPE2.2.1: {median_depth: 0.0, two_or_more: 0, never: 3, can: 9}
           EVENTTYPE2.2.2: {median_depth: 0.0, two_or_more: 0, never: 8, can: 4}
-          PLACEEVENTTYPE.1: {median_depth: 0.0, two_or_more: 0, never: 9, can: 3}
+          PLACEEVENTTYPE.1: {median_depth: 0.0, two_or_more: 0, never: 11, can: 1}
           PLACEEVENTTYPE.2: {median_depth: 0.0, two_or_more: 0, never: 9, can: 3}
         two_or_more: 0
         event_types_with_two_or_more: 0
@@ -391,7 +391,7 @@ tiny:
     categories_with_word: 2
     wrote_line: 12 entities, 4 fluents (1 derived), 2 numeric fluents, 4 one-place and 4 two-place event
       types, 12 constraints, 4 places and 2 place event types, 3 pair fluents (2 between entities, 1 location
-      fluent); rule set 9c1cd5d796b3
+      fluent); rule set b6a9ff4bb7d8
     redraw_notes: 'note: the preconditions of EVENTTYPE2.1.2 were drawn again 1 time(s)'
     quick_start_block: '
 
@@ -399,7 +399,7 @@ tiny:
 
       wrote runs/world/tiny_seed1: 12 entities, 4 fluents (1 derived), 2 numeric fluents, 4 one-place
       and 4 two-place event types, 12 constraints, 4 places and 2 place event types, 3 pair fluents (2
-      between entities, 1 location fluent); rule set 9c1cd5d796b3
+      between entities, 1 location fluent); rule set b6a9ff4bb7d8
 
       note: the preconditions of EVENTTYPE2.1.2 were drawn again 1 time(s)
 
@@ -409,11 +409,11 @@ tiny:
   corpus:
     name: tiny
     seed: 1
-    world: 9c1cd5d796b3
+    world: b6a9ff4bb7d8
     documents: 20
-    sentences: 185
-    by_level: {class: 114, instance: 7, event: 41, state: 7, change: 12, able_now: 4}
-    tokens: 929
+    sentences: 183
+    by_level: {class: 114, instance: 6, event: 40, state: 7, change: 12, able_now: 4}
+    tokens: 933
     scenes: 17
     events: 131
     lexemes:
@@ -422,42 +422,44 @@ tiny:
       function: 26
       without_word: {}
     test_sets:
-      count: 56
-      pairs: 651
-      items: 1302
+      count: 60
+      pairs: 663
+      items: 1326
       by_set:
-        class_predicate: {pairs: 20, true_items_seen_share: 0.4}
-        class_predicate_lawlike: {pairs: 19, true_items_seen_share: 0.315789}
-        class_subject: {pairs: 20, true_items_seen_share: 0.45}
+        class_predicate: {pairs: 20, true_items_seen_share: 0.25}
+        class_predicate_lawlike: {pairs: 17, true_items_seen_share: 0.352941}
+        class_subject: {pairs: 20, true_items_seen_share: 0.4}
         class_subject_lawlike: {pairs: 0, true_items_seen_share: null}
-        class_quantifier: {pairs: 20, true_items_seen_share: 0.55}
-        class_quantifier_lawlike: {pairs: 20, true_items_seen_share: 0.15}
+        class_quantifier: {pairs: 20, true_items_seen_share: 0.4}
+        class_quantifier_lawlike: {pairs: 20, true_items_seen_share: 0.25}
         class_role: {pairs: 20, true_items_seen_share: 0.1}
-        instance_predicate: {pairs: 20, true_items_seen_share: 0.45}
+        instance_predicate: {pairs: 20, true_items_seen_share: 0.3}
         instance_subject: {pairs: 20, true_items_seen_share: 0.35}
-        instance_role: {pairs: 20, true_items_seen_share: 0.0}
+        instance_role: {pairs: 20, true_items_seen_share: 0.05}
         instance_comparison_predicate: {pairs: 0, true_items_seen_share: null}
-        instance_comparison_role: {pairs: 20, true_items_seen_share: 0.15}
-        event_predicate_possible: {pairs: 14, true_items_seen_share: 1.0}
-        event_predicate_blocked: {pairs: 20, true_items_seen_share: 0.8}
-        event_predicate_impossible: {pairs: 20, true_items_seen_share: 0.85}
-        event_subject_possible: {pairs: 20, true_items_seen_share: 0.8}
-        event_subject_blocked: {pairs: 13, true_items_seen_share: 0.461538}
-        event_subject_impossible: {pairs: 20, true_items_seen_share: 1.0}
-        event_role_possible: {pairs: 4, true_items_seen_share: 0.5}
-        event_role_blocked: {pairs: 6, true_items_seen_share: 0.333333}
+        instance_comparison_role: {pairs: 20, true_items_seen_share: 0.0}
+        event_predicate_possible: {pairs: 11, true_items_seen_share: 1.0}
+        event_predicate_blocked: {pairs: 20, true_items_seen_share: 0.85}
+        event_predicate_impossible: {pairs: 20, true_items_seen_share: 0.9}
+        event_subject_possible: {pairs: 10, true_items_seen_share: 0.9}
+        event_subject_blocked: {pairs: 16, true_items_seen_share: 0.375}
+        event_subject_impossible: {pairs: 20, true_items_seen_share: 0.95}
+        event_role_possible: {pairs: 6, true_items_seen_share: 0.5}
+        event_role_blocked: {pairs: 5, true_items_seen_share: 0.4}
         event_role_impossible: {pairs: 20, true_items_seen_share: 0.7}
-        event_object_possible: {pairs: 0, true_items_seen_share: null}
-        event_object_blocked: {pairs: 3, true_items_seen_share: 1.0}
-        event_object_impossible: {pairs: 1, true_items_seen_share: 1.0}
-        state_predicate_changed: {pairs: 19, true_items_seen_share: 0.0}
+        event_object_possible: {pairs: 2, true_items_seen_share: 1.0}
+        event_object_blocked: {pairs: 2, true_items_seen_share: 1.0}
+        event_object_impossible: {pairs: 0, true_items_seen_share: null}
+        state_predicate_changed: {pairs: 20, true_items_seen_share: 0.0}
         state_predicate_unchanged: {pairs: 20, true_items_seen_share: 0.0}
-        state_subject_changed: {pairs: 17, true_items_seen_share: 0.0}
+        state_subject_changed: {pairs: 20, true_items_seen_share: 0.0}
         state_subject_unchanged: {pairs: 20, true_items_seen_share: 0.0}
         state_role_changed: {pairs: 0, true_items_seen_share: null}
-        state_role_unchanged: {pairs: 2, true_items_seen_share: 0.0}
-        state_object_changed: {pairs: 1, true_items_seen_share: 0.0}
+        state_role_unchanged: {pairs: 3, true_items_seen_share: 0.0}
+        state_object_changed: {pairs: 8, true_items_seen_share: 0.0}
         state_object_unchanged: {pairs: 20, true_items_seen_share: 0.0}
+        state_frame_changed: {pairs: 0, true_items_seen_share: null}
+        state_frame_unchanged: {pairs: 3, true_items_seen_share: 0.0}
         state_comparison_role: {pairs: 20, true_items_seen_share: 0.0}
         able_now_predicate_blocked: {pairs: 20, true_items_seen_share: 0.0}
         able_now_predicate_impossible: {pairs: 20, true_items_seen_share: 0.0}
@@ -466,29 +468,31 @@ tiny:
         causal_effect_predicate: {pairs: 13, true_items_seen_share: 0.538462, true_statements: 9}
         causal_effect_predicate_lawlike: {pairs: 1, true_items_seen_share: 0.0, true_statements: 1}
         causal_effect_polarity: {pairs: 11, true_items_seen_share: 0.363636, true_statements: 11}
-        causal_effect_event: {pairs: 20, true_items_seen_share: 0.35, true_statements: 10}
-        causal_effect_event_lawlike: {pairs: 3, true_items_seen_share: 0.0, true_statements: 3}
+        causal_effect_event: {pairs: 20, true_items_seen_share: 0.4, true_statements: 10}
+        causal_effect_event_lawlike: {pairs: 5, true_items_seen_share: 0.2, true_statements: 4}
         causal_effect_role: {pairs: 5, true_items_seen_share: 0.4, true_statements: 5}
         causal_effect_role_lawlike: {pairs: 1, true_items_seen_share: 0.0, true_statements: 1}
         causal_effect_condition: {pairs: 0, true_items_seen_share: null, true_statements: 0}
         causal_effect_condition_lawlike: {pairs: 0, true_items_seen_share: null, true_statements: 0}
-        causal_precondition_predicate: {pairs: 11, true_items_seen_share: 0.272727, true_statements: 7}
-        causal_precondition_predicate_lawlike: {pairs: 1, true_items_seen_share: 0.0, true_statements: 1}
+        causal_precondition_predicate: {pairs: 10, true_items_seen_share: 0.3, true_statements: 7}
+        causal_precondition_predicate_lawlike: {pairs: 2, true_items_seen_share: 0.0, true_statements: 2}
         causal_precondition_polarity: {pairs: 14, true_items_seen_share: 0.214286, true_statements: 14}
-        causal_precondition_event: {pairs: 18, true_items_seen_share: 0.166667, true_statements: 12}
-        causal_precondition_event_lawlike: {pairs: 8, true_items_seen_share: 0.5, true_statements: 5}
-        causal_precondition_role: {pairs: 5, true_items_seen_share: 0.2, true_statements: 5}
-        causal_precondition_role_lawlike: {pairs: 0, true_items_seen_share: null, true_statements: 0}
+        causal_precondition_event: {pairs: 17, true_items_seen_share: 0.176471, true_statements: 12}
+        causal_precondition_event_lawlike: {pairs: 9, true_items_seen_share: 0.444444, true_statements: 4}
+        causal_precondition_role: {pairs: 4, true_items_seen_share: 0.25, true_statements: 4}
+        causal_precondition_role_lawlike: {pairs: 1, true_items_seen_share: 0.0, true_statements: 1}
         profile_predicate: {pairs: 0, true_items_seen_share: null, true_statements: 0}
         profile_predicate_lawlike: {pairs: 0, true_items_seen_share: null, true_statements: 0}
         profile_form: {pairs: 1, true_items_seen_share: 0.0, true_statements: 1}
-    seen: {min_share: 0.0, min_set: instance_role, max_share: 1.0, max_set: event_predicate_possible,
-      min_set_code: '`instance_role`', max_set_code: '`event_predicate_possible`'}
+        profile_number: {pairs: 6, true_items_seen_share: 0.0, true_statements: 2}
+        profile_number_lawlike: {pairs: 0, true_items_seen_share: null, true_statements: 0}
+    seen: {min_share: 0.0, min_set: instance_comparison_role, max_share: 1.0, max_set: event_predicate_possible,
+      min_set_code: '`instance_comparison_role`', max_set_code: '`event_predicate_possible`'}
     rule_statements:
       rules: 9
       terms: 35
       stated: 9
-      places: {rules: 1, terms: 3, stated: 0}
+      places: {rules: 1, terms: 3, stated: 3}
     causal:
       causal_sentences: 7
       effect_sentences: 4
@@ -501,7 +505,7 @@ tiny:
         stated: 0
         unstated: {numeric_condition: 0, patient_relative: 1, no_word: 0, pair_condition: 1}
       statements: 25
-      pair_literal_statements: {pair: 6, same: 4, some: 3}
+      pair_literal_statements: {pair: 6, same: 4, some: 3, someof: 0}
       place_event_statements: 5
       pair_literal_sentences: 2
       place_event_sentences: 2
@@ -509,8 +513,10 @@ tiny:
         effects: 3
         precondition_literals: 15
         stated: 12
-        unstated: {someof: 6, pair_condition: 0, numeric_condition: 0, patient_relative: 0, no_word: 0}
-      profile_statements: {symmetric: 0, asymmetric: 1}
+        unstated: {someof: 0, computed: 6, pair_condition: 0, numeric_condition: 0, patient_relative: 0,
+          no_word: 0}
+      profile_statements: {symmetric: 0, asymmetric: 1, partners: 2, backward_partners: 0}
+      backward_causal_sentences: 0
       profile_sentences: 0
     comparisons:
       comparison_sentences: {class: 0, instance: 0}
@@ -518,14 +524,14 @@ tiny:
       comparative_descriptions: 2
       place_comparative_sentences: 0
       numeric_comparative_sentences: 1
-      pole_modifiers: 12
+      pole_modifiers: 13
       pole_restrictions: 0
       compared_poles_across_classes: {participants: 0, places: 0}
       made_on_another_scalar: {participants: 0, places: 0}
       skipped_not_told_apart: {participants: 0, places: 0}
     effect_statements: 11
     precondition_statements: 14
-    states: {events_with_result_share: 0.292683, result_sentences: 12, numeric_state_sentences: 1, numeric_change_sentences: 2}
+    states: {events_with_result_share: 0.3, result_sentences: 12, numeric_state_sentences: 1, numeric_change_sentences: 2}
     pairs_places:
       pair_state_sentences: 2
       pair_change_sentences: 1
@@ -536,17 +542,19 @@ tiny:
       blocked_place_sentences: 0
       blocked_move_sentences: 0
       place_description_sentences: 0
+      framed_pair_state_sentences: 0
+      backward_pair_state_sentences: 0
       place_comparative_sentences: 0
-      place_events: 18
-      moves: 8
-      acts: 10
-      pair_changes: 8
-      move_share: 0.061069
+      place_events: 20
+      moves: 9
+      acts: 11
+      pair_changes: 9
+      move_share: 0.068702
       place_mentions: 7
       place_definite_not_distinguished_share: 0.0
       prepositions: 10
-      state_items_by_kind: {boolean: 40, numeric: 22, pair: 4, location: 5, same: 28}
-      place_event_pairs: 13
+      state_items_by_kind: {boolean: 40, numeric: 24, pair: 10, location: 6, same: 34}
+      place_event_pairs: 12
     class_places:
       documents_about_places: 1
       documents_about_pair_fluents: 1
@@ -562,12 +570,12 @@ tiny:
       nec_sentences: 0
       relation_sentences: 6
       entity_relation_facts: {event_type: 23, place_event_type: 0, place_share: 0.0}
-      profile_pairs: 1
+      profile_pairs: 7
     narratives_short: {entity: 0.75, situational: 0.0}
     cooccurrence:
       pairs: 6
       words:
-        entity: {thematic: 0.873975, taxonomic: 0.270848}
+        entity: {thematic: 0.932898, taxonomic: 0.512542}
         situational: {thematic: 0.994304, taxonomic: 0.625094}
         encyclopedic_category: {thematic: 0.0, taxonomic: 0.260351}
         encyclopedic_feature: {thematic: -0.739812, taxonomic: -0.405971}
@@ -578,17 +586,17 @@ tiny:
         referents:
           thematic_situational_above_encyclopedic: {pearson: true, spearman: true}
           taxonomic_situational_below_encyclopedic: {pearson: false, spearman: false}
-    ambiguity: {ambiguous: 8, share: 0.043243}
-    changed_items_share: {state_predicate_changed: 0.5, state_subject_changed: 0.5, state_role_changed: null,
-      state_object_changed: 0.5}
-    wrote_line: 20 documents, 185 sentences, 929 tokens, 17 scenes, 56 test sets with 651 pairs
-    wrote_code: '`20 documents, 185 sentences, 929 tokens, 17 scenes, 56 test sets with 651 pairs`'
+    ambiguity: {ambiguous: 7, share: 0.038251}
+    changed_items_share: {state_predicate_changed: 0.5, state_subject_changed: 0.55, state_role_changed: null,
+      state_object_changed: 0.6875, state_frame_changed: null}
+    wrote_line: 20 documents, 183 sentences, 933 tokens, 17 scenes, 60 test sets with 663 pairs
+    wrote_code: '`20 documents, 183 sentences, 933 tokens, 17 scenes, 60 test sets with 663 pairs`'
     quick_start_block: '
 
       ```
 
-      wrote runs/corpus/tiny_seed1: 20 documents, 185 sentences, 929 tokens, 17 scenes, 56 test sets with
-      651 pairs
+      wrote runs/corpus/tiny_seed1: 20 documents, 183 sentences, 933 tokens, 17 scenes, 60 test sets with
+      663 pairs
 
       ```
 
@@ -597,9 +605,9 @@ default:
   world:
     name: default
     seed: 1
-    rule_set_id: c30ef0e524a5ae4a725a4acde4b12c5284ada685be3c7c38cb74154ed83cc5a1
-    rule_set_short: c30ef0e524a5
-    rule_set_code: '`c30ef0e524a5...`'
+    rule_set_id: 5f32085f7cc7b1e47daec7add4f37537d28920413431a5155fa7b35712434047
+    rule_set_short: 5f32085f7cc7
+    rule_set_code: '`5f32085f7cc7...`'
     entities: 284
     categories: 56
     fluents: {base: 6, derived: 2}
@@ -627,11 +635,11 @@ default:
       literals:
         total: 19
         by_symbol: {feature: 9, fluent: 2, numeric: 0, pair: 8}
-        by_role: {agent: 6, patient: 13}
+        by_role: {agent: 11, patient: 8}
         from_features: 2
       inherited:
-      - {expression: when NOT patient.PART.21 AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(patient)
-          then patient.NUMFL.1 += 0.3641, code: '`when NOT patient.PART.21 AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(patient)
+      - {expression: when NOT patient.PART.21 AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(agent)
+          then patient.NUMFL.1 += 0.3641, code: '`when NOT patient.PART.21 AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(agent)
           then patient.NUMFL.1 += 0.3641`', holders: 6}
       inherited_count: 1
       own:
@@ -645,22 +653,22 @@ default:
           then patient.BOOLFL.5 := 0`', event_type: EVENTTYPE2.2.1}
       - {expression: 'when agent.PROPERTY.22 then patient.BOOLFL.4 := 0', code: '`when agent.PROPERTY.22
           then patient.BOOLFL.4 := 0`', event_type: EVENTTYPE2.3.2}
-      - {expression: 'when NOT SOME.PAIRFL.3.WITH.PART.26(agent) AND agent.BOOLFL.7 then patient.BOOLFL.3
-          := 0', code: '`when NOT SOME.PAIRFL.3.WITH.PART.26(agent) AND agent.BOOLFL.7 then patient.BOOLFL.3
+      - {expression: 'when NOT SOME.PAIRFL.3.WITH.PART.25(patient) AND agent.BOOLFL.7 then patient.BOOLFL.3
+          := 0', code: '`when NOT SOME.PAIRFL.3.WITH.PART.25(patient) AND agent.BOOLFL.7 then patient.BOOLFL.3
           := 0`', event_type: EVENTTYPE2.3.4}
       own_count: 6
       expressions: ['`when NOT agent.PROPERTY.9 then agent.NUMFL.1 -= 0.2542`, on `EVENTTYPE1.6`', '`when
           NOT agent.BOOLFL.2 then agent.NUMFL.2 += 0.3231`, on `EVENTTYPE1.15`', '`when agent.PROPERTY.27
-          then agent.BOOLFL.2 := 0`, on `EVENTTYPE1.17`', '`when NOT patient.PART.21 AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(patient)
+          then agent.BOOLFL.2 := 0`, on `EVENTTYPE1.17`', '`when NOT patient.PART.21 AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(agent)
           then patient.NUMFL.1 += 0.3641`, on `EVENTTYPE2.1.4`', '`when SOMEOF.PAIRFL.4(patient) then
-          patient.BOOLFL.5 := 0`, on `EVENTTYPE2.2.1`', '`when NOT patient.PART.21 AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(patient)
-          then patient.NUMFL.1 += 0.3641`, on `EVENTTYPE2.2.3`', '`when NOT patient.PART.21 AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(patient)
+          patient.BOOLFL.5 := 0`, on `EVENTTYPE2.2.1`', '`when NOT patient.PART.21 AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(agent)
+          then patient.NUMFL.1 += 0.3641`, on `EVENTTYPE2.2.3`', '`when NOT patient.PART.21 AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(agent)
           then patient.NUMFL.1 += 0.3641`, on `EVENTTYPE2.3.1`', '`when agent.PROPERTY.22 then patient.BOOLFL.4
-          := 0`, on `EVENTTYPE2.3.2`', '`when NOT patient.PART.21 AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(patient)
-          then patient.NUMFL.1 += 0.3641`, on `EVENTTYPE2.3.3`', '`when NOT SOME.PAIRFL.3.WITH.PART.26(agent)
+          := 0`, on `EVENTTYPE2.3.2`', '`when NOT patient.PART.21 AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(agent)
+          then patient.NUMFL.1 += 0.3641`, on `EVENTTYPE2.3.3`', '`when NOT SOME.PAIRFL.3.WITH.PART.25(patient)
           AND agent.BOOLFL.7 then patient.BOOLFL.3 := 0`, on `EVENTTYPE2.3.4`', '`when NOT patient.PART.21
-          AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(patient) then patient.NUMFL.1 += 0.3641`,
-          on `EVENTTYPE2.4.1`', '`when NOT patient.PART.21 AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(patient)
+          AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(agent) then patient.NUMFL.1 += 0.3641`, on
+          `EVENTTYPE2.4.1`', '`when NOT patient.PART.21 AND NOT SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1(agent)
           then patient.NUMFL.1 += 0.3641`, on `EVENTTYPE2.5.3`']
     numeric:
       count: 2
@@ -692,8 +700,8 @@ default:
         by_side: {above: 0, at_or_below: 0}
         by_role: {agent: 0, patient: 0}
       rules_reading_a_threshold: 1
-      changes_per_event: 0.237463
-      drift_changes_per_step: 8.665638
+      changes_per_event: 0.235787
+      drift_changes_per_step: 8.668724
     places:
       'on': true
       places: 12
@@ -705,7 +713,7 @@ default:
       place_event_types: 4
       constraints: 6
       constraint_families: {agent: 0, patient: 0, cross: 2, key_lock: 4, comparison: 0}
-      density: {mean: 0.194029, min: 0.058979, max: 0.263791}
+      density: {mean: 0.18816, min: 0.081573, max: 0.250587}
       approximate_capacities: 0.0
       density_band: [0.05, 0.5]
       outside_density: 0
@@ -722,70 +730,70 @@ default:
       habitats:
         PAIRFL.5:
           by_place_category:
-            PLACECATEGORY.1: {CATEGORY.1: 0.368932, CATEGORY.2: 0.214286, CATEGORY.3: 0.403226, CATEGORY.4: 0.269841}
-            PLACECATEGORY.1.1: {CATEGORY.1: 0.165049, CATEGORY.2: 0.035714, CATEGORY.3: 0.274194, CATEGORY.4: 0.126984}
-            PLACECATEGORY.1.2: {CATEGORY.1: 0.106796, CATEGORY.2: 0.107143, CATEGORY.3: 0.016129, CATEGORY.4: 0.095238}
-            PLACECATEGORY.1.3: {CATEGORY.1: 0.097087, CATEGORY.2: 0.071429, CATEGORY.3: 0.112903, CATEGORY.4: 0.047619}
-            PLACECATEGORY.2: {CATEGORY.1: 0.631068, CATEGORY.2: 0.785714, CATEGORY.3: 0.596774, CATEGORY.4: 0.730159}
-            PLACECATEGORY.2.1: {CATEGORY.1: 0.184466, CATEGORY.2: 0.125, CATEGORY.3: 0.032258, CATEGORY.4: 0.063492}
-            PLACECATEGORY.2.2: {CATEGORY.1: 0.213592, CATEGORY.2: 0.375, CATEGORY.3: 0.306452, CATEGORY.4: 0.333333}
-            PLACECATEGORY.2.3: {CATEGORY.1: 0.23301, CATEGORY.2: 0.285714, CATEGORY.3: 0.258065, CATEGORY.4: 0.333333}
-          largest_deviation: {place_category: PLACECATEGORY.2, superordinate: CATEGORY.2, share: 0.785714,
-            uniform_share: 0.5, deviation: 0.285714, entities: 56}
-          entropy_by_category: {CATEGORY.1: 3.385639, CATEGORY.1.1: 3.185374, CATEGORY.1.1.1: 2.321928,
-            CATEGORY.1.1.2: 2.807355, CATEGORY.1.1.3: 2.521641, CATEGORY.1.1.4: 2.646439, CATEGORY.1.2: 2.903702,
-            CATEGORY.1.2.1: 2.646439, CATEGORY.1.2.2: 2.446439, CATEGORY.1.3: 3.033206, CATEGORY.1.3.1: 1.921928,
-            CATEGORY.1.3.2: 2.251629, CATEGORY.1.3.3: 2.419382, CATEGORY.1.4: 3.122164, CATEGORY.1.4.1: 1.905639,
-            CATEGORY.1.4.2: 2.641604, CATEGORY.1.4.3: 2.521641, CATEGORY.1.4.4: 1.921928, CATEGORY.2: 3.191759,
-            CATEGORY.2.1: 2.655639, CATEGORY.2.1.1: 2.584963, CATEGORY.2.1.2: 2.446439, CATEGORY.2.2: 2.903702,
-            CATEGORY.2.2.1: 2.521641, CATEGORY.2.2.2: 2.5, CATEGORY.2.2.3: 1.921928, CATEGORY.2.3: 2.870951,
-            CATEGORY.2.3.1: 1.905639, CATEGORY.2.3.2: 1.950212, CATEGORY.2.3.3: 2.321928, CATEGORY.3: 3.051614,
-            CATEGORY.3.1: 2.809622, CATEGORY.3.1.1: 2.235926, CATEGORY.3.1.2: 1.792481, CATEGORY.3.1.3: 1.921928,
-            CATEGORY.3.1.4: 2.5, CATEGORY.3.2: 2.4138, CATEGORY.3.2.1: 1.521928, CATEGORY.3.2.2: 2.503258,
-            CATEGORY.3.3: 2.733333, CATEGORY.3.3.1: 2.251629, CATEGORY.3.3.2: 2.251629, CATEGORY.3.3.3: 2.321928,
-            CATEGORY.4: 3.166382, CATEGORY.4.1: 2.610577, CATEGORY.4.1.1: 2.235926, CATEGORY.4.1.2: 2.235926,
-            CATEGORY.4.2: 3.207143, CATEGORY.4.2.1: 2.235926, CATEGORY.4.2.2: 1.918296, CATEGORY.4.2.3: 2.75,
-            CATEGORY.4.2.4: 2.75, CATEGORY.4.3: 2.808695, CATEGORY.4.3.1: 1.752715, CATEGORY.4.3.2: 1.921928,
-            CATEGORY.4.3.3: 2.251629}
-          mean_entropy_by_level: {'1': 3.198849, '2': 2.865993, '3': 2.268713}
+            PLACECATEGORY.1: {CATEGORY.1: 0.320388, CATEGORY.2: 0.196429, CATEGORY.3: 0.370968, CATEGORY.4: 0.269841}
+            PLACECATEGORY.1.1: {CATEGORY.1: 0.087379, CATEGORY.2: 0.017857, CATEGORY.3: 0.193548, CATEGORY.4: 0.111111}
+            PLACECATEGORY.1.2: {CATEGORY.1: 0.116505, CATEGORY.2: 0.071429, CATEGORY.3: 0.016129, CATEGORY.4: 0.079365}
+            PLACECATEGORY.1.3: {CATEGORY.1: 0.116505, CATEGORY.2: 0.107143, CATEGORY.3: 0.16129, CATEGORY.4: 0.079365}
+            PLACECATEGORY.2: {CATEGORY.1: 0.679612, CATEGORY.2: 0.803571, CATEGORY.3: 0.629032, CATEGORY.4: 0.730159}
+            PLACECATEGORY.2.1: {CATEGORY.1: 0.184466, CATEGORY.2: 0.142857, CATEGORY.3: 0.080645, CATEGORY.4: 0.047619}
+            PLACECATEGORY.2.2: {CATEGORY.1: 0.281553, CATEGORY.2: 0.392857, CATEGORY.3: 0.322581, CATEGORY.4: 0.31746}
+            PLACECATEGORY.2.3: {CATEGORY.1: 0.213592, CATEGORY.2: 0.267857, CATEGORY.3: 0.225806, CATEGORY.4: 0.365079}
+          largest_deviation: {place_category: PLACECATEGORY.2, superordinate: CATEGORY.2, share: 0.803571,
+            uniform_share: 0.5, deviation: 0.303571, entities: 56}
+          entropy_by_category: {CATEGORY.1: 3.364236, CATEGORY.1.1: 3.253212, CATEGORY.1.1.1: 2.321928,
+            CATEGORY.1.1.2: 2.521641, CATEGORY.1.1.3: 2.521641, CATEGORY.1.1.4: 2.921928, CATEGORY.1.2: 2.639354,
+            CATEGORY.1.2.1: 2.321928, CATEGORY.1.2.2: 2.370951, CATEGORY.1.3: 2.708695, CATEGORY.1.3.1: 0.970951,
+            CATEGORY.1.3.2: 1.918296, CATEGORY.1.3.3: 1.891061, CATEGORY.1.4: 3.164208, CATEGORY.1.4.1: 2.5,
+            CATEGORY.1.4.2: 2.419382, CATEGORY.1.4.3: 2.521641, CATEGORY.1.4.4: 1.921928, CATEGORY.2: 3.068117,
+            CATEGORY.2.1: 2.45282, CATEGORY.2.1.1: 2.584963, CATEGORY.2.1.2: 2.170951, CATEGORY.2.2: 2.828213,
+            CATEGORY.2.2.1: 2.521641, CATEGORY.2.2.2: 2.5, CATEGORY.2.2.3: 2.321928, CATEGORY.2.3: 2.770951,
+            CATEGORY.2.3.1: 1.905639, CATEGORY.2.3.2: 1.950212, CATEGORY.2.3.3: 2.321928, CATEGORY.3: 3.255355,
+            CATEGORY.3.1: 3.166813, CATEGORY.3.1.1: 2.521641, CATEGORY.3.1.2: 1.792481, CATEGORY.3.1.3: 1.521928,
+            CATEGORY.3.1.4: 2.5, CATEGORY.3.2: 2.610577, CATEGORY.3.2.1: 1.521928, CATEGORY.3.2.2: 2.725481,
+            CATEGORY.3.3: 2.976287, CATEGORY.3.3.1: 2.251629, CATEGORY.3.3.2: 2.584963, CATEGORY.3.3.3: 2.446439,
+            CATEGORY.4: 3.127587, CATEGORY.4.1: 2.549523, CATEGORY.4.1.1: 2.235926, CATEGORY.4.1.2: 2.128085,
+            CATEGORY.4.2: 3.155082, CATEGORY.4.2.1: 2.235926, CATEGORY.4.2.2: 1.918296, CATEGORY.4.2.3: 2.75,
+            CATEGORY.4.2.4: 3.0, CATEGORY.4.3: 2.808695, CATEGORY.4.3.1: 1.891061, CATEGORY.4.3.2: 1.921928,
+            CATEGORY.4.3.3: 1.792481}
+          mean_entropy_by_level: {'1': 3.203824, '2': 2.852648, '3': 2.234378}
           max_entropy: 3.584963
           expected_by_leaf:
             level: 3
-            favorite_ratio: {median: 1.885714, largest: 2.603676, category: CATEGORY.2.3.3, place_category: PLACECATEGORY.2.2}
-            entropy: {mean: 2.360265, uniform: 2.584963}
+            favorite_ratio: {median: 1.854477, largest: 2.722009, category: CATEGORY.2.3.3, place_category: PLACECATEGORY.2.2}
+            entropy: {mean: 2.357777, uniform: 2.584963}
       habitat:
         by_place_category:
-          PLACECATEGORY.1: {CATEGORY.1: 0.368932, CATEGORY.2: 0.214286, CATEGORY.3: 0.403226, CATEGORY.4: 0.269841}
-          PLACECATEGORY.1.1: {CATEGORY.1: 0.165049, CATEGORY.2: 0.035714, CATEGORY.3: 0.274194, CATEGORY.4: 0.126984}
-          PLACECATEGORY.1.2: {CATEGORY.1: 0.106796, CATEGORY.2: 0.107143, CATEGORY.3: 0.016129, CATEGORY.4: 0.095238}
-          PLACECATEGORY.1.3: {CATEGORY.1: 0.097087, CATEGORY.2: 0.071429, CATEGORY.3: 0.112903, CATEGORY.4: 0.047619}
-          PLACECATEGORY.2: {CATEGORY.1: 0.631068, CATEGORY.2: 0.785714, CATEGORY.3: 0.596774, CATEGORY.4: 0.730159}
-          PLACECATEGORY.2.1: {CATEGORY.1: 0.184466, CATEGORY.2: 0.125, CATEGORY.3: 0.032258, CATEGORY.4: 0.063492}
-          PLACECATEGORY.2.2: {CATEGORY.1: 0.213592, CATEGORY.2: 0.375, CATEGORY.3: 0.306452, CATEGORY.4: 0.333333}
-          PLACECATEGORY.2.3: {CATEGORY.1: 0.23301, CATEGORY.2: 0.285714, CATEGORY.3: 0.258065, CATEGORY.4: 0.333333}
-        largest_deviation: {place_category: PLACECATEGORY.2, superordinate: CATEGORY.2, share: 0.785714,
-          uniform_share: 0.5, deviation: 0.285714, entities: 56}
-        entropy_by_category: {CATEGORY.1: 3.385639, CATEGORY.1.1: 3.185374, CATEGORY.1.1.1: 2.321928,
-          CATEGORY.1.1.2: 2.807355, CATEGORY.1.1.3: 2.521641, CATEGORY.1.1.4: 2.646439, CATEGORY.1.2: 2.903702,
-          CATEGORY.1.2.1: 2.646439, CATEGORY.1.2.2: 2.446439, CATEGORY.1.3: 3.033206, CATEGORY.1.3.1: 1.921928,
-          CATEGORY.1.3.2: 2.251629, CATEGORY.1.3.3: 2.419382, CATEGORY.1.4: 3.122164, CATEGORY.1.4.1: 1.905639,
-          CATEGORY.1.4.2: 2.641604, CATEGORY.1.4.3: 2.521641, CATEGORY.1.4.4: 1.921928, CATEGORY.2: 3.191759,
-          CATEGORY.2.1: 2.655639, CATEGORY.2.1.1: 2.584963, CATEGORY.2.1.2: 2.446439, CATEGORY.2.2: 2.903702,
-          CATEGORY.2.2.1: 2.521641, CATEGORY.2.2.2: 2.5, CATEGORY.2.2.3: 1.921928, CATEGORY.2.3: 2.870951,
-          CATEGORY.2.3.1: 1.905639, CATEGORY.2.3.2: 1.950212, CATEGORY.2.3.3: 2.321928, CATEGORY.3: 3.051614,
-          CATEGORY.3.1: 2.809622, CATEGORY.3.1.1: 2.235926, CATEGORY.3.1.2: 1.792481, CATEGORY.3.1.3: 1.921928,
-          CATEGORY.3.1.4: 2.5, CATEGORY.3.2: 2.4138, CATEGORY.3.2.1: 1.521928, CATEGORY.3.2.2: 2.503258,
-          CATEGORY.3.3: 2.733333, CATEGORY.3.3.1: 2.251629, CATEGORY.3.3.2: 2.251629, CATEGORY.3.3.3: 2.321928,
-          CATEGORY.4: 3.166382, CATEGORY.4.1: 2.610577, CATEGORY.4.1.1: 2.235926, CATEGORY.4.1.2: 2.235926,
-          CATEGORY.4.2: 3.207143, CATEGORY.4.2.1: 2.235926, CATEGORY.4.2.2: 1.918296, CATEGORY.4.2.3: 2.75,
-          CATEGORY.4.2.4: 2.75, CATEGORY.4.3: 2.808695, CATEGORY.4.3.1: 1.752715, CATEGORY.4.3.2: 1.921928,
-          CATEGORY.4.3.3: 2.251629}
-        mean_entropy_by_level: {'1': 3.198849, '2': 2.865993, '3': 2.268713}
+          PLACECATEGORY.1: {CATEGORY.1: 0.320388, CATEGORY.2: 0.196429, CATEGORY.3: 0.370968, CATEGORY.4: 0.269841}
+          PLACECATEGORY.1.1: {CATEGORY.1: 0.087379, CATEGORY.2: 0.017857, CATEGORY.3: 0.193548, CATEGORY.4: 0.111111}
+          PLACECATEGORY.1.2: {CATEGORY.1: 0.116505, CATEGORY.2: 0.071429, CATEGORY.3: 0.016129, CATEGORY.4: 0.079365}
+          PLACECATEGORY.1.3: {CATEGORY.1: 0.116505, CATEGORY.2: 0.107143, CATEGORY.3: 0.16129, CATEGORY.4: 0.079365}
+          PLACECATEGORY.2: {CATEGORY.1: 0.679612, CATEGORY.2: 0.803571, CATEGORY.3: 0.629032, CATEGORY.4: 0.730159}
+          PLACECATEGORY.2.1: {CATEGORY.1: 0.184466, CATEGORY.2: 0.142857, CATEGORY.3: 0.080645, CATEGORY.4: 0.047619}
+          PLACECATEGORY.2.2: {CATEGORY.1: 0.281553, CATEGORY.2: 0.392857, CATEGORY.3: 0.322581, CATEGORY.4: 0.31746}
+          PLACECATEGORY.2.3: {CATEGORY.1: 0.213592, CATEGORY.2: 0.267857, CATEGORY.3: 0.225806, CATEGORY.4: 0.365079}
+        largest_deviation: {place_category: PLACECATEGORY.2, superordinate: CATEGORY.2, share: 0.803571,
+          uniform_share: 0.5, deviation: 0.303571, entities: 56}
+        entropy_by_category: {CATEGORY.1: 3.364236, CATEGORY.1.1: 3.253212, CATEGORY.1.1.1: 2.321928,
+          CATEGORY.1.1.2: 2.521641, CATEGORY.1.1.3: 2.521641, CATEGORY.1.1.4: 2.921928, CATEGORY.1.2: 2.639354,
+          CATEGORY.1.2.1: 2.321928, CATEGORY.1.2.2: 2.370951, CATEGORY.1.3: 2.708695, CATEGORY.1.3.1: 0.970951,
+          CATEGORY.1.3.2: 1.918296, CATEGORY.1.3.3: 1.891061, CATEGORY.1.4: 3.164208, CATEGORY.1.4.1: 2.5,
+          CATEGORY.1.4.2: 2.419382, CATEGORY.1.4.3: 2.521641, CATEGORY.1.4.4: 1.921928, CATEGORY.2: 3.068117,
+          CATEGORY.2.1: 2.45282, CATEGORY.2.1.1: 2.584963, CATEGORY.2.1.2: 2.170951, CATEGORY.2.2: 2.828213,
+          CATEGORY.2.2.1: 2.521641, CATEGORY.2.2.2: 2.5, CATEGORY.2.2.3: 2.321928, CATEGORY.2.3: 2.770951,
+          CATEGORY.2.3.1: 1.905639, CATEGORY.2.3.2: 1.950212, CATEGORY.2.3.3: 2.321928, CATEGORY.3: 3.255355,
+          CATEGORY.3.1: 3.166813, CATEGORY.3.1.1: 2.521641, CATEGORY.3.1.2: 1.792481, CATEGORY.3.1.3: 1.521928,
+          CATEGORY.3.1.4: 2.5, CATEGORY.3.2: 2.610577, CATEGORY.3.2.1: 1.521928, CATEGORY.3.2.2: 2.725481,
+          CATEGORY.3.3: 2.976287, CATEGORY.3.3.1: 2.251629, CATEGORY.3.3.2: 2.584963, CATEGORY.3.3.3: 2.446439,
+          CATEGORY.4: 3.127587, CATEGORY.4.1: 2.549523, CATEGORY.4.1.1: 2.235926, CATEGORY.4.1.2: 2.128085,
+          CATEGORY.4.2: 3.155082, CATEGORY.4.2.1: 2.235926, CATEGORY.4.2.2: 1.918296, CATEGORY.4.2.3: 2.75,
+          CATEGORY.4.2.4: 3.0, CATEGORY.4.3: 2.808695, CATEGORY.4.3.1: 1.891061, CATEGORY.4.3.2: 1.921928,
+          CATEGORY.4.3.3: 1.792481}
+        mean_entropy_by_level: {'1': 3.203824, '2': 2.852648, '3': 2.234378}
         max_entropy: 3.584963
         expected_by_leaf:
           level: 3
-          favorite_ratio: {median: 1.885714, largest: 2.603676, category: CATEGORY.2.3.3, place_category: PLACECATEGORY.2.2}
-          entropy: {mean: 2.360265, uniform: 2.584963}
+          favorite_ratio: {median: 1.854477, largest: 2.722009, category: CATEGORY.2.3.3, place_category: PLACECATEGORY.2.2}
+          entropy: {mean: 2.357777, uniform: 2.584963}
     fix_ups: {effects_dropped_contradiction: 0, effects_dropped_duplicate: 0, effects_dropped_empty: 5,
       effects_dropped_no_slot: 0, effects_redrawn: 4, effects_redrawn_dead: 0, effects_dropped_dead: 0,
       literals_dropped_contradiction: 0, literals_dropped_duplicate: 0, literals_dropped_unachievable: 0,
@@ -801,19 +809,19 @@ default:
       count: 1000
       steps: 5509
       events: 8355
-      two_place_share: 0.392579
-      mean_changes_per_event: 0.445961
+      two_place_share: 0.39222
+      mean_changes_per_event: 0.445482
       quiescent_share: 0.0
       precondition_redraws: {EVENTTYPE2.1.1: 1, EVENTTYPE2.1.4: 1, EVENTTYPE2.4.4: 1}
       never_legal: {}
       requirement_redraws: {EVENTTYPE1.8: 1, EVENTTYPE1.11: 1}
-      move_share: 0.063435
-      act_share: 0.023818
-      two_place_share_entities: 0.305326
-      ending_changes_per_move: 0.077358
-      caused_pair_changes: {carried: 6, scope: 41}
-      carried_changes_per_move: 0.00566
-      moves_carrying_share: 0.00566
+      move_share: 0.066786
+      act_share: 0.025015
+      two_place_share_entities: 0.300419
+      ending_changes_per_move: 0.075269
+      caused_pair_changes: {carried: 14, scope: 42}
+      carried_changes_per_move: 0.012545
+      moves_carrying_share: 0.012545
       never_legal_count: 0
       longest_chain: {PAIRFL.4: 1}
       requirement_redraws_count: 2
@@ -823,12 +831,12 @@ default:
       functional: 2
       fluents:
         PAIRFL.1: {symmetry: symmetric, functional: false, initial_rate: 0.0, initial_pairs: 0}
-        PAIRFL.2: {symmetry: symmetric, functional: false, initial_rate: 0.2, initial_pairs: 1804}
+        PAIRFL.2: {symmetry: symmetric, functional: false, initial_rate: 0.2, initial_pairs: 1818}
         PAIRFL.3: {symmetry: symmetric, functional: false, initial_rate: 0.0, initial_pairs: 0}
         PAIRFL.4: {symmetry: asymmetric, functional: true, carry: always, carrier: second, acyclic: true,
-          initial_rate: 0.6, initial_pairs: 162}
+          initial_rate: 0.6, initial_pairs: 159}
         PAIRFL.5: {symmetry: general, functional: true, initial_rate: null, initial_pairs: 284}
-      initial_pairs: 2250
+      initial_pairs: 2261
       precondition_literals:
         total: 22
         by_kind: {pair: 1, pair_some: 2, pair_someof: 1, pair_same: 11, with: 4, chain: 1, partners: 2}
@@ -849,7 +857,7 @@ default:
       condition_literals:
         total: 8
         by_kind: {pair: 0, pair_some: 0, pair_someof: 1, pair_same: 0, with: 7}
-        by_role: {agent: 1, patient: 7}
+        by_role: {agent: 6, patient: 2}
       rules_reading_a_pair_literal: 1
       fix_ups: {precondition_replacement_draws: 45, precondition_replacements: 8, precondition_replacements_failed: 0,
         pair_literals_redrawn: 2, effect_replacement_draws: 33, effect_replacements: 6, pair_effects_redrawn_compiled: 0,
@@ -862,7 +870,7 @@ default:
         chain_condition_replacements: 0, chain_condition_replacements_redrawn: 0, chain_condition_replacements_failed: 0,
         same_location_replacements: 1, same_rules_added: 2, same_rules_short: 0, chain_rules_added: 1,
         chain_rules_short: 0, link_effects_compiled: 1, endings_compiled: 0}
-      changes_per_event: 0.132496
+      changes_per_event: 0.140515
       between_entities: 4
       locations: 1
       place_event_types:
@@ -962,8 +970,8 @@ default:
       two_place_requiring_adjacent: 2
       adjacent_rules_added: 1
       adjacent_rules_short: 0
-      episodes: {moves: 530, moves_to_neighbors: 530, moves_up: 0, moves_down: 396, moves_to_neighbors_share: 1.0,
-        moves_up_share: 0.0, moves_down_share: 0.74717}
+      episodes: {moves: 558, moves_to_neighbors: 558, moves_up: 0, moves_down: 415, moves_to_neighbors_share: 1.0,
+        moves_up_share: 0.0, moves_down_share: 0.743728}
     parts:
       rich_kinds: [PART.5, PART.6, PART.7, PART.10, PART.15, PART.19, PART.22, PART.24, PART.31, PART.38]
       properties: 4
@@ -1046,7 +1054,7 @@ default:
       facts: 49
       by_kind: {fluent: 8, numeric: 5, pair: 5, some: 5, someof: 5, computed: 15, count: 6}
       never_true: [PAIRFL.1, PAIRFL.3, SOME.PAIRFL.1, SOMEOF.PAIRFL.1, SOME.PAIRFL.3, SOMEOF.PAIRFL.3,
-        SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1, SOME.PAIRFL.1.WITH.PROPERTY.11, SOME.PAIRFL.3.WITH.PART.26,
+        SOME.PAIRFL.1.WITH.PART.38.PARTPROPERTY.1, SOME.PAIRFL.1.WITH.PROPERTY.11, SOME.PAIRFL.3.WITH.PART.25,
         SOME.PAIRFL.3.WITH.PART.27]
       never_false: [SOME.PAIRFL.5]
       individual_exceptions: 2002
@@ -1122,7 +1130,7 @@ default:
     categories_with_word: 5
     wrote_line: 284 entities, 8 fluents (2 derived), 2 numeric fluents, 20 one-place and 20 two-place
       event types, 32 constraints, 12 places and 4 place event types, 5 pair fluents (4 between entities,
-      1 location fluent); rule set c30ef0e524a5
+      1 location fluent); rule set 5f32085f7cc7
     redraw_notes: 'note: the preconditions of EVENTTYPE2.1.1 were drawn again 1 time(s)
 
       note: the preconditions of EVENTTYPE2.1.4 were drawn again 1 time(s)
@@ -1138,7 +1146,7 @@ default:
 
       wrote runs/world/default_seed1: 284 entities, 8 fluents (2 derived), 2 numeric fluents, 20 one-place
       and 20 two-place event types, 32 constraints, 12 places and 4 place event types, 5 pair fluents
-      (4 between entities, 1 location fluent); rule set c30ef0e524a5
+      (4 between entities, 1 location fluent); rule set 5f32085f7cc7
 
       note: the preconditions of EVENTTYPE2.1.1 were drawn again 1 time(s)
 
@@ -1156,169 +1164,177 @@ default:
   corpus:
     name: default
     seed: 1
-    world: c30ef0e524a5
+    world: 5f32085f7cc7
     documents: 10000
-    sentences: 99570
-    by_level: {class: 49240, instance: 6136, event: 28723, state: 3780, change: 9072, able_now: 2619}
-    tokens: 476442
-    scenes: 10089
-    events: 83150
+    sentences: 99841
+    by_level: {class: 49383, instance: 6002, event: 28962, state: 3802, change: 9029, able_now: 2663}
+    tokens: 479399
+    scenes: 10080
+    events: 83048
     lexemes:
       total: 277
       content: 251
       function: 26
       without_word: {}
     test_sets:
-      count: 56
-      pairs: 18322
-      items: 36644
+      count: 60
+      pairs: 18465
+      items: 36930
       by_set:
-        class_predicate: {pairs: 500, true_items_seen_share: 0.724}
-        class_predicate_lawlike: {pairs: 391, true_items_seen_share: 0.647059}
-        class_subject: {pairs: 500, true_items_seen_share: 0.642}
-        class_subject_lawlike: {pairs: 337, true_items_seen_share: 0.664688}
-        class_quantifier: {pairs: 500, true_items_seen_share: 0.764}
-        class_quantifier_lawlike: {pairs: 500, true_items_seen_share: 0.632}
-        class_role: {pairs: 500, true_items_seen_share: 0.344}
-        instance_predicate: {pairs: 500, true_items_seen_share: 0.406}
-        instance_subject: {pairs: 500, true_items_seen_share: 0.514}
+        class_predicate: {pairs: 500, true_items_seen_share: 0.672}
+        class_predicate_lawlike: {pairs: 389, true_items_seen_share: 0.652956}
+        class_subject: {pairs: 500, true_items_seen_share: 0.6}
+        class_subject_lawlike: {pairs: 371, true_items_seen_share: 0.617251}
+        class_quantifier: {pairs: 500, true_items_seen_share: 0.766}
+        class_quantifier_lawlike: {pairs: 500, true_items_seen_share: 0.618}
+        class_role: {pairs: 500, true_items_seen_share: 0.332}
+        instance_predicate: {pairs: 500, true_items_seen_share: 0.42}
+        instance_subject: {pairs: 500, true_items_seen_share: 0.504}
         instance_role: {pairs: 500, true_items_seen_share: 0.012}
-        instance_comparison_predicate: {pairs: 500, true_items_seen_share: 0.018}
-        instance_comparison_role: {pairs: 500, true_items_seen_share: 0.022}
-        event_predicate_possible: {pairs: 500, true_items_seen_share: 0.908}
-        event_predicate_blocked: {pairs: 500, true_items_seen_share: 0.876}
-        event_predicate_impossible: {pairs: 500, true_items_seen_share: 0.878}
-        event_subject_possible: {pairs: 500, true_items_seen_share: 0.868}
+        instance_comparison_predicate: {pairs: 500, true_items_seen_share: 0.014}
+        instance_comparison_role: {pairs: 500, true_items_seen_share: 0.01}
+        event_predicate_possible: {pairs: 500, true_items_seen_share: 0.936}
+        event_predicate_blocked: {pairs: 500, true_items_seen_share: 0.84}
+        event_predicate_impossible: {pairs: 500, true_items_seen_share: 0.894}
+        event_subject_possible: {pairs: 500, true_items_seen_share: 0.88}
         event_subject_blocked: {pairs: 500, true_items_seen_share: 0.878}
-        event_subject_impossible: {pairs: 500, true_items_seen_share: 0.958}
-        event_role_possible: {pairs: 327, true_items_seen_share: 0.681957}
-        event_role_blocked: {pairs: 500, true_items_seen_share: 0.346}
-        event_role_impossible: {pairs: 500, true_items_seen_share: 0.756}
-        event_object_possible: {pairs: 117, true_items_seen_share: 1.0}
-        event_object_blocked: {pairs: 490, true_items_seen_share: 1.0}
-        event_object_impossible: {pairs: 244, true_items_seen_share: 1.0}
+        event_subject_impossible: {pairs: 500, true_items_seen_share: 0.916}
+        event_role_possible: {pairs: 304, true_items_seen_share: 0.618421}
+        event_role_blocked: {pairs: 500, true_items_seen_share: 0.33}
+        event_role_impossible: {pairs: 500, true_items_seen_share: 0.75}
+        event_object_possible: {pairs: 122, true_items_seen_share: 1.0}
+        event_object_blocked: {pairs: 380, true_items_seen_share: 1.0}
+        event_object_impossible: {pairs: 387, true_items_seen_share: 1.0}
         state_predicate_changed: {pairs: 500, true_items_seen_share: 0.0}
         state_predicate_unchanged: {pairs: 500, true_items_seen_share: 0.0}
         state_subject_changed: {pairs: 500, true_items_seen_share: 0.0}
         state_subject_unchanged: {pairs: 500, true_items_seen_share: 0.0}
-        state_role_changed: {pairs: 0, true_items_seen_share: null}
-        state_role_unchanged: {pairs: 4, true_items_seen_share: 0.0}
-        state_object_changed: {pairs: 379, true_items_seen_share: 0.0}
+        state_role_changed: {pairs: 1, true_items_seen_share: 0.0}
+        state_role_unchanged: {pairs: 48, true_items_seen_share: 0.0}
+        state_object_changed: {pairs: 357, true_items_seen_share: 0.0}
         state_object_unchanged: {pairs: 500, true_items_seen_share: 0.0}
+        state_frame_changed: {pairs: 1, true_items_seen_share: 0.0}
+        state_frame_unchanged: {pairs: 45, true_items_seen_share: 0.0}
         state_comparison_role: {pairs: 500, true_items_seen_share: 0.0}
         able_now_predicate_blocked: {pairs: 500, true_items_seen_share: 0.0}
         able_now_predicate_impossible: {pairs: 500, true_items_seen_share: 0.0}
         able_now_subject_blocked: {pairs: 500, true_items_seen_share: 0.0}
         able_now_subject_impossible: {pairs: 500, true_items_seen_share: 0.0}
-        causal_effect_predicate: {pairs: 247, true_items_seen_share: 1.0, true_statements: 68}
-        causal_effect_predicate_lawlike: {pairs: 60, true_items_seen_share: 1.0, true_statements: 37}
+        causal_effect_predicate: {pairs: 244, true_items_seen_share: 1.0, true_statements: 69}
+        causal_effect_predicate_lawlike: {pairs: 63, true_items_seen_share: 1.0, true_statements: 38}
         causal_effect_polarity: {pairs: 78, true_items_seen_share: 1.0, true_statements: 78}
         causal_effect_event: {pairs: 500, true_items_seen_share: 1.0, true_statements: 75}
-        causal_effect_event_lawlike: {pairs: 121, true_items_seen_share: 1.0, true_statements: 38}
-        causal_effect_role: {pairs: 41, true_items_seen_share: 1.0, true_statements: 41}
-        causal_effect_role_lawlike: {pairs: 7, true_items_seen_share: 1.0, true_statements: 7}
-        causal_effect_condition: {pairs: 4, true_items_seen_share: 1.0, true_statements: 4}
-        causal_effect_condition_lawlike: {pairs: 0, true_items_seen_share: null, true_statements: 0}
-        causal_precondition_predicate: {pairs: 194, true_items_seen_share: 1.0, true_statements: 50}
-        causal_precondition_predicate_lawlike: {pairs: 43, true_items_seen_share: 1.0, true_statements: 25}
+        causal_effect_event_lawlike: {pairs: 124, true_items_seen_share: 1.0, true_statements: 38}
+        causal_effect_role: {pairs: 39, true_items_seen_share: 1.0, true_statements: 39}
+        causal_effect_role_lawlike: {pairs: 9, true_items_seen_share: 1.0, true_statements: 9}
+        causal_effect_condition: {pairs: 3, true_items_seen_share: 1.0, true_statements: 3}
+        causal_effect_condition_lawlike: {pairs: 1, true_items_seen_share: 1.0, true_statements: 1}
+        causal_precondition_predicate: {pairs: 198, true_items_seen_share: 1.0, true_statements: 51}
+        causal_precondition_predicate_lawlike: {pairs: 39, true_items_seen_share: 1.0, true_statements: 21}
         causal_precondition_polarity: {pairs: 69, true_items_seen_share: 1.0, true_statements: 69}
-        causal_precondition_event: {pairs: 500, true_items_seen_share: 1.0, true_statements: 69}
-        causal_precondition_event_lawlike: {pairs: 132, true_items_seen_share: 1.0, true_statements: 30}
-        causal_precondition_role: {pairs: 29, true_items_seen_share: 1.0, true_statements: 29}
-        causal_precondition_role_lawlike: {pairs: 4, true_items_seen_share: 1.0, true_statements: 4}
-        profile_predicate: {pairs: 2, true_items_seen_share: 1.0, true_statements: 2}
+        causal_precondition_event: {pairs: 500, true_items_seen_share: 1.0, true_statements: 68}
+        causal_precondition_event_lawlike: {pairs: 149, true_items_seen_share: 1.0, true_statements: 28}
+        causal_precondition_role: {pairs: 30, true_items_seen_share: 1.0, true_statements: 30}
+        causal_precondition_role_lawlike: {pairs: 3, true_items_seen_share: 1.0, true_statements: 3}
+        profile_predicate: {pairs: 3, true_items_seen_share: 1.0, true_statements: 3}
         profile_predicate_lawlike: {pairs: 0, true_items_seen_share: null, true_statements: 0}
         profile_form: {pairs: 2, true_items_seen_share: 1.0, true_statements: 2}
-    seen: {min_share: 0.012, min_set: instance_role, max_share: 1.0, max_set: event_object_possible, min_set_code: '`instance_role`',
-      max_set_code: '`event_object_possible`'}
+        profile_number: {pairs: 6, true_items_seen_share: 1.0, true_statements: 2}
+        profile_number_lawlike: {pairs: 0, true_items_seen_share: null, true_statements: 0}
+    seen: {min_share: 0.01, min_set: instance_comparison_role, max_share: 1.0, max_set: event_object_possible,
+      min_set_code: '`instance_comparison_role`', max_set_code: '`event_object_possible`'}
     rule_statements:
       rules: 50
       terms: 108
       stated: 61
-      places: {rules: 3, terms: 6, stated: 1}
+      places: {rules: 3, terms: 10, stated: 8}
     causal:
-      causal_sentences: 2725
-      effect_sentences: 1461
-      precondition_sentences: 1264
+      causal_sentences: 2715
+      effect_sentences: 1464
+      precondition_sentences: 1251
       raises_sentences: 147
       lowers_sentences: 121
-      conditional_sentences: 75
+      conditional_sentences: 76
       conditional_effects:
         conditional_effects: 12
         stated: 4
         unstated: {numeric_condition: 0, patient_relative: 0, no_word: 0, pair_condition: 8}
       statements: 147
-      pair_literal_statements: {pair: 15, same: 13, some: 6}
+      pair_literal_statements: {pair: 15, same: 13, some: 6, someof: 0}
       place_event_statements: 13
-      pair_literal_sentences: 623
-      place_event_sentences: 253
+      pair_literal_sentences: 605
+      place_event_sentences: 246
       pair_entries:
         effects: 8
         precondition_literals: 39
         stated: 33
-        unstated: {someof: 14, pair_condition: 0, numeric_condition: 0, patient_relative: 0, no_word: 0}
-      profile_statements: {symmetric: 1, asymmetric: 1}
-      profile_sentences: 30
+        unstated: {someof: 1, computed: 13, pair_condition: 0, numeric_condition: 0, patient_relative: 0,
+          no_word: 0}
+      profile_statements: {symmetric: 1, asymmetric: 1, partners: 2, backward_partners: 0}
+      backward_causal_sentences: 26
+      profile_sentences: 60
     comparisons:
-      comparison_sentences: {class: 299, instance: 218}
-      comparative_sentences: {class: 5337, instance: 593}
-      comparative_descriptions: 971
-      place_comparative_sentences: 82
-      numeric_comparative_sentences: 460
-      pole_modifiers: 2727
-      pole_restrictions: 311
-      compared_poles_across_classes: {participants: 13, places: 23}
+      comparison_sentences: {class: 257, instance: 200}
+      comparative_sentences: {class: 5372, instance: 608}
+      comparative_descriptions: 981
+      place_comparative_sentences: 92
+      numeric_comparative_sentences: 465
+      pole_modifiers: 3165
+      pole_restrictions: 315
+      compared_poles_across_classes: {participants: 20, places: 33}
       made_on_another_scalar: {participants: 0, places: 0}
       skipped_not_told_apart: {participants: 0, places: 0}
     effect_statements: 78
     precondition_statements: 69
-    states: {events_with_result_share: 0.315844, result_sentences: 9072, numeric_state_sentences: 585,
-      numeric_change_sentences: 2644}
+    states: {events_with_result_share: 0.311753, result_sentences: 9029, numeric_state_sentences: 570,
+      numeric_change_sentences: 2658}
     pairs_places:
-      pair_state_sentences: 623
-      pair_change_sentences: 834
-      location_sentences: 1267
-      move_sentences: 1718
-      act_sentences: 602
-      same_state_sentences: 84
-      blocked_place_sentences: 542
-      blocked_move_sentences: 398
-      place_description_sentences: 214
-      place_comparative_sentences: 82
-      place_events: 7162
-      moves: 5283
-      acts: 1879
-      pair_changes: 5707
-      move_share: 0.063536
-      place_mentions: 4617
-      place_definite_not_distinguished_share: 0.010381
+      pair_state_sentences: 648
+      pair_change_sentences: 880
+      location_sentences: 1329
+      move_sentences: 1879
+      act_sentences: 626
+      same_state_sentences: 93
+      blocked_place_sentences: 603
+      blocked_move_sentences: 431
+      place_description_sentences: 212
+      framed_pair_state_sentences: 42
+      backward_pair_state_sentences: 36
+      place_comparative_sentences: 92
+      place_events: 7599
+      moves: 5656
+      acts: 1943
+      pair_changes: 6081
+      move_share: 0.068105
+      place_mentions: 4929
+      place_definite_not_distinguished_share: 0.010886
       prepositions: 13
-      state_items_by_kind: {boolean: 1285, numeric: 538, pair: 129, location: 286, same: 645}
-      place_event_pairs: 1171
+      state_items_by_kind: {boolean: 1332, numeric: 512, pair: 195, location: 325, same: 588}
+      place_event_pairs: 1210
     class_places:
       documents_about_places: 764
-      documents_about_pair_fluents: 63
-      by_topic: {category: 2445, place_category: 560, property: 542, part: 512, event_unary: 245, event: 308,
-        fluent: 83, numeric_fluent: 22, place_property: 157, place_part: 0, place_event: 47, pair_fluent: 63,
-        about_places: 764, about_pair_fluents: 63}
-      class_sentences: 5187
-      feature_sentences: 3017
-      capacity_sentences: 279
-      pole_sentences: 218
-      comparison_fact_sentences: 793
-      membership_sentences: 880
-      nec_sentences: 1144
-      relation_sentences: 2079
-      entity_relation_facts: {event_type: 6258, place_event_type: 102, place_share: 0.016038}
-      profile_pairs: 4
-    narratives_short: {entity: 0.436627, situational: 0.386786}
+      documents_about_pair_fluents: 64
+      by_topic: {category: 2445, place_category: 559, property: 542, part: 512, event_unary: 246, event: 310,
+        fluent: 83, numeric_fluent: 22, place_property: 158, place_part: 0, place_event: 47, pair_fluent: 64,
+        about_places: 764, about_pair_fluents: 64}
+      class_sentences: 5319
+      feature_sentences: 3217
+      capacity_sentences: 250
+      pole_sentences: 176
+      comparison_fact_sentences: 814
+      membership_sentences: 862
+      nec_sentences: 1556
+      relation_sentences: 2051
+      entity_relation_facts: {event_type: 6253, place_event_type: 104, place_share: 0.01636}
+      profile_pairs: 11
+    narratives_short: {entity: 0.424712, situational: 0.395951}
     cooccurrence:
       pairs: 741
       words:
-        entity: {thematic: 0.414702, taxonomic: 0.09788}
-        situational: {thematic: 0.364576, taxonomic: 0.056954}
-        encyclopedic_category: {thematic: -0.150694, taxonomic: 0.453045}
-        encyclopedic_feature: {thematic: 0.088055, taxonomic: 0.184049}
+        entity: {thematic: 0.450731, taxonomic: 0.052108}
+        situational: {thematic: 0.39293, taxonomic: 0.121471}
+        encyclopedic_category: {thematic: -0.15053, taxonomic: 0.449734}
+        encyclopedic_feature: {thematic: 0.089098, taxonomic: 0.181597}
       check:
         words:
           thematic_situational_above_encyclopedic: {pearson: true, spearman: true}
@@ -1326,19 +1342,19 @@ default:
         referents:
           thematic_situational_above_encyclopedic: {pearson: true, spearman: true}
           taxonomic_situational_below_encyclopedic: {pearson: true, spearman: true}
-    ambiguity: {ambiguous: 5586, share: 0.056101}
-    changed_items_share: {state_predicate_changed: 0.518, state_subject_changed: 0.519, state_role_changed: null,
-      state_object_changed: 0.621372}
-    wrote_line: 10000 documents, 99570 sentences, 476442 tokens, 10089 scenes, 56 test sets with 18322
+    ambiguity: {ambiguous: 5549, share: 0.055578}
+    changed_items_share: {state_predicate_changed: 0.527, state_subject_changed: 0.518, state_role_changed: 0.5,
+      state_object_changed: 0.616246, state_frame_changed: 0.5}
+    wrote_line: 10000 documents, 99841 sentences, 479399 tokens, 10080 scenes, 60 test sets with 18465
       pairs
-    wrote_code: '`10000 documents, 99570 sentences, 476442 tokens, 10089 scenes, 56 test sets with 18322
+    wrote_code: '`10000 documents, 99841 sentences, 479399 tokens, 10080 scenes, 60 test sets with 18465
       pairs`'
     quick_start_block: '
 
       ```
 
-      wrote runs/corpus/default_seed1: 10000 documents, 99570 sentences, 476442 tokens, 10089 scenes,
-      56 test sets with 18322 pairs
+      wrote runs/corpus/default_seed1: 10000 documents, 99841 sentences, 479399 tokens, 10080 scenes,
+      60 test sets with 18465 pairs
 
       ```
 
@@ -1347,9 +1363,9 @@ tiny_pairs:
   world:
     name: tiny_pairs
     seed: 1
-    rule_set_id: e0dc987675ff4cc80d1d3395f7ee43b4357d8586c19a5ff80aa0c536d6472772
-    rule_set_short: e0dc987675ff
-    rule_set_code: '`e0dc987675ff...`'
+    rule_set_id: 67104c295079df70629ddfb6c80cb5efc720da5184ef771ae58f637acb033147
+    rule_set_short: 67104c295079
+    rule_set_code: '`67104c295079...`'
     entities: 12
     categories: 6
     fluents: {base: 3, derived: 1}
@@ -1563,7 +1579,7 @@ tiny_pairs:
         two_place.patient: {patient: 4, theme: 0, patient and theme: 0, neither: 0}
     categories_with_word: 2
     wrote_line: 12 entities, 4 fluents (1 derived), 2 numeric fluents, 4 one-place and 4 two-place event
-      types, 12 constraints, 4 places and 2 place event types, 4 pair fluents; rule set e0dc987675ff
+      types, 12 constraints, 4 places and 2 place event types, 4 pair fluents; rule set 67104c295079
     redraw_notes: ''
     quick_start_block: '
 
@@ -1571,7 +1587,7 @@ tiny_pairs:
 
       wrote runs/world/tiny_pairs_seed1: 12 entities, 4 fluents (1 derived), 2 numeric fluents, 4 one-place
       and 4 two-place event types, 12 constraints, 4 places and 2 place event types, 4 pair fluents; rule
-      set e0dc987675ff
+      set 67104c295079
 
       ```
 
@@ -1580,9 +1596,9 @@ tiny_place_chain:
   world:
     name: tiny_place_chain
     seed: 1
-    rule_set_id: b401b654772bfa2470ac594dac07ccecd0bc3607455196ca1627ab09f6334ed9
-    rule_set_short: b401b654772b
-    rule_set_code: '`b401b654772b...`'
+    rule_set_id: ffb6d9ba31cfab6ddefa68937685546fbb8f011da2f6c54e5e0cb377b06c3549
+    rule_set_short: ffb6d9ba31cf
+    rule_set_code: '`ffb6d9ba31cf...`'
     entities: 12
     categories: 6
     fluents: {base: 3, derived: 1}
@@ -1850,7 +1866,7 @@ tiny_place_chain:
     categories_with_word: 2
     wrote_line: 12 entities, 4 fluents (1 derived), 2 numeric fluents, 4 one-place and 4 two-place event
       types, 12 constraints, 4 places and 2 place event types, 2 pair fluents (1 between entities, 1 location
-      fluent); rule set b401b654772b
+      fluent); rule set ffb6d9ba31cf
     redraw_notes: ''
     quick_start_block: '
 
@@ -1858,7 +1874,7 @@ tiny_place_chain:
 
       wrote runs/world/tiny_place_chain_seed1: 12 entities, 4 fluents (1 derived), 2 numeric fluents,
       4 one-place and 4 two-place event types, 12 constraints, 4 places and 2 place event types, 2 pair
-      fluents (1 between entities, 1 location fluent); rule set b401b654772b
+      fluents (1 between entities, 1 location fluent); rule set ffb6d9ba31cf
 
       ```
 
@@ -1867,9 +1883,9 @@ tiny_carry:
   world:
     name: tiny_carry
     seed: 1
-    rule_set_id: 5f67909b8e1911986ebe5d91988f9e4d6075f9a31d14acc6bd290856d1b34805
-    rule_set_short: 5f67909b8e19
-    rule_set_code: '`5f67909b8e19...`'
+    rule_set_id: 77da0157ee94c904d2664b51ede9338f8ac803e2ff40643a27509a044862a97d
+    rule_set_short: 77da0157ee94
+    rule_set_code: '`77da0157ee94...`'
     entities: 12
     categories: 6
     fluents: {base: 3, derived: 1}
@@ -1938,8 +1954,8 @@ tiny_carry:
         by_side: {above: 0, at_or_below: 0}
         by_role: {agent: 0, patient: 0}
       rules_reading_a_threshold: 1
-      changes_per_event: 0.219447
-      drift_changes_per_step: 8.323497
+      changes_per_event: 0.197567
+      drift_changes_per_step: 8.362353
     places:
       'on': true
       places: 4
@@ -1951,7 +1967,7 @@ tiny_carry:
       place_event_types: 2
       constraints: 2
       constraint_families: {agent: 0, patient: 0, cross: 2, key_lock: 0, comparison: 0}
-      density: {mean: 0.375, min: 0.25, max: 0.5}
+      density: {mean: 0.166666, min: 0.083333, max: 0.25}
       approximate_capacities: 0.0
       density_band: [0.05, 0.5]
       outside_density: 0
@@ -1965,32 +1981,32 @@ tiny_carry:
       habitats:
         PAIRFL.3:
           by_place_category:
-            PLACECATEGORY.1: {CATEGORY.1: 0.333333, CATEGORY.2: 0.5}
-            PLACECATEGORY.2: {CATEGORY.1: 0.666667, CATEGORY.2: 0.5}
-          largest_deviation: {place_category: PLACECATEGORY.1, superordinate: CATEGORY.1, share: 0.333333,
+            PLACECATEGORY.1: {CATEGORY.1: 0.666667, CATEGORY.2: 0.666667}
+            PLACECATEGORY.2: {CATEGORY.1: 0.333333, CATEGORY.2: 0.333333}
+          largest_deviation: {place_category: PLACECATEGORY.1, superordinate: CATEGORY.1, share: 0.666667,
             uniform_share: 0.5, deviation: 0.166667, entities: 6}
-          entropy_by_category: {CATEGORY.1: 1.584963, CATEGORY.1.1: 1.584963, CATEGORY.1.2: 1.584963,
-            CATEGORY.2: 1.459148, CATEGORY.2.1: 0.918296, CATEGORY.2.2: 0.918296}
-          mean_entropy_by_level: {'1': 1.522055, '2': 1.251629}
+          entropy_by_category: {CATEGORY.1: 1.792481, CATEGORY.1.1: 0.918296, CATEGORY.1.2: 1.584963,
+            CATEGORY.2: 1.459148, CATEGORY.2.1: 1.584963, CATEGORY.2.2: 0.918296}
+          mean_entropy_by_level: {'1': 1.625815, '2': 1.251629}
           max_entropy: 2.0
           expected_by_leaf:
             level: 2
-            favorite_ratio: {median: 1.164103, largest: 1.2, category: CATEGORY.1.2, place_category: PLACECATEGORY.2}
-            entropy: {mean: 0.981929, uniform: 1.0}
+            favorite_ratio: {median: 1.0, largest: 1.0, category: CATEGORY.2.2, place_category: PLACECATEGORY.1}
+            entropy: {mean: 1.0, uniform: 1.0}
       habitat:
         by_place_category:
-          PLACECATEGORY.1: {CATEGORY.1: 0.333333, CATEGORY.2: 0.5}
-          PLACECATEGORY.2: {CATEGORY.1: 0.666667, CATEGORY.2: 0.5}
-        largest_deviation: {place_category: PLACECATEGORY.1, superordinate: CATEGORY.1, share: 0.333333,
+          PLACECATEGORY.1: {CATEGORY.1: 0.666667, CATEGORY.2: 0.666667}
+          PLACECATEGORY.2: {CATEGORY.1: 0.333333, CATEGORY.2: 0.333333}
+        largest_deviation: {place_category: PLACECATEGORY.1, superordinate: CATEGORY.1, share: 0.666667,
           uniform_share: 0.5, deviation: 0.166667, entities: 6}
-        entropy_by_category: {CATEGORY.1: 1.584963, CATEGORY.1.1: 1.584963, CATEGORY.1.2: 1.584963, CATEGORY.2: 1.459148,
-          CATEGORY.2.1: 0.918296, CATEGORY.2.2: 0.918296}
-        mean_entropy_by_level: {'1': 1.522055, '2': 1.251629}
+        entropy_by_category: {CATEGORY.1: 1.792481, CATEGORY.1.1: 0.918296, CATEGORY.1.2: 1.584963, CATEGORY.2: 1.459148,
+          CATEGORY.2.1: 1.584963, CATEGORY.2.2: 0.918296}
+        mean_entropy_by_level: {'1': 1.625815, '2': 1.251629}
         max_entropy: 2.0
         expected_by_leaf:
           level: 2
-          favorite_ratio: {median: 1.164103, largest: 1.2, category: CATEGORY.1.2, place_category: PLACECATEGORY.2}
-          entropy: {mean: 0.981929, uniform: 1.0}
+          favorite_ratio: {median: 1.0, largest: 1.0, category: CATEGORY.2.2, place_category: PLACECATEGORY.1}
+          entropy: {mean: 1.0, uniform: 1.0}
     fix_ups: {effects_dropped_contradiction: 0, effects_dropped_duplicate: 0, effects_dropped_empty: 0,
       effects_dropped_no_slot: 0, effects_redrawn: 1, effects_redrawn_dead: 0, effects_dropped_dead: 0,
       literals_dropped_contradiction: 0, literals_dropped_duplicate: 0, literals_dropped_unachievable: 0,
@@ -2005,21 +2021,21 @@ tiny_carry:
     episodes:
       count: 1000
       steps: 5456
-      events: 8207
-      two_place_share: 0.267576
-      mean_changes_per_event: 0.179603
+      events: 8220
+      two_place_share: 0.28163
+      mean_changes_per_event: 0.184428
       quiescent_share: 0.0
       precondition_redraws: {}
       never_legal: {}
-      move_share: 0.125015
+      move_share: 0.05219
       act_share: 0.0
-      two_place_share_entities: 0.142561
-      ending_changes_per_move: 0.143275
-      caused_pair_changes: {carried: 246, scope: 147}
-      carried_changes_per_move: 0.119883
-      moves_carrying_share: 0.098441
+      two_place_share_entities: 0.22944
+      ending_changes_per_move: 0.086247
+      caused_pair_changes: {carried: 738, scope: 37}
+      carried_changes_per_move: 0.86014
+      moves_carrying_share: 0.566434
       never_legal_count: 0
-      longest_chain: {PAIRFL.1: 4, PAIRFL.2: 2}
+      longest_chain: {PAIRFL.1: 4, PAIRFL.2: 4}
     pair_fluents:
       count: 3
       by_symmetry: {symmetric: 0, asymmetric: 0, general: 3}
@@ -2060,7 +2076,7 @@ tiny_carry:
         adds_kept_unconditional: 0, pair_literals_redrawn_implied: 0, pair_literals_dropped_implied: 0,
         pair_deletes_redrawn_dead: 0, pair_deletes_dropped_dead: 0, pair_effects_redrawn_reverse: 0, same_location_replacements: 0,
         same_rules_added: 1, same_rules_short: 1, chain_rules_added: 0, chain_rules_short: 0}
-      changes_per_event: 0.43073
+      changes_per_event: 0.391971
       between_entities: 2
       locations: 1
       place_event_types:
@@ -2176,7 +2192,7 @@ tiny_carry:
     categories_with_word: 2
     wrote_line: 12 entities, 4 fluents (1 derived), 2 numeric fluents, 4 one-place and 4 two-place event
       types, 12 constraints, 4 places and 2 place event types, 3 pair fluents (2 between entities, 1 location
-      fluent); rule set 5f67909b8e19
+      fluent); rule set 77da0157ee94
     redraw_notes: ''
     quick_start_block: '
 
@@ -2184,7 +2200,7 @@ tiny_carry:
 
       wrote runs/world/tiny_carry_seed1: 12 entities, 4 fluents (1 derived), 2 numeric fluents, 4 one-place
       and 4 two-place event types, 12 constraints, 4 places and 2 place event types, 3 pair fluents (2
-      between entities, 1 location fluent); rule set 5f67909b8e19
+      between entities, 1 location fluent); rule set 77da0157ee94
 
       ```
 
@@ -2193,9 +2209,9 @@ tiny_assembly:
   world:
     name: tiny_assembly
     seed: 1
-    rule_set_id: 61ba3d6dba8af89c3fc8eefb66f2c026887b40fa89c897c798be70dad629745f
-    rule_set_short: 61ba3d6dba8a
-    rule_set_code: '`61ba3d6dba8a...`'
+    rule_set_id: 6bbae6ef761ebc827762ea6343dc94d92d53310b7a096987e315d3822f2e364a
+    rule_set_short: 6bbae6ef761e
+    rule_set_code: '`6bbae6ef761e...`'
     entities: 12
     categories: 6
     fluents: {base: 3, derived: 1}
@@ -2262,8 +2278,8 @@ tiny_assembly:
         by_side: {above: 1, at_or_below: 0}
         by_role: {agent: 1, patient: 0}
       rules_reading_a_threshold: 0
-      changes_per_event: 0.002963
-      drift_changes_per_step: 8.611081
+      changes_per_event: 0.001105
+      drift_changes_per_step: 8.60998
     places:
       'on': true
       places: 4
@@ -2275,7 +2291,7 @@ tiny_assembly:
       place_event_types: 2
       constraints: 2
       constraint_families: {agent: 0, patient: 0, cross: 2, key_lock: 0, comparison: 0}
-      density: {mean: 0.375, min: 0.25, max: 0.5}
+      density: {mean: 0.166666, min: 0.083333, max: 0.25}
       approximate_capacities: 0.0
       density_band: [0.05, 0.5]
       outside_density: 0
@@ -2288,32 +2304,32 @@ tiny_assembly:
       habitats:
         PAIRFL.2:
           by_place_category:
-            PLACECATEGORY.1: {CATEGORY.1: 0.333333, CATEGORY.2: 0.5}
-            PLACECATEGORY.2: {CATEGORY.1: 0.666667, CATEGORY.2: 0.5}
-          largest_deviation: {place_category: PLACECATEGORY.1, superordinate: CATEGORY.1, share: 0.333333,
+            PLACECATEGORY.1: {CATEGORY.1: 0.666667, CATEGORY.2: 0.666667}
+            PLACECATEGORY.2: {CATEGORY.1: 0.333333, CATEGORY.2: 0.333333}
+          largest_deviation: {place_category: PLACECATEGORY.1, superordinate: CATEGORY.1, share: 0.666667,
             uniform_share: 0.5, deviation: 0.166667, entities: 6}
-          entropy_by_category: {CATEGORY.1: 1.584963, CATEGORY.1.1: 1.584963, CATEGORY.1.2: 1.584963,
-            CATEGORY.2: 1.459148, CATEGORY.2.1: 0.918296, CATEGORY.2.2: 0.918296}
-          mean_entropy_by_level: {'1': 1.522055, '2': 1.251629}
+          entropy_by_category: {CATEGORY.1: 1.792481, CATEGORY.1.1: 0.918296, CATEGORY.1.2: 1.584963,
+            CATEGORY.2: 1.459148, CATEGORY.2.1: 1.584963, CATEGORY.2.2: 0.918296}
+          mean_entropy_by_level: {'1': 1.625815, '2': 1.251629}
           max_entropy: 2.0
           expected_by_leaf:
             level: 2
-            favorite_ratio: {median: 1.164103, largest: 1.2, category: CATEGORY.1.2, place_category: PLACECATEGORY.2}
-            entropy: {mean: 0.981929, uniform: 1.0}
+            favorite_ratio: {median: 1.0, largest: 1.0, category: CATEGORY.2.2, place_category: PLACECATEGORY.1}
+            entropy: {mean: 1.0, uniform: 1.0}
       habitat:
         by_place_category:
-          PLACECATEGORY.1: {CATEGORY.1: 0.333333, CATEGORY.2: 0.5}
-          PLACECATEGORY.2: {CATEGORY.1: 0.666667, CATEGORY.2: 0.5}
-        largest_deviation: {place_category: PLACECATEGORY.1, superordinate: CATEGORY.1, share: 0.333333,
+          PLACECATEGORY.1: {CATEGORY.1: 0.666667, CATEGORY.2: 0.666667}
+          PLACECATEGORY.2: {CATEGORY.1: 0.333333, CATEGORY.2: 0.333333}
+        largest_deviation: {place_category: PLACECATEGORY.1, superordinate: CATEGORY.1, share: 0.666667,
           uniform_share: 0.5, deviation: 0.166667, entities: 6}
-        entropy_by_category: {CATEGORY.1: 1.584963, CATEGORY.1.1: 1.584963, CATEGORY.1.2: 1.584963, CATEGORY.2: 1.459148,
-          CATEGORY.2.1: 0.918296, CATEGORY.2.2: 0.918296}
-        mean_entropy_by_level: {'1': 1.522055, '2': 1.251629}
+        entropy_by_category: {CATEGORY.1: 1.792481, CATEGORY.1.1: 0.918296, CATEGORY.1.2: 1.584963, CATEGORY.2: 1.459148,
+          CATEGORY.2.1: 1.584963, CATEGORY.2.2: 0.918296}
+        mean_entropy_by_level: {'1': 1.625815, '2': 1.251629}
         max_entropy: 2.0
         expected_by_leaf:
           level: 2
-          favorite_ratio: {median: 1.164103, largest: 1.2, category: CATEGORY.1.2, place_category: PLACECATEGORY.2}
-          entropy: {mean: 0.981929, uniform: 1.0}
+          favorite_ratio: {median: 1.0, largest: 1.0, category: CATEGORY.2.2, place_category: PLACECATEGORY.1}
+          entropy: {mean: 1.0, uniform: 1.0}
     fix_ups: {effects_dropped_contradiction: 0, effects_dropped_duplicate: 0, effects_dropped_empty: 0,
       effects_dropped_no_slot: 0, effects_redrawn: 1, effects_redrawn_dead: 0, effects_dropped_dead: 0,
       literals_dropped_contradiction: 0, literals_dropped_duplicate: 0, literals_dropped_unachievable: 0,
@@ -2328,19 +2344,19 @@ tiny_assembly:
     episodes:
       count: 1000
       steps: 5451
-      events: 8101
-      two_place_share: 0.287002
-      mean_changes_per_event: 0.322429
+      events: 8148
+      two_place_share: 0.27921
+      mean_changes_per_event: 0.320569
       quiescent_share: 0.0
       precondition_redraws: {}
       never_legal: {}
-      move_share: 0.148994
+      move_share: 0.056087
       act_share: 0.0
-      two_place_share_entities: 0.138008
+      two_place_share_entities: 0.223122
       ending_changes_per_move: 0.0
-      caused_pair_changes: {carried: 240}
-      carried_changes_per_move: 0.09942
-      moves_carrying_share: 0.085336
+      caused_pair_changes: {carried: 528}
+      carried_changes_per_move: 0.577681
+      moves_carrying_share: 0.43326
       never_legal_count: 0
       longest_chain: {PAIRFL.1: 3}
     pair_fluents:
@@ -2381,7 +2397,7 @@ tiny_assembly:
         adds_kept_unconditional: 1, pair_literals_redrawn_implied: 0, pair_literals_dropped_implied: 0,
         pair_deletes_redrawn_dead: 0, pair_deletes_dropped_dead: 0, pair_effects_redrawn_reverse: 0, same_location_replacements: 0,
         same_rules_added: 1, same_rules_short: 1, chain_rules_added: 0, chain_rules_short: 0}
-      changes_per_event: 0.45661
+      changes_per_event: 0.364629
       between_entities: 1
       locations: 1
       place_event_types:
@@ -2506,7 +2522,7 @@ tiny_assembly:
     categories_with_word: 2
     wrote_line: 12 entities, 4 fluents (1 derived), 2 numeric fluents, 4 one-place and 4 two-place event
       types, 12 constraints, 4 places and 2 place event types, 2 pair fluents (1 between entities, 1 location
-      fluent); rule set 61ba3d6dba8a
+      fluent); rule set 6bbae6ef761e
     redraw_notes: ''
     quick_start_block: '
 
@@ -2514,122 +2530,122 @@ tiny_assembly:
 
       wrote runs/world/tiny_assembly_seed1: 12 entities, 4 fluents (1 derived), 2 numeric fluents, 4 one-place
       and 4 two-place event types, 12 constraints, 4 places and 2 place event types, 2 pair fluents (1
-      between entities, 1 location fluent); rule set 61ba3d6dba8a
+      between entities, 1 location fluent); rule set 6bbae6ef761e
 
       ```
 
       '
 baselines:
   conditional_effects_off:
-    tiny: {rule_set_id: b68ed257b463c1ace78ebb321acecab9b5276fec3e0d856cca1ec07a41558f8d, rule_set_short: b68ed257b463,
-      rule_set_code: '`b68ed257b463...`', documents_sha256: d50ad278067d79949c45ed818cdcc5e6ddb09262318f005cad84dd81f3ebdadc}
-    default: {rule_set_id: 9a8deb7cab73fdf4a6a8eb7fd66ef46cc6f70d8d9cbd85bcb6bf132c677ce2fb, rule_set_short: 9a8deb7cab73,
-      rule_set_code: '`9a8deb7cab73...`'}
+    tiny: {rule_set_id: 77f32873648209a8f2ab46c107e115a007de69bed8f8a0db2689c513e6cc63c0, rule_set_short: 77f328736482,
+      rule_set_code: '`77f328736482...`', documents_sha256: bfbf15f7abe17b8c0a234d38557c7e7cf986fbafb8b400a116d51308b905af11}
+    default: {rule_set_id: 048c7b2a91646a29bd105bd1c4b97273ce787c0e136a92797989e75e8ae024f9, rule_set_short: 048c7b2a9164,
+      rule_set_code: '`048c7b2a9164...`'}
   fluents_off:
-    tiny: {rule_set_id: 8a689d09705771cd31eb9856f95344822bcc3dfb1a5e244dc4945968c1b21444, rule_set_short: 8a689d097057,
-      rule_set_code: '`8a689d097057...`'}
-    default: {rule_set_id: 11648caaf204758365c81052a4107c2fd02c01dd616edab717974ae8b16e424c, rule_set_short: 11648caaf204,
-      rule_set_code: '`11648caaf204...`'}
+    tiny: {rule_set_id: 8df69921f4f5b1af41ef3467f7381bd1240a1820e80b17808b6c8f3cadb6b430, rule_set_short: 8df69921f4f5,
+      rule_set_code: '`8df69921f4f5...`'}
+    default: {rule_set_id: 8cbccce6ad2b6352235d14967f33b4664d40a00b15d329d399c752b90de46db0, rule_set_short: 8cbccce6ad2b,
+      rule_set_code: '`8cbccce6ad2b...`'}
   two_place_off:
-    tiny: {rule_set_id: b5f1b142813a92b4f29492dbd6a7691dbc0daa4b5eeb004feedd2e9e270f3256, rule_set_short: b5f1b142813a,
-      rule_set_code: '`b5f1b142813a...`'}
-    default: {rule_set_id: 353d07ff53eea131c606f72ee75bc8113c8f5c428118954007382eb064989d10, rule_set_short: 353d07ff53ee,
-      rule_set_code: '`353d07ff53ee...`'}
+    tiny: {rule_set_id: 1740379686c6c6c161b76a0528e042e4aea4b452a6f0f5d783c5cdc36cb66063, rule_set_short: 1740379686c6,
+      rule_set_code: '`1740379686c6...`'}
+    default: {rule_set_id: e2557246b46025a79ca5a55195bf12b518294901f80693a16edf1cb456f59e51, rule_set_short: e2557246b460,
+      rule_set_code: '`e2557246b460...`'}
   numeric_fluents_off:
-    tiny: {rule_set_id: 949ae393de21266f8c67872f9775a05c0794c78dd0c9a6063cae84c54f381ea2, rule_set_short: 949ae393de21,
-      rule_set_code: '`949ae393de21...`'}
-    default: {rule_set_id: 6a9c6a1e4c38da779f90bc727516608cc4dec9be4ad5e5da6c638a8758ae081f, rule_set_short: 6a9c6a1e4c38,
-      rule_set_code: '`6a9c6a1e4c38...`'}
+    tiny: {rule_set_id: 43983a959179abb981d9b6f8e78824d29af7f990d5539d30072353823219d3d3, rule_set_short: 43983a959179,
+      rule_set_code: '`43983a959179...`'}
+    default: {rule_set_id: 06d850b98a74f1ef787406e2da40c18f1bb52c943fa28e3c69fe1c3e500114d3, rule_set_short: 06d850b98a74,
+      rule_set_code: '`06d850b98a74...`'}
   places_off:
     tiny: {rule_set_id: 8c3f0502db36a4edb39559f3aa89635955cd8a582ab826e94f964c847e1cb18b, rule_set_short: 8c3f0502db36,
       rule_set_code: '`8c3f0502db36...`'}
     default: {rule_set_id: 3ee0af5e1a9f2b74b161664ab6dfd532a5c478c9f68310aa5a6514f1cc42e847, rule_set_short: 3ee0af5e1a9f,
       rule_set_code: '`3ee0af5e1a9f...`'}
   pair_fluents_off:
-    tiny: {rule_set_id: bf8632a7fa259ddfbd04ac0db12fa8396cfe5b492f693f67bfc07a3db0ee9bce, rule_set_short: bf8632a7fa25,
-      rule_set_code: '`bf8632a7fa25...`'}
-    default: {rule_set_id: ebe44dea850eb8c35d83596552928e79535450cd77c6256b82c126c532090d04, rule_set_short: ebe44dea850e,
-      rule_set_code: '`ebe44dea850e...`'}
+    tiny: {rule_set_id: bd1d36f3bd6548cc86ecee0a473cb0b7f946b48b068102a2f814244996f27337, rule_set_short: bd1d36f3bd65,
+      rule_set_code: '`bd1d36f3bd65...`'}
+    default: {rule_set_id: a1e5110dd4662c96d1830910c1a6d9042e5ce7dfc68bd8ceebae45cee23b4ede, rule_set_short: a1e5110dd466,
+      rule_set_code: '`a1e5110dd466...`'}
   locations_off:
-    tiny: {rule_set_id: cdc65f6ad12a2510e2b272d0dfde4cdf9cb3a8e6fbef06b451584578d58ff4ac, rule_set_short: cdc65f6ad12a,
-      rule_set_code: '`cdc65f6ad12a...`'}
-    default: {rule_set_id: 3438d0792e98f33671285c4b1ba4b70ff6c470da70a1598a9b2907f378ac388b, rule_set_short: 3438d0792e98,
-      rule_set_code: '`3438d0792e98...`'}
+    tiny: {rule_set_id: 02e44980122b95544ed2daed173c8dc365bb931473b9499e053dd66e77a8ef94, rule_set_short: 02e44980122b,
+      rule_set_code: '`02e44980122b...`'}
+    default: {rule_set_id: ca4edbca1d1bfa30d0826c677ac57d6c5869d2efea2aa726bea5f002e3540036, rule_set_short: ca4edbca1d1b,
+      rule_set_code: '`ca4edbca1d1b...`'}
   pair_dynamics_off:
-    tiny: {rule_set_id: f1f807dac7fc8c93d93c0ea3f20225ae736ea2922c71fd54c73ae5b5a7ae6a97, rule_set_short: f1f807dac7fc,
-      rule_set_code: '`f1f807dac7fc...`'}
-    default: {rule_set_id: 9e2860a39376e431bffe49fba24d215fd9f6c211542809ad3f3d75a32ce3d065, rule_set_short: 9e2860a39376,
-      rule_set_code: '`9e2860a39376...`'}
+    tiny: {rule_set_id: d200b50ac0e0b92a38c5d479cc1616c17999c4be87087c0707d867a0c1cc35a8, rule_set_short: d200b50ac0e0,
+      rule_set_code: '`d200b50ac0e0...`'}
+    default: {rule_set_id: f3bed988c781ae8a805d84c9c3219111811af9f2494be291528435d4c4d09c02, rule_set_short: f3bed988c781,
+      rule_set_code: '`f3bed988c781...`'}
   backward_functional_off:
-    tiny: {rule_set_id: 9c1cd5d796b318e4ce6f0c91f64758aa0f2165bbea24de032c6948db89d153cc, rule_set_short: 9c1cd5d796b3,
-      rule_set_code: '`9c1cd5d796b3...`'}
-    default: {rule_set_id: c30ef0e524a5ae4a725a4acde4b12c5284ada685be3c7c38cb74154ed83cc5a1, rule_set_short: c30ef0e524a5,
-      rule_set_code: '`c30ef0e524a5...`'}
+    tiny: {rule_set_id: b6a9ff4bb7d807743130bc7d7cbd709476bbcc12fc5e27f59c7277ab8ceede37, rule_set_short: b6a9ff4bb7d8,
+      rule_set_code: '`b6a9ff4bb7d8...`'}
+    default: {rule_set_id: 5f32085f7cc7b1e47daec7add4f37537d28920413431a5155fa7b35712434047, rule_set_short: 5f32085f7cc7,
+      rule_set_code: '`5f32085f7cc7...`'}
   computed_literals_off:
-    tiny: {rule_set_id: dcf49192ad11d91500b19c65f4b63cd66c39a93df8e6646c840b63be47c50332, rule_set_short: dcf49192ad11,
-      rule_set_code: '`dcf49192ad11...`'}
-    default: {rule_set_id: fea86d700afe92aa7af9583f295a09cc56ca5267df60758e944f18a8c2a4d651, rule_set_short: fea86d700afe,
-      rule_set_code: '`fea86d700afe...`'}
+    tiny: {rule_set_id: 7d024be2f7daec3c6ef44f1a7bd3b3c6eb8d66c45dcabbf7609ca8a099c1a183, rule_set_short: 7d024be2f7da,
+      rule_set_code: '`7d024be2f7da...`'}
+    default: {rule_set_id: e50a3fb8bdee1a94f2b4e29707541505f99e3a0bbac1050a7481935f9dafe297, rule_set_short: e50a3fb8bdee,
+      rule_set_code: '`e50a3fb8bdee...`'}
   with_rules_off:
-    tiny: {rule_set_id: e758d5ed0b85d824e05ae0630c9a9663e46b9c40a645ea0ae631d1741baa15c4, rule_set_short: e758d5ed0b85,
-      rule_set_code: '`e758d5ed0b85...`'}
-    default: {rule_set_id: e384da2aa05ae17a3dd44ebfd2f421b50c5ee36045ca88c5701e039ea2a95aad, rule_set_short: e384da2aa05a,
-      rule_set_code: '`e384da2aa05a...`'}
+    tiny: {rule_set_id: 7fb372b13c406d5c40dcbc29d49adc225c76811650c160666ba5d82779a47ed9, rule_set_short: 7fb372b13c40,
+      rule_set_code: '`7fb372b13c40...`'}
+    default: {rule_set_id: 726664064458596065ad832432f8ed295f33e2276552ce212a04bd934f179afb, rule_set_short: '726664064458',
+      rule_set_code: '`726664064458...`'}
   links_off:
-    tiny: {rule_set_id: 88a59b9539073b7696965dd91beef32da8ea5f5fdeb8ebdf83763e97c1a2dcb4, rule_set_short: 88a59b953907,
-      rule_set_code: '`88a59b953907...`'}
-    default: {rule_set_id: a17f687b2c8619c8cd8b727e741dafffaad400a184968752fe60af90b18f8bcc, rule_set_short: a17f687b2c86,
-      rule_set_code: '`a17f687b2c86...`'}
+    tiny: {rule_set_id: 890b60665adfca20977b9711945d238f9c49d31a4a09b83c283df81297676de4, rule_set_short: 890b60665adf,
+      rule_set_code: '`890b60665adf...`'}
+    default: {rule_set_id: 10080e3b083b664afc07eee8643ae86064a5e4954adee9ce7c936a58dbbd6c39, rule_set_short: 10080e3b083b,
+      rule_set_code: '`10080e3b083b...`'}
   carry_off:
-    tiny: {rule_set_id: b18090b8c89b596654f5d660cbbc7c3b903aec79476e63e909d4f9ed24c1e0b7, rule_set_short: b18090b8c89b,
-      rule_set_code: '`b18090b8c89b...`'}
-    default: {rule_set_id: 3a3dd4183e67267b41966b86e349e666997c24944eb84f84f147e87f5870338f, rule_set_short: 3a3dd4183e67,
-      rule_set_code: '`3a3dd4183e67...`'}
+    tiny: {rule_set_id: 7d94a85f3bb8369960e4b7b2a7e7edfeb75a6e81e0138310e4a24a4ecd8ae261, rule_set_short: 7d94a85f3bb8,
+      rule_set_code: '`7d94a85f3bb8...`'}
+    default: {rule_set_id: 5412cb5db6d7e59b26670068922457162fd2aa353c54ca3c3d11c0c3f79db7d6, rule_set_short: 5412cb5db6d7,
+      rule_set_code: '`5412cb5db6d7...`'}
   computed_conditions_off:
-    tiny: {rule_set_id: 9373a9f9ab6665b163d49d86d0f9693a0b8b7833c79532291f189e48e602812b, rule_set_short: 9373a9f9ab66,
-      rule_set_code: '`9373a9f9ab66...`'}
-    default: {rule_set_id: c5981c9c85855752cfd9cd7ad4b1343bd0d7390b9cfd555c4a792ced6614898c, rule_set_short: c5981c9c8585,
-      rule_set_code: '`c5981c9c8585...`'}
+    tiny: {rule_set_id: d455c6844d0c1f262ad75d0c669138bb416a7df9f13691b654ef30285a599276, rule_set_short: d455c6844d0c,
+      rule_set_code: '`d455c6844d0c...`'}
+    default: {rule_set_id: 0c8bfcbdee75eb35ef139046d1e561e1d83e345b71b2ccb7c136e627b1021c98, rule_set_short: 0c8bfcbdee75,
+      rule_set_code: '`0c8bfcbdee75...`'}
   space_off:
-    tiny: {rule_set_id: d5593ee3136813a8de090fe937e03c4549847f433f779f35f7bd0eec60417ce4, rule_set_short: d5593ee31368,
-      rule_set_code: '`d5593ee31368...`'}
-    default: {rule_set_id: 7bf9e1e286f99f1c5b1a816629653cdcf6834d3040a9e84dd840876bb8ab79fb, rule_set_short: 7bf9e1e286f9,
-      rule_set_code: '`7bf9e1e286f9...`'}
+    tiny: {rule_set_id: 6ecddd4b99115c06cf3f748d6e998cd842a578dfa933558ea974010065a2166f, rule_set_short: 6ecddd4b9911,
+      rule_set_code: '`6ecddd4b9911...`'}
+    default: {rule_set_id: d659b7dd62702d6364b68b55e4c2d7dd6724871301b27ac477db39d2df045d0d, rule_set_short: d659b7dd6270,
+      rule_set_code: '`d659b7dd6270...`'}
   parts_off:
-    tiny: {rule_set_id: 9175b8504726bf6a457e7b9f6186331659bfbf22b4f08e1b87b64b59260fd345, rule_set_short: 9175b8504726,
-      rule_set_code: '`9175b8504726...`'}
-    default: {rule_set_id: bdf3e6e57c5153816149dbd94bac0eeeb4317a704011d6fb8c8b29bd50c041ce, rule_set_short: bdf3e6e57c51,
-      rule_set_code: '`bdf3e6e57c51...`'}
+    tiny: {rule_set_id: 957ff9fc7b4fe7c7e4d8aa58bc28bbfde1af50f204cee6de49f3d8e7d31d4843, rule_set_short: 957ff9fc7b4f,
+      rule_set_code: '`957ff9fc7b4f...`'}
+    default: {rule_set_id: 4c4bbb3060e1c021e488f0ee2355ab1bd9753590420bd8b35c47ed8d5a37efff, rule_set_short: 4c4bbb3060e1,
+      rule_set_code: '`4c4bbb3060e1...`'}
   attachment_off:
-    tiny: {rule_set_id: b18090b8c89b596654f5d660cbbc7c3b903aec79476e63e909d4f9ed24c1e0b7, rule_set_short: b18090b8c89b,
-      rule_set_code: '`b18090b8c89b...`'}
-    default: {rule_set_id: b921cb26a456fc9f909071c9e95bf79e07e6e666e53180c42fec60fa31aed311, rule_set_short: b921cb26a456,
-      rule_set_code: '`b921cb26a456...`'}
+    tiny: {rule_set_id: 7d94a85f3bb8369960e4b7b2a7e7edfeb75a6e81e0138310e4a24a4ecd8ae261, rule_set_short: 7d94a85f3bb8,
+      rule_set_code: '`7d94a85f3bb8...`'}
+    default: {rule_set_id: 3f06db10311106f8a39b4148d9ca26f4aa7057d149d30ce08c33e5c9763aa221, rule_set_short: 3f06db103111,
+      rule_set_code: '`3f06db103111...`'}
   acyclic_off:
-    tiny: {rule_set_id: 9c1cd5d796b318e4ce6f0c91f64758aa0f2165bbea24de032c6948db89d153cc, rule_set_short: 9c1cd5d796b3,
-      rule_set_code: '`9c1cd5d796b3...`'}
-    default: {rule_set_id: c30ef0e524a5ae4a725a4acde4b12c5284ada685be3c7c38cb74154ed83cc5a1, rule_set_short: c30ef0e524a5,
-      rule_set_code: '`c30ef0e524a5...`'}
+    tiny: {rule_set_id: b6a9ff4bb7d807743130bc7d7cbd709476bbcc12fc5e27f59c7277ab8ceede37, rule_set_short: b6a9ff4bb7d8,
+      rule_set_code: '`b6a9ff4bb7d8...`'}
+    default: {rule_set_id: 5f32085f7cc7b1e47daec7add4f37537d28920413431a5155fa7b35712434047, rule_set_short: 5f32085f7cc7,
+      rule_set_code: '`5f32085f7cc7...`'}
   chain_literals_off:
-    tiny: {rule_set_id: 9c1cd5d796b318e4ce6f0c91f64758aa0f2165bbea24de032c6948db89d153cc, rule_set_short: 9c1cd5d796b3,
-      rule_set_code: '`9c1cd5d796b3...`'}
-    default: {rule_set_id: b7a4cb6213435879b7bdc3a392149da4b2c10a969220f7abc8ea699ac3a56176, rule_set_short: b7a4cb621343,
-      rule_set_code: '`b7a4cb621343...`'}
+    tiny: {rule_set_id: b6a9ff4bb7d807743130bc7d7cbd709476bbcc12fc5e27f59c7277ab8ceede37, rule_set_short: b6a9ff4bb7d8,
+      rule_set_code: '`b6a9ff4bb7d8...`'}
+    default: {rule_set_id: 39e5f1ccfe0f76e858c5f1a73717eea89466fbf1632a4d9854c13c13f8503903, rule_set_short: 39e5f1ccfe0f,
+      rule_set_code: '`39e5f1ccfe0f...`'}
   chain_rules_off:
-    tiny: {rule_set_id: 7f66ac06d0c99cc2100d0fc1a8dcb71ffd1fedd78e7926e422428ee76d3df3fc, rule_set_short: 7f66ac06d0c9,
-      rule_set_code: '`7f66ac06d0c9...`'}
-    default: {rule_set_id: 818d859014f90d8a30159e27beabfdd562373da06c1b0ebf4ae27d17c08d0c40, rule_set_short: 818d859014f9,
-      rule_set_code: '`818d859014f9...`'}
+    tiny: {rule_set_id: 444ff0637251979580cc1e82aedc0d7be2756b8032d5283be6ed8599bda2d1d8, rule_set_short: 444ff0637251,
+      rule_set_code: '`444ff0637251...`'}
+    default: {rule_set_id: 55f66cb403ce9be48a3e77310b67e312d11ab940625523279db99894829150d9, rule_set_short: 55f66cb403ce,
+      rule_set_code: '`55f66cb403ce...`'}
   act_rules_off:
-    tiny: {rule_set_id: 4b320ebb9cdc3ca8b21eff2ee7466619edc20b30ac3be34c1520e754afe30904, rule_set_short: 4b320ebb9cdc,
-      rule_set_code: '`4b320ebb9cdc...`'}
-    default: {rule_set_id: 193019397789bd36b6351a71e8e8333b7f9e239c8d93f9ce8665dd4d8b2ea870, rule_set_short: '193019397789',
-      rule_set_code: '`193019397789...`'}
+    tiny: {rule_set_id: 45b36fb4fe17c94611ff04fcae5ef320fb09d4f865a379899483a4a5a7310bd7, rule_set_short: 45b36fb4fe17,
+      rule_set_code: '`45b36fb4fe17...`'}
+    default: {rule_set_id: 09b15dd40d5bbc28b2a33de8d794d24f85bdc5844dc4f63573ab1a898238bfc4, rule_set_short: 09b15dd40d5b,
+      rule_set_code: '`09b15dd40d5b...`'}
   phase_d_off:
-    tiny: {rule_set_id: 0f2964479c4deddd7b98ef6574a9542aa4a46b007d7a65d4b72c913084ed1d4b, rule_set_short: 0f2964479c4d,
-      rule_set_code: '`0f2964479c4d...`'}
-    default: {rule_set_id: 6956717a53dc5e3d5acb776625a65e37892e5983c62df8dab7f42c814be6d6b3, rule_set_short: 6956717a53dc,
-      rule_set_code: '`6956717a53dc...`'}
+    tiny: {rule_set_id: 95ffc62a1e51ba511bb94d269b6ec6ffe163ad5f4b279d9b623ca77d16a5ad5f, rule_set_short: 95ffc62a1e51,
+      rule_set_code: '`95ffc62a1e51...`'}
+    default: {rule_set_id: a0bd47214ec453c7c9283a126b25e753a7833613fa158446a7aa801fa4a649b0, rule_set_short: a0bd47214ec4,
+      rule_set_code: '`a0bd47214ec4...`'}
   corpus_settings_off:
-    tiny: {documents_sha256: 1fcccd885a6b0d3faaaf07e3ae5c1c672632d115079b515454d0cbc214546b42}
-    default: {documents_sha256: 583c4c993e9e151317453e516ef3cd3cca553e747248f6d7556d07a377bfe3b0}
+    tiny: {documents_sha256: 57ead51107abbfa6fbba0d9025830c197063c26eb745ffb391185a5db046c203}
+    default: {documents_sha256: 731da8aaa1c12ddfa83dfd41e624ebab2da84cbcfc1456e0e78c2dfdf093579a}

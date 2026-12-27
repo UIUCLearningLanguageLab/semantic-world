@@ -219,6 +219,14 @@ def logical_form(
             data.update(event=part.event, tense=part.tense, aspect=part.aspect)
         return data
 
+    if plan.predication.backward:
+        # the backward frame of a pair state (stage d8b, WM.80): the sentence's subject is the
+        # pair's second argument, and the object of the backward word its first; the logical
+        # form is the forward fact, so the two mentions change places
+        assert plan.predication.object is not None
+        form["subject"] = mention(plan.predication.object)
+        form["predicate"]["patient"] = mention(plan.subject)
+        return with_z(form, z)
     form["subject"] = mention(plan.subject)
     if plan.predication.object is not None:
         form["predicate"]["patient"] = mention(plan.predication.object)

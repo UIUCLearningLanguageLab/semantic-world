@@ -126,6 +126,7 @@ def test_the_request_lists_what_the_corpus_needs(cases, chains, name) -> None:
         "lexemes",
         "takes",
         "function_words",
+        "function_words_used",  # how many have a frequency above zero (stage d8b, WF.59)
         "function_word_order",  # the order the short forms are owned in (stage d8a, WF.57)
         "affixes",
         "inflect",
@@ -559,7 +560,11 @@ def test_documents_and_test_sets_change_no_lexemes_word(cases, tmp_path, mode) -
     # and an inflected form that both corpora use is the same form
     forms = [{w.label: w.arpabet for w in run.lexicon.words if w.kind == "inflected"} for _, run, _ in made]  # fmt: skip
     shared = set(forms[0]) & set(forms[1])
-    assert shared and all(forms[0][label] == forms[1][label] for label in shared)
+    differing = {label for label in shared if forms[0][label] != forms[1][label]}
+    # apart from a function word's (WF.59): the frequent half of the function words is counted
+    # over the words the corpus uses, so a function word may take its short form in one corpus
+    # and its long form in the other, and its inflected forms differ with it
+    assert shared - differing and all(label.startswith("FUNCWORD.") for label in differing)
 
 
 # ---------------------------------------------------------------------------------------------

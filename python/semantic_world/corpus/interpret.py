@@ -60,7 +60,10 @@ import dataclasses
 from collections.abc import Sequence
 
 from semantic_world.corpus.grammar import (
+    BACKWARD,
     CLASS_NP,
+    COUNT_WORDS,
+    FORWARD,
     INSTANCE_DETERMINERS,
     INSTANCE_NP,
     GrammarError,
@@ -73,11 +76,13 @@ from semantic_world.corpus.histories import is_time_key
 from semantic_world.corpus.lexicon import (
     ABLE_NOW_WORD,
     BEFORE_WORD,
+    NUMBER_WORDS,
     PREPOSITION,
     THAN_WORD,
     THEM_WORD,
     UNARY_EVENT,
     Lexicon,
+    backward_of,
 )
 from semantic_world.corpus.lexicon import PLACE_EVENT as PLACE_EVENT_TYPE
 from semantic_world.corpus.propositions import (
@@ -85,8 +90,10 @@ from semantic_world.corpus.propositions import (
     CAUSAL_KINDS,
     COMPARATIVE,
     COMPARISON,
+    COUNT_MARK,
     EFFECT,
     EVENT_VARIABLE,
+    EXACT,
     HAS,
     IS,
     MEMBER,
@@ -101,6 +108,7 @@ from semantic_world.corpus.propositions import (
     PROJECTION,
     STATE_KIND,
     VERB,
+    Count,
     Literal,
 )
 from semantic_world.corpus.realize import COMPARATIVE as COMPARATIVE_MARK
@@ -124,13 +132,20 @@ def interpret(
     events: Sequence[tuple[str, str, str | None] | None] = (),
     quantifier: str | None = None,
     standard: str | None = None,
+    expresses: str = EXACT,
 ) -> SentencePlan:
     """The sentence plan that a tree realizes. ``referents`` gives the referent of every noun
     phrase, ``events`` the event of every verb phrase, as its label, its tense, and its aspect,
     or the time point a verb phrase is about (``SCENE.8.TIME.2``), its tense, and None, or
     None, in the order of the tree, ``quantifier`` the quantifier of a class-level sentence,
-    and ``standard`` the comparison class of a class-level pole."""
-    return _Reader(tree, lexicon, referents, events, quantifier, standard).sentence()
+    ``standard`` the comparison class of a class-level pole, and ``expresses`` what a bare
+    number word means (``quantifiers.numbers.expresses``, stage d8b). A backward word (stage
+    d8b, WM.80) reads as its pair fluent in the backward frame."""
+    return _Reader(tree, lexicon, referents, events, quantifier, standard, expresses).sentence()
+
+
+COUNT_GLOSSES = {gloss: operator for operator, gloss in COUNT_WORDS.items()}
+"""The count operator of each count word's gloss (stage d8b)."""
 
 
 class _Reader:
@@ -142,11 +157,13 @@ class _Reader:
         events: Sequence,
         quantifier: str | None,
         standard: str | None = None,
+        expresses: str = EXACT,
     ) -> None:
         self.tree = tree
         self.lexicon = lexicon
         self.quantifier = quantifier
         self.standard = standard
+        self.expresses = expresses
         nodes = preorder(tree)
         phrases = [n for n in nodes if n[0] in NP_LABELS]
         verb_phrases = [n for n in nodes if n[0] == "VP"]
@@ -264,12 +281,35 @@ class _Reader:
         return self.lexicon.lexeme(token_parts(self.token(node))[0]).pos == PREPOSITION
 
     def pair_preposition(self, node: Tree) -> str | None:
-        """The concept of the content preposition of a ``PP`` under a node, or None."""
+        """The concept of the content preposition of a ``PP`` under a node, or None: a pair
+        fluent's own preposition, or (stage d8b) its backward word."""
         for phrase in self.children(node, "PP"):
             adposition = self.child(phrase, "P")
             if adposition is not None and self.is_preposition(adposition):
                 return self.concept(adposition)
         return None
+
+    @staticmethod
+    def frame_of(preposition: str) -> tuple[str, str]:
+        """The pair fluent and the frame that a content preposition's concept states (stage
+        d8b, WM.80): the pair fluent itself in the forward frame, or, for a backward word
+        (``PAIRFL.3.BACKWARD``), its pair fluent in the backward frame."""
+        fluent = backward_of(preposition)
+        return (preposition, FORWARD) if fluent is None else (fluent, BACKWARD)
+
+    def count_of(self, word: str | None, number_node: Tree) -> Count:
+        """A counting determiner (stage d8b, WM.90): a number word with "only" (exactly one),
+        "at least", "at most", or alone, which says ``quantifiers.numbers.expresses``."""
+        gloss = self.gloss(number_node)
+        if gloss not in NUMBER_WORDS:
+            raise GrammarError(f"{gloss!r} is not a number word")
+        number = NUMBER_WORDS.index(gloss) + 1
+        if word is None:
+            return Count(self.expresses, number)
+        operator = COUNT_GLOSSES[word]
+        if operator == EXACT and number != 1:
+            raise GrammarError("only goes with one")
+        return Count(operator, number)
 
     @staticmethod
     def bound_subject(subject: NounPhrase) -> NounPhrase:
@@ -310,6 +350,14 @@ class _Reader:
         noun = self.concept(noun_node)
         determiner_node = self.child(node, "Det")
         determiner = None if determiner_node is None else self.gloss(determiner_node)
+        count: Count | None = None
+        number_node = self.child(node, "Num")
+        if number_node is not None or determiner in COUNT_GLOSSES:
+            # a counting determiner (stage d8b): the count words stand where a determiner does
+            if number_node is None:
+                raise GrammarError(f"the count word {determiner} goes with a number word")
+            count = self.count_of(determiner if determiner in COUNT_GLOSSES else None, number_node)
+            determiner = None
         kind = INSTANCE_NP if determiner in INSTANCE_DETERMINERS else CLASS_NP
         if kind == CLASS_NP and referent != noun:
             raise GrammarError(
@@ -324,6 +372,18 @@ class _Reader:
             part = self.child(phrase, "N")
             if adposition is None or part is None:
                 raise GrammarError("a with-phrase has an adposition and a noun")
+            number_node = self.child(phrase, "Num")
+            count_node = self.child(phrase, "Det")
+            if number_node is not None or count_node is not None:
+                # a counted part noun (stage d8b, WM.90), "with at least two wings"
+                if number_node is None or self.gloss(adposition) != "with":
+                    raise GrammarError("a counted part noun is said with 'with' and a number word")
+                word = None if count_node is None else self.gloss(count_node)
+                if word is not None and word not in COUNT_GLOSSES:
+                    raise GrammarError(f"{word!r} is not a count word")
+                part_count = self.count_of(word, number_node)
+                literals.append(Literal(f"{COUNT_MARK}{self.concept(part)}", True, part_count))
+                continue
             literals.append(Literal(self.concept(part), self.gloss(adposition) == "with"))
         clause: RelativeClause | None = None
         clause_node = self.child(node, "RC")
@@ -357,7 +417,7 @@ class _Reader:
                         predications.append(predication)
                 if predications:
                     clause = RelativeClause(tuple(predications))
-        return NounPhrase(kind, referent, noun, determiner, tuple(literals), clause)
+        return NounPhrase(kind, referent, noun, determiner, tuple(literals), clause, count)
 
     def predication(
         self,
@@ -397,15 +457,17 @@ class _Reader:
                 raise GrammarError(f"the preposition {preposition} has no object")
             time, tense, _ = report
             patient = self.noun_phrase(target)
+            label, frame = self.frame_of(preposition)
             return (
                 Predication(
                     PAIR_STATE,
-                    preposition,
+                    label,
                     polarity,
                     patient,
                     tense=tense,
                     time=time,
                     become=auxiliary == "become",
+                    frame=frame,
                 ),
                 auxiliary,
             )
@@ -535,13 +597,14 @@ class _Reader:
         statement ("things that things are near"). In the main clause it is an effect
         (``become``), a precondition (the copula and ``before``), or a profile statement (the
         copula alone), with the bound pronoun or a quantified generic noun as its object."""
+        label, frame = self.frame_of(preposition)
         if gap:
             if auxiliary not in ("is", "are") or not polarity or target is not None:
                 raise GrammarError(
                     f"the preposition {preposition} in an object relative is said with the "
                     "copula, is never negated, and has the head as its object"
                 )
-            return Predication(PAIR_STATE, preposition), auxiliary
+            return Predication(PAIR_STATE, label, frame=frame), auxiliary
         if target is None:
             raise GrammarError(f"the preposition {preposition} has no object")
         patient = self.noun_phrase(target)
@@ -559,7 +622,7 @@ class _Reader:
                 f"with become, a precondition with the copula and {BEFORE_WORD}, or a profile "
                 "statement with the copula"
             )
-        return Predication(kind, preposition, polarity, patient), auxiliary
+        return Predication(kind, label, polarity, patient, frame=frame), auxiliary
 
     def numeric(
         self,

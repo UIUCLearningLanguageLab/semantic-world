@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -76,7 +77,6 @@ from semantic_world.corpus.propositions import (
     Predicate,
     Proposition,
 )
-from semantic_world.corpus.realize import token_parts
 from semantic_world.corpus.world import SOMEPLACE, THING
 from semantic_world.figures import (
     CORPUS_OFF_SETTINGS,
@@ -236,48 +236,49 @@ def test_a_backward_word_belongs_to_a_pair_fluent_with_a_preposition(cases) -> N
 
 
 @pytest.mark.parametrize("name", WORLDS)
-def test_the_new_words_are_used_by_no_sentence_or_item_yet(cases, runs, name) -> None:
-    """Stage d8a makes the words; stage d8b gives them their grammar. Until then no sentence
-    and no test item uses a word of the new kinds, and their frequencies are zero."""
-    corpus = runs(name)
-    lexicon = corpus.planner.lexicon
-    new_lexemes = {
-        x.label for x in lexicon.lexemes if lexicon.concept(x.concept).type in PHASE_D_TYPES
-    }
+def test_the_new_words_are_used_by_no_sentence_or_item_with_the_settings_off(
+    cases, runs, name
+) -> None:
+    """Stage d8a made the words and stage d8b gave them their grammar. With the new settings
+    off (the snapshot's baseline), the lexicon has no word of the new kinds and no number word,
+    and no sentence and no test item names a concept of the new kinds."""
+    on, off = runs(name), runs(name, **CORPUS_OFF_SETTINGS)
+    lexicon = on.planner.lexicon
+    new_concepts = {c.label for c in lexicon.concepts if c.type in PHASE_D_TYPES}
+    assert new_concepts
     numbers = set(NUMBER_WORDS) | set(COUNT_WORDS)
-    new_lexemes |= {x.label for x in lexicon.function_lexemes if x.gloss in numbers}
-    new_concepts = {x.concept for x in lexicon.lexemes if x.label in new_lexemes}
-    assert len(new_lexemes) >= len(COUNT_WORDS) + 1
-    for document in corpus.documents:
+    assert any(x.gloss in numbers for x in lexicon.function_lexemes)
+    off_lexicon = off.planner.lexicon
+    assert not any(
+        off_lexicon.concept(x.concept).type in PHASE_D_TYPES for x in off_lexicon.lexemes
+    )
+    assert not any(x.gloss in numbers for x in off_lexicon.function_lexemes)
+    for document in off.documents:
         for sentence in document.sentences:
-            assert not any(token_parts(t)[0] in new_lexemes for t in sentence.sentence.tokens)
-    for item_set in corpus.test_sets:
+            text = json.dumps(sentence.to_json())
+            assert not any(concept in text for concept in new_concepts)
+    for item_set in off.test_sets:
         text = repr(item_set)
         assert not any(concept in text for concept in new_concepts), item_set.name
-    frequencies = corpus.stats["lexeme_frequencies"]
-    assert all(frequencies.get(label, 0) == 0 for label in new_lexemes)
 
 
-def test_the_fixed_adjective_order_of_before_holds_with_the_new_adjectives(cases) -> None:
-    """The part property adjectives take ranks of their own, keyed to their labels, among the
-    ranks of the adjectives of before, so the order of before holds whether or not they have a
-    word, and each new adjective's rank is the same in any lexicon."""
+def test_every_adjective_takes_a_rank_keyed_to_its_label(cases) -> None:
+    """Jon's ruling WM.184 (stage d8b): every adjective's rank in the fixed order is a draw of
+    its own from the grammar stream, keyed to its label, so that the order of two adjectives is
+    the same whatever the other adjectives of the lexicon, and an adjective added later moves
+    no other. Until stage d8a the adjectives of phase (c) took one permutation."""
     case = cases("tiny")
     on, off = case.realizer(), case.realizer(**CORPUS_OFF_SETTINGS)
-    adjectives = [c for c in on.lexicon.concepts if c.pos == "adjective"]
-    old_adjectives = [c.label for c in adjectives if c.type not in PHASE_D_TYPES]
-    new_adjectives = [c.label for c in adjectives if c.type in PHASE_D_TYPES]
-    assert new_adjectives and set(on.adjective_rank) == set(old_adjectives) | set(new_adjectives)
+    adjectives = [c.label for c in on.lexicon.concepts if c.pos == "adjective"]
+    assert set(on.adjective_rank) == set(adjectives)
+    ranks = list(on.adjective_rank.values())
+    assert all(0 <= rank < 1 for rank in ranks) and len(set(ranks)) == len(ranks)
     # the concepts exist whether or not they have a word, and the ranks are the same
     assert on.adjective_rank == off.adjective_rank
-    assert all(float(on.adjective_rank[a]).is_integer() for a in old_adjectives)
-    assert sorted(on.adjective_rank[a] for a in old_adjectives) == list(range(len(old_adjectives)))
-    for label in new_adjectives:
-        rank = on.adjective_rank[label]
-        assert 0 <= rank < len(old_adjectives) and not float(rank).is_integer()
-        # the same rank with another set of words
-        other = case.realizer(lexicon={"named_proportion": {"property": 0.5}})
-        assert other.adjective_rank[label] == rank
+    other = case.realizer(lexicon={"named_proportion": {"property": 0.5}})
+    assert all(other.adjective_rank[a] == on.adjective_rank[a] for a in other.adjective_rank)
+    # the ranks are the language's: another seed draws others
+    assert case.realizer(seed=2).adjective_rank != on.adjective_rank
 
 
 # ---------------------------------------------------------------------------------------------

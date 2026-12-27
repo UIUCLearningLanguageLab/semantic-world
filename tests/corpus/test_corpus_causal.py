@@ -29,6 +29,7 @@ from semantic_world.corpus import (
 )
 from semantic_world.corpus.config import ConfigError
 from semantic_world.corpus.grammar import (
+    BACKWARD,
     CLASS_NP,
     INSTANCE_NP,
     GrammarError,
@@ -769,7 +770,9 @@ def test_descriptions_in_the_logical_form_and_the_rendering(runs, name) -> None:
                 continue
             # every mention says whether it describes: a definite mention does, an indefinite
             # one and a pronoun do not
-            mentions = mentions_of(form)
+            # in the backward frame (stage d8b, WM.80) the pair's second argument is the
+            # subject, while the logical form is the forward fact
+            mentions = mentions_of(form, sentence.frame == BACKWARD)
             phrases = plan.noun_phrases()
             assert len(mentions) == len(phrases)
             for mention, phrase in zip(mentions, phrases, strict=True):
@@ -814,7 +817,10 @@ def test_descriptions_in_the_logical_form_and_the_rendering(runs, name) -> None:
     assert described > 20 and plain > 20
 
 
-def mentions_of(form: dict) -> list[dict]:
+def mentions_of(form: dict, backward: bool = False) -> list[dict]:
+    """The mentions of a logical form in the order of the sentence's noun phrases: the subject
+    and its clauses' referents, then the patient and its; the other way round for a sentence in
+    the backward frame."""
     found: list[dict] = []
 
     def visit(mention: dict) -> None:
@@ -824,9 +830,11 @@ def mentions_of(form: dict) -> list[dict]:
             if other is not None:
                 visit(other)
 
-    visit(form["subject"])
+    order = [form["subject"]]
     if "patient" in form["predicate"]:
-        visit(form["predicate"]["patient"])
+        order.append(form["predicate"]["patient"])
+    for mention in reversed(order) if backward else order:
+        visit(mention)
     return found
 
 

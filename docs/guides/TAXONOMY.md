@@ -36,8 +36,8 @@ The example configurations in `data/taxonomy/` are:
 | `rule_file.yaml` | The default world with rules drawn from a rule file (`rules/example.yaml`) instead of the automatic settings. |
 | `tiny_relations.yaml` | The tiny world with 1 scalar dimension and, since stage d7b, the parts of stage d5a: 2 rich kinds of part among its 8, 2 part properties, and counts from `[1, 2, 4]`. The tiny world of the world package (`data/world/tiny.yaml`) builds on it. With `parts.rich_kinds: 0` the run is the run without the block, byte for byte. |
 | `relations.yaml` | The default world with 2 scalar dimensions and, since stage d7b, the parts of stage d5a: 10 rich kinds among its 40, 4 part properties, and counts from `[1, 2, 4]`. The default world of the world package (`data/world/default.yaml`) builds on it. |
-| `places_default.yaml` | The default place taxonomy (`labels.kind: place`): 2 superordinates, depth 2, branching 3, 2 places per kind (12 places), 12 place properties, no place parts, 2 place scalars. The default world runs it as its second taxonomy (stage c1). |
-| `places_tiny.yaml` | The tiny place taxonomy: 2 superordinates at depth 1 with 2 places each (4 places), 4 place properties, 1 place scalar. The tiny world runs it. |
+| `places_default.yaml` | The default place taxonomy (`labels.kind: place`): 2 superordinates, depth 2, branching 3, 2 places per kind (12 places), 12 place properties, no place parts, 2 place scalars. The default world runs it as its second taxonomy (stage c1). Since stage d8b of phase (d) (Jon's ruling WM.182) its rules give the place scalars the input weight 0.1 (`rules.input_type_weights.scalar`), so that a place rule reads a scalar about as rarely as an entity rule does and the corpus can state more of the rules about places. |
+| `places_tiny.yaml` | The tiny place taxonomy: 2 superordinates at depth 1 with 2 places each (4 places), 4 place properties, 1 place scalar. The tiny world runs it. Since stage d8b its rules give the place scalar the input weight 0.1 too (WM.182). |
 
 ## Concepts
 

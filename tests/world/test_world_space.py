@@ -153,6 +153,49 @@ def vertical() -> WorldResult:
 
 
 @pytest.fixture(scope="module")
+def vertical_moving(vertical: WorldResult) -> WorldResult:
+    """The world of ``vertical`` at the first of seeds 1 to 5 whose statistics episodes have a
+    move. Since the place taxonomy of WM.182 (stage d8b) the one agent that seed 1's move admits
+    starts at the lowest place, so its move down is never legal; the test of the episodes reads
+    the seed at which the move happens, and skips when none of the five has one, as the checks
+    of WM.131 do."""
+    for seed in (1, 2, 3, 4, 5):
+        result = vertical if seed == 1 else _world("tiny", VERTICAL, seed=seed)
+        if result.stats["space"]["episodes"]["moves"] > 0:
+            return result
+    pytest.skip("tiny with every move vertical has no possible move at seeds 1 to 5")
+
+
+@pytest.fixture(scope="module")
+def carry_space_fixtures(carry_space: WorldResult) -> tuple[WorldResult, list[dict[str, Any]]]:
+    """The carry example's world with space and its generated fixtures, at the first of seeds 1
+    to 5 whose fixtures hold a move. Since the place taxonomy of WM.182 (stage d8b) the fixtures'
+    state at seed 1 (the world's initial places and pairs) has one legal move, which the drawn
+    steps of six fixtures miss; the test of the direction conditions reads the seed at which a
+    move is drawn, and skips when none of the five has one."""
+    for seed in (1, 2, 3, 4, 5):
+        result = (
+            carry_space
+            if seed == 1
+            else _world(
+                "tiny_carry", {"places": {"space": {"dimensions": 2}}}, DIRECTION_KINDS, seed=seed
+            )
+        )
+        fixtures = world_fixtures(result.definition, "tiny_carry_space", count=6, steps=8)
+        runtime = result.definition.runtime()
+        if any(
+            runtime.event_type(e["event_type"]).move
+            for fixture in fixtures
+            for step in fixture["steps"]
+            for e in step["events"]
+        ):
+            return result, fixtures
+    pytest.skip(
+        "the carry example's world with space draws no move in its fixtures at seeds 1 to 5"
+    )
+
+
+@pytest.fixture(scope="module")
 def no_attachment_folder(
     no_attachment: WorldResult, tmp_path_factory: pytest.TempPathFactory
 ) -> Path:
@@ -508,12 +551,12 @@ def test_every_drawn_move_carries_the_space_literals_after_its_location_literal(
 
 @pytest.mark.parametrize("initial", ["keep", "redraw"])
 def test_every_move_that_needs_adjacency_goes_to_a_neighbor_in_every_episode(
-    vertical: WorldResult, initial: str
+    vertical_moving: WorldResult, initial: str
 ) -> None:
-    generator = _generator(vertical, initial=initial, size=(2, 6), steps=(4, 8))
+    generator = _generator(vertical_moving, initial=initial, size=(2, 6), steps=(4, 8))
     definition = generator.definition
     adjacency = relation_matrix(definition, ADJACENT)
-    literals = _space_literals(vertical)
+    literals = _space_literals(vertical_moving)
     seen = {"adjacent": 0, "up": 0, "down": 0}
     for history in generator.run(3, EPISODES, STATS_STREAM):
         states = replay(definition, history)
@@ -540,7 +583,7 @@ def test_every_move_that_needs_adjacency_goes_to_a_neighbor_in_every_episode(
     assert seen["adjacent"] > 0
     assert seen["up"] + seen["down"] > 0
     # the statistics episodes report the same shares
-    stats = vertical.stats["space"]["episodes"]
+    stats = vertical_moving.stats["space"]["episodes"]
     assert stats["moves_to_neighbors_share"] == 1.0
     assert 0 <= stats["moves_up_share"] <= 1 and 0 <= stats["moves_down_share"] <= 1
 
@@ -1103,9 +1146,9 @@ def test_a_carry_condition_may_read_the_moves_direction(carry_space: WorldResult
 
 
 def test_the_runtime_and_the_evaluator_agree_on_direction_conditions(
-    carry_space: WorldResult,
+    carry_space_fixtures: tuple[WorldResult, list[dict[str, Any]]],
 ) -> None:
-    fixtures = world_fixtures(carry_space.definition, "tiny_carry_space", count=6, steps=8)
+    carry_space, fixtures = carry_space_fixtures
     carried = 0
     for fixture in fixtures:
         assert fixture["definition"]["space"]["dimensions"] == 2

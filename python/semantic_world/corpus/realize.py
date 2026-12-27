@@ -108,6 +108,7 @@ import numpy as np
 from semantic_world.corpus.config import Config
 from semantic_world.corpus.grammar import (
     CLASS_NP,
+    COUNT_WORDS,
     GrammarError,
     NounPhrase,
     Predication,
@@ -118,16 +119,17 @@ from semantic_world.corpus.lexicon import (
     ABLE_NOW_WORD,
     ADJECTIVE,
     BEFORE_WORD,
-    PHASE_D_TYPES,
+    NUMBER_WORDS,
     THAN_WORD,
     THEM_WORD,
     Lexeme,
     Lexicon,
 )
-from semantic_world.corpus.propositions import COMPARATIVE as COMPARATIVE_KIND
 from semantic_world.corpus.propositions import (
+    AT_LEAST,
     EFFECT,
     EVENT_KINDS,
+    EXACT,
     HAS,
     IS,
     MEMBER,
@@ -137,7 +139,10 @@ from semantic_world.corpus.propositions import (
     PRECONDITION,
     PROFILE,
     STATE_KIND,
+    Count,
+    backward_concept,
 )
+from semantic_world.corpus.propositions import COMPARATIVE as COMPARATIVE_KIND
 from semantic_world.corpus.propositions import PAST as PAST_TENSE
 from semantic_world.corpus.propositions import PROGRESSIVE as PROGRESSIVE_ASPECT
 from semantic_world.corpus.streams import Streams
@@ -151,7 +156,8 @@ COMPARATIVE = "COMPARATIVE"
 other markers, and always available."""
 MARKERS = (PLURAL, PAST, PROGRESSIVE, COMPARATIVE)
 NP_LABELS = ("NP-SBJ", "NP-OBJ")
-WORD_LABELS = ("N", "V", "A", "Det", "Pro", "P", "Conj", "Rel", "AUX", "Neg", "Adv")
+WORD_LABELS = ("N", "V", "A", "Det", "Pro", "P", "Conj", "Rel", "AUX", "Neg", "Adv", "Num")
+"""The labels of the word nodes; ``Num`` (stage d8b, WM.90) is a number word."""
 
 Tree = list
 
@@ -228,22 +234,18 @@ class Realizer:
             PROGRESSIVE: self.morphology.aspect,
             COMPARATIVE: self.morphology.comparative,
         }
-        # The fixed adjective order: a random ordering of the adjective concepts, drawn once.
-        # The adjectives of phase (d) (stage d8a: the part property adjectives) each take a rank
-        # of their own from a part of the stream keyed to their label, among the ranks of the
-        # adjectives of before, so that the order of before holds whether or not a world has
-        # them, and an adjective added later moves no other (WM.93's pattern for the words).
-        adjectives = [
-            c.label for c in lexicon.concepts if c.pos == ADJECTIVE and c.type not in PHASE_D_TYPES
-        ]
-        order = streams.substream("grammar", "adjective_order").permutation(len(adjectives))
-        self.adjective_rank: dict[str, float] = {
-            adjectives[int(i)]: float(rank) for rank, i in enumerate(order)
-        }
+        # The fixed adjective order (Jon's ruling WM.184, stage d8b): every adjective takes a
+        # rank of its own from a part of the grammar stream keyed to its label, so that the
+        # order of any two adjectives is the same in every world and corpus that has them, and
+        # an adjective added later moves no other (WM.93's pattern for the words). Until stage
+        # d8a the ranks were one permutation of the adjectives of phase (c).
+        self.adjective_rank: dict[str, float] = {}
         for concept in lexicon.concepts:
-            if concept.pos == ADJECTIVE and concept.type in PHASE_D_TYPES:
+            if concept.pos == ADJECTIVE:
                 keyed = streams.substream("grammar", f"adjective_order:{concept.label}")
-                self.adjective_rank[concept.label] = float(keyed.uniform(0, len(adjectives)))
+                self.adjective_rank[concept.label] = float(keyed.uniform(0, 1))
+        self.expresses = config.quantifiers.numbers_expresses
+        """What a bare number word means (``quantifiers.numbers.expresses``, stage d8b)."""
 
     def realize(self, plan: SentencePlan, rng: np.random.Generator) -> Sentence:
         """The words and the tree of a sentence plan. ``rng`` supplies the grammar's own
@@ -349,7 +351,33 @@ class _Builder:
     # Noun phrases ----------------------------------------------------------------------------
 
     def plural(self, phrase: NounPhrase) -> bool:
-        return self.morphology.number.enabled and phrase.kind == CLASS_NP
+        """Whether a noun phrase's noun takes the plural: a class-level phrase, unless its
+        counting determiner says one (stage d8b, "at most one thing")."""
+        if not self.morphology.number.enabled or phrase.kind != CLASS_NP:
+            return False
+        return phrase.count is None or phrase.count.number != 1
+
+    def count_words(self, count: Count) -> list[Tree]:
+        """The words of a counting determiner (stage d8b, WM.90): "only one" for exactly one,
+        a bare number word for an exact count above one when ``quantifiers.numbers.expresses``
+        is ``exact`` and for an at-least count when it is ``at_least``, and "at least" or "at
+        most" with the number word otherwise. The language has number words up to the largest
+        typical count of a part."""
+        if count.number > len(NUMBER_WORDS):
+            raise GrammarError(f"no number word says {count.number}")
+        number = self.function("Num", NUMBER_WORDS[count.number - 1])
+        if count.operator == EXACT:
+            if count.number == 1:
+                return [self.function("Det", COUNT_WORDS[EXACT]), number]
+            if self.realizer.expresses != EXACT:
+                raise GrammarError(
+                    f"a bare number word says at least (quantifiers.numbers.expresses), so no "
+                    f"words say exactly {count.number}"
+                )
+            return [number]
+        if count.operator == AT_LEAST and self.realizer.expresses == AT_LEAST:
+            return [number]
+        return [self.function("Det", COUNT_WORDS[count.operator]), number]
 
     def noun_phrase(self, phrase: NounPhrase, label: str) -> Tree:
         if phrase.pronoun or phrase.bound_pronoun:
@@ -372,14 +400,30 @@ class _Builder:
         if phrase.determiner is not None:
             determiner = self.function("Det", phrase.determiner)
             parts = self.place(parts, [determiner], self.order.determiner)
+        if phrase.count is not None:
+            # a counting determiner (stage d8b, WM.90), where a determiner stands
+            parts = self.place(parts, self.count_words(phrase.count), self.order.determiner)
         phrases: list[Tree] = []
         for literal in phrase.with_phrases:
             if phrases:
                 phrases.append(self.function("Conj", "and"))
             adposition = self.function("P", "with" if literal.positive else "without")
-            part = self.word("N", literal.feature)
+            if literal.count is not None:
+                # a counted part noun (stage d8b), "with at least two wings": the count's words
+                # where a determiner stands, and the part noun in the plural above one
+                plural = literal.count.number != 1 and self.morphology.number.enabled
+                marks = (PLURAL,) if plural else ()
+                inner = self.place(
+                    [self.word("N", literal.part, marks)],
+                    self.count_words(literal.count),
+                    self.order.determiner,
+                )
+            else:
+                inner = [self.word("N", literal.feature)]
             preposition = self.order.adposition == "preposition"
-            phrases.append(["PP", adposition, part] if preposition else ["PP", part, adposition])
+            phrases.append(
+                ["PP", adposition, *inner] if preposition else ["PP", *inner, adposition]
+            )
         if phrases:
             parts = self.place(parts, phrases, self.order.with_phrase)
         clause = self.relative_clause(phrase)
@@ -400,12 +444,14 @@ class _Builder:
         or after it (``postposition``)."""
         return self.adpositional(self.function("P", THAN_WORD), phrase)
 
-    def prepositional(self, concept: str, phrase: NounPhrase) -> Tree:
+    def prepositional(self, concept: str, phrase: NounPhrase, backward: bool = False) -> Tree:
         """The prepositional phrase of a pair state (stage c4b): the pair fluent's word, a
         content lexeme, and the object noun phrase (an entity or a place), as a ``PP``, with the
         preposition before or after the noun phrase by ``word_order.adposition``, as ``than`` is
-        placed."""
-        return self.adpositional(self.word("P", concept), phrase)
+        placed. In the backward frame (stage d8b, WM.80) the word is the pair fluent's backward
+        word, "below" for "above"."""
+        word = backward_concept(concept) if backward else concept
+        return self.adpositional(self.word("P", word), phrase)
 
     def adpositional(self, adposition: Tree, phrase: NounPhrase) -> Tree:
         target = self.noun_phrase(phrase, "NP-OBJ")
@@ -541,16 +587,18 @@ class _Builder:
             negated = not polarity
             head = None
             assert predication.object is not None
-            target = self.prepositional(predication.label, predication.object)
+            target = self.prepositional(predication.label, predication.object, predication.backward)
         elif kind in (EFFECT, PRECONDITION, PROFILE) and predication.prepositional:
             # a pair literal at the class level (stage c5a): become (an effect) or the copula
             # (a precondition, with "before", or a profile statement), and the preposition with
-            # the bound pronoun or a quantified generic noun as a PP, where an object stands
+            # the bound pronoun or a quantified generic noun as a PP, where an object stands;
+            # since stage d8b a counted generic noun (a one-partner profile statement) and the
+            # backward word (the backward frame)
             auxiliary = "become" if kind == EFFECT else ("are" if plural and agree else "is")
             negated = not polarity
             head = None
             assert predication.object is not None
-            target = self.prepositional(predication.label, predication.object)
+            target = self.prepositional(predication.label, predication.object, predication.backward)
             if kind == PRECONDITION:
                 adverb = self.function("Adv", BEFORE_WORD)
         elif kind == STATE_KIND and predication.comparative_form:

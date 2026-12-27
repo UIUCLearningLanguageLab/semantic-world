@@ -496,6 +496,11 @@ def test_pronouns_and_chains(corpora, name) -> None:
             phrases = plan.noun_phrases()
             mentions = mentions_of(sentence.logical_form)
             assert len(mentions) == len(phrases)
+            if plan.predication.backward:
+                # the backward frame (stage d8b, WM.80): the sentence mentions the pair's
+                # second argument first, and the logical form is the forward fact
+                order = [p.referent for p in phrases]
+                mentions = sorted(mentions, key=lambda m: order.index(m["instance"]))
             main = [plan.subject] + ([plan.predication.object] if plan.predication.object else [])
             for phrase, mention in zip(phrases, mentions, strict=True):
                 instance = phrase.referent
@@ -650,6 +655,10 @@ def test_with_shuffle_0_encyclopedic_documents_follow_the_template(corpora) -> N
                 assert index > 0 and document.sentences[index - 1].section != CONTRAST
             elif sentence.section == CAUSAL:
                 assert proposition.causal and proposition.quantifier == NEC_ALL
+            elif sentence.section == PROFILE_SECTION:
+                # the profile statements of a pair fluent (stage c5b, and the one-partner
+                # statements of stage d8b), in the feature document about it
+                assert proposition.profile and document.type == "encyclopedic_feature"
             else:
                 assert sentence.section in (DEFINING, CHARACTERISTIC, RARER)
                 assert kind not in (MEMBER, VERB) and proposition.rule is None
@@ -1235,6 +1244,10 @@ def test_readings_in_documents(corpora) -> None:
             continue
         if proposition.causal:
             assert sentence.readings[0] == "causal"
+        elif proposition.profile:
+            # a profile statement reads ``profile`` (stage c5a; the one-partner statements of
+            # stage d8b as well)
+            assert sentence.readings[0] == "profile"
         else:
             assert sentence.readings[0] == kinds[level]
         rest = sentence.readings[1:]
@@ -1250,7 +1263,9 @@ def test_readings_in_documents(corpora) -> None:
     counts = reading_counts(documents)
     assert counts["ambiguous"] == with_can > 0
     assert counts["ambiguous_share"] == with_can / counts["sentences"]
-    assert set(counts["readings"]) == {
+    # a run with a document about a pair fluent that has a profile statement (stage c5b) reads
+    # ``profile`` too; the levels apart from it are these
+    assert set(counts["readings"]) - {"profile"} == {
         "generic",
         "capacity",
         "event",
@@ -1269,7 +1284,11 @@ def test_readings_in_documents(corpora) -> None:
     for _, sentence in sentences_of(documents):
         level = sentence.proposition.level
         # the true reading is always among the readings
-        assert ("causal" if sentence.proposition.causal else kinds[level]) in sentence.readings
+        proposition = sentence.proposition
+        true_reading = "causal" if proposition.causal else kinds[level]
+        if proposition.profile:
+            true_reading = "profile"
+        assert true_reading in sentence.readings
         if level == ABLE_NOW:
             assert sentence.readings == ("capacity", "able_now")
             ambiguous[level] += 1
@@ -1312,6 +1331,7 @@ def test_readings_in_documents(corpora) -> None:
         "able_now",
         "capacity+able_now",
         "causal",
+        "profile",
     }
     assert counts["ambiguous"] == counts["readings"].get("capacity+able_now", 0)
 
@@ -1371,7 +1391,13 @@ def test_the_document_record(corpora) -> None:
         assert json.loads(json.dumps(form)) == form
         assert form["scenes"] == [scene.label for scene in document.scenes]
         for sentence, record in zip(document.sentences, form["sentences"], strict=True):
-            assert list(record) == [
+            keys = list(record)
+            if keys[-1] == "frame":
+                # (stage d8b, WM.80) the frame of a sentence whose prepositional predicate is
+                # a pair fluent with a backward word, written only then
+                assert record["frame"] == sentence.frame is not None
+                keys = keys[:-1]
+            assert keys == [
                 "label",
                 "tokens",
                 "words",

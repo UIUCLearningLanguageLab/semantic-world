@@ -78,7 +78,7 @@ import numpy as np
 import polars as pl
 
 from semantic_world.corpus.config import DOCUMENT_TYPES
-from semantic_world.corpus.grammar import INSTANCE_NP
+from semantic_world.corpus.grammar import BACKWARD, INSTANCE_NP
 from semantic_world.corpus.planner import (
     BLOCKED,
     CAUSAL,
@@ -99,6 +99,7 @@ from semantic_world.corpus.planner import (
 )
 from semantic_world.corpus.propositions import (
     ABLE_NOW,
+    ALL_PROFILE_FORMS,
     CAN,
     CHANGE,
     CLASS,
@@ -116,7 +117,6 @@ from semantic_world.corpus.propositions import (
     PAIR_STATE,
     PLACE_EVENT,
     PRECONDITION,
-    PROFILE_FORMS,
     PROGRESSIVE,
     PROJECTION,
     QUANTIFIERS,
@@ -127,6 +127,7 @@ from semantic_world.corpus.propositions import (
     EventTerm,
     is_same_label,
     is_some_label,
+    is_someof_label,
     pole_dimension,
 )
 from semantic_world.corpus.realize import token_parts
@@ -504,6 +505,12 @@ def _states(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
         "location_change_sentences": sum(s.proposition.level == CHANGE for s in locations),
         "move_sentences": kinds["move"],
         "act_sentences": kinds["act"],
+        # the frames of the pair states on pair fluents with a backward word (stage d8b,
+        # WM.80): how many sentences are backward, and how every frame was chosen (by the
+        # topic or the first mention, by the rate, or because only the backward word says it)
+        "backward_pair_state_sentences": sum(s.frame == BACKWARD for s in pairs),
+        "framed_pair_state_sentences": sum(s.frame is not None for s in pairs),
+        "frames": {key: planner.frames[key] for key in sorted(planner.frames)},
     }
 
 
@@ -526,6 +533,7 @@ def _causal(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
     labels = Counter(
         "same" if is_same_label(p.predicate.label)
         else "some" if is_some_label(p.predicate.label)
+        else "someof" if is_someof_label(p.predicate.label)
         else "pair"
         for p in statements
         if p.predicate.pair_literal
@@ -543,6 +551,7 @@ def _causal(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
             "pair": labels["pair"],
             "same": labels["same"],
             "some": labels["some"],
+            "someof": labels["someof"],
         },
         "place_event_statements": sum(p.subject.place_event(planner.world) for p in statements),
         "pair_literal_sentences": len(pair_sentences),
@@ -554,8 +563,11 @@ def _causal(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
         "pair_entries": pair_entries,
         "profile_statements": {
             form: sum(p.predicate.form == form for p in planner.facts.profile_statements())
-            for form in PROFILE_FORMS
+            for form in ALL_PROFILE_FORMS
         },
+        # the causal sentences in the backward frame (stage d8b, WM.80): SOMEOF statements and
+        # pair literal statements about the other role
+        "backward_causal_sentences": sum(s.frame == BACKWARD for s in sentences),
         # the profile statements that the documents about pair fluents state (stage c5b)
         "profile_sentences": sum(
             s.section == PROFILE_SECTION for d in documents for s in d.sentences

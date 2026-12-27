@@ -19,6 +19,7 @@ lexicon:
   homonym_rate: 0.0              # the probability that a content lexeme shares its word form
   homonym_same_pos: 0.5          # the share of homonym pairs within one part of speech
   can_words: shared              # shared: "can" expresses ABLE and ABLE_NOW alike; distinct: ABLE_NOW gets a function word of its own (can_now)
+  backward_rate: 0.25            # how often a sentence about a pair fluent with a backward word takes the backward frame when neither argument is the topic or was mentioned first (stage d8b, WM.80)
 
 documents:
   count: 10000
@@ -55,7 +56,7 @@ quantifiers:
   some: {exclude_all: true}
   bare_plural: {expresses: [most]}   # the quantifiers a bare plural can express (nec_all, all, most, some); membership and rule statements may always use it, for nec_all
   generic_rate: 0.5              # share of class-level sentences that use a bare plural when it can express their quantifier
-  numbers: {enabled: true}       # the number and count words, one to the largest typical count of a part, at_least, at_most, and only (stage d8a, WM.90); their grammar comes with stage d8b
+  numbers: {enabled: true, expresses: exact}   # the number and count words, one to the largest typical count of a part, at_least, at_most, and only (stage d8a, WM.90); expresses (stage d8b): what a bare number word means, exact or at_least
   weights: {nec_all: 1.0, all: 1.0, most: 1.0, some: 1.0, none: 1.0, nec_none: 1.0}   # how often a document states the facts of each quantifier (none: "no", nec_none: "nec_no"); equal weights change nothing
 
 scene:
@@ -106,5 +107,5 @@ renderings:
 
 test_sets:
   size: 500                      # true items per set; each gets one matched false item
-  changes: [predicate, subject, quantifier, polarity, event, role, condition, object, form]   # polarity and event apply to the causal sets, condition to the conditional effect statements, object (stage c4c, WM.56) to the pair, location, and SAME items of the state sets and to the event items of place event types, and form (stage c5b) to the profile sets
+  changes: [predicate, subject, quantifier, polarity, event, role, condition, object, form, frame, number]   # polarity and event apply to the causal sets, condition to the conditional effect statements, object (stage c4c, WM.56) to the pair, location, and SAME items of the state sets and to the event items of place event types, form (stage c5b) to the profile sets, frame (stage d8b, WM.80) to the pair states on a pair fluent with a backward word, and number (stage d8b, WM.90) to the one-partner profile statements
   seen: {descriptions: true}     # whether a description counts as stated, for the seen mark

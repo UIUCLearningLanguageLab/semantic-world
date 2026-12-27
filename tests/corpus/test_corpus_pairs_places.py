@@ -33,6 +33,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import yaml
+from conftest import RUN_COUNTS
 from corpus_support import REPO, TINY_WORLD, corpus_config
 
 from semantic_world.corpus import Facts, Streams, build_lexicon, load_world
@@ -120,6 +121,12 @@ MANY = {
 }
 """Many state, result, blocked, comparative, and place description sentences, so that the tests
 see every kind."""
+LONG_RUN = 2000
+LONG_SETTINGS = {**MANY, "documents": {**MANY["documents"], "place_description_rate": 1.0}}
+"""The long run of the default world (stage d8b), for what that world makes rarely: a pair
+state on its one pair fluent between entities with a backward word that is not symmetric (the
+frame sets: 46 pairs in the shipped run of 10,000 documents) and a description of a place
+(about 2 in 100 documents at the default rate), here with every mentioned place described."""
 CLAUSE_ORDERS = ("SVO", "SOV", "VSO", "VOS", "OVS", "OSV")
 ADPOSITIONS = ("preposition", "postposition")
 
@@ -436,7 +443,9 @@ def test_result_sentences_state_pair_changes(cases, runs, name) -> None:
     """A result sentence states a pair change of the event's own effects with ``become`` and
     the preposition (WM.72): a move's new place (``BECOME(..., PAIRFL.k(REF.a, REF.q))``), the
     loss of the old place (``NOT``), or a pair between two participants; the change is of the
-    event's step, the event recorded it, and the oracle judges it true and made by the event."""
+    event's step, the event recorded it, and the oracle judges it true and made by the event.
+    Since stage d3b a move's result may be the new place of an entity the mover carried
+    (``found["carried"]``), recorded by the move with the cause ``carried``."""
     case = cases(name)
     corpus = runs(name, **MANY)
     oracle = case.oracle(**MANY)
@@ -459,7 +468,15 @@ def test_result_sentences_state_pair_changes(cases, runs, name) -> None:
             event = events[before.proposition.event]
             assert proposition.scene == event.scene and proposition.time == f"TIME.{event.step}"
             fluent, second = proposition.predicate.label, proposition.predicate.patient
-            assert proposition.subject == event.agent or event.involves(proposition.subject)
+            # the subject is a participant of the event, or (stage d3b, WM.85) an entity the
+            # mover carried, whose change of place the move recorded with the cause ``carried``
+            carried = any(
+                getattr(c, "cause", None) == "carried" and c.first == proposition.subject
+                for c in recorded[event.label].changes
+            )
+            involved = proposition.subject == event.agent or event.involves(proposition.subject)
+            assert involved or carried
+            found["carried"] += carried
             changes = [
                 c
                 for c in recorded[event.label].changes
@@ -1019,8 +1036,26 @@ def test_initial_states_state_pairs_places_and_same(cases, runs, name) -> None:
             # the plan: the copula, the preposition, and the second argument as the object
             predication = sentence.plan.predication
             assert not predication.become and predication.object is not None
-            assert predication.object.referent == second
-    assert found["place"] > 0 and found["same"] > 0, found
+            if predication.backward:
+                # the backward frame (stage d8b): the second argument is the subject
+                assert sentence.plan.subject.referent == second
+                assert predication.object.referent == proposition.subject
+                assert sentence.frame == "backward"
+            else:
+                assert predication.object.referent == second
+    assert found["place"] > 0, found
+    if found["same"] == 0:
+        # SAME needs two participants at one place when one of them is introduced: the tiny
+        # chain world states it in about one document of a hundred since its place taxonomy's
+        # rules read the place scalar rarely (stage d8b, WM.182), so a longer run is read
+        longer = runs(name, count=4 * RUN_COUNTS[name], **MANY)
+        assert any(
+            s.section == INITIAL_STATE
+            and s.proposition.predicate.kind == PAIR_STATE
+            and s.proposition.predicate.label.startswith("SAME.")
+            for d in longer.documents
+            for s in d.sentences
+        ), found
     if world.pair_fluents_read() != tuple(world.location_fluents):
         assert found["pair"] > 0, found  # a pair fluent between entities has a preposition
     # a document states them at the rate, and none with the rate at 0
@@ -1091,8 +1126,11 @@ def test_places_are_described(cases, runs, name) -> None:
     places, or a place pole as its predicate, true by the oracle from the places' table; the
     predicate's feature is no modifier of the subject; and none with the rate at 0."""
     case = cases(name)
-    corpus = runs(name, **MANY)
-    oracle = case.oracle(**MANY)
+    # the default world describes a place in about 2 of 100 documents at the default rate:
+    # its long run, with every mentioned place described, so that both kinds are seen
+    settings = LONG_SETTINGS if name == "default" else MANY
+    corpus = runs(name, LONG_RUN if name == "default" else None, **settings)
+    oracle = case.oracle(**settings)
     world = case.world
     kinds: Counter = Counter()
     for document in corpus.documents:
@@ -1262,9 +1300,12 @@ def test_the_test_sets_hold_pair_location_same_and_place_event_items(cases, runs
                     assert world.is_location_fluent(world.pair_fluent_of(other)) == (
                         kind == "location"
                     )
-                elif test_set.change == "role":
+                elif test_set.change in ("role", "frame"):
                     assert kind == "pair" and not world.pair_fluent_info[label].symmetric
                     assert (b.subject, b.predicate.patient) == (a.predicate.patient, a.subject)
+                    if test_set.change == "frame":
+                        # the backward word with the forward fact's arguments (stage d8b)
+                        assert true.meta["frame"] == false.meta["frame"] == "backward"
                 elif test_set.change == "object":
                     assert b.subject == a.subject and b.predicate.label == label
                     assert world.is_place(b.predicate.patient) == world.is_place(

@@ -201,7 +201,9 @@ def test_documents_jsonl_round_trips_with_the_documented_schema(runs, tmp_path, 
         assert set(referents.values()) <= instances | places  # a place is a referent (stage c4b)
         assert document["sentences"]
         for k, sentence in enumerate(document["sentences"], start=1):
-            assert list(sentence) == SENTENCE_FIELDS
+            # a sentence about a pair fluent with a backward word notes its frame (stage d8b)
+            fields = SENTENCE_FIELDS + (["frame"] if "frame" in sentence else [])
+            assert list(sentence) == fields
             assert sentence["label"] == f"{document['label']}.SENT.{k}"
             tokens = sentence["tokens"]
             assert tokens and {token.split("-")[0] for token in tokens} <= lexemes
@@ -374,9 +376,13 @@ def test_test_set_settings_change_no_document(folders) -> None:
         "tests/causal_precondition_role.jsonl",
         "tests/causal_precondition_role_lawlike.jsonl",
     }
-    # the statistics differ only in their block on the test sets
+    # the statistics differ only in their block on the test sets and (stage d8a, WM.92) in
+    # ``vacuous``, the distinct propositions that the rule against empty statements left out,
+    # which it counts over the test sets' candidates too
     a, b = yaml.safe_load(base["stats.yaml"]), yaml.safe_load(other["stats.yaml"])
-    assert a.pop("test_sets") != b.pop("test_sets") and a == b
+    assert a.pop("test_sets") != b.pop("test_sets")
+    a.pop("vacuous"), b.pop("vacuous")
+    assert a == b
 
 
 # ---------------------------------------------------------------------------------------------
@@ -607,7 +613,9 @@ def test_ambiguous_sentences_are_counted(runs) -> None:
     )
     assert plain["ambiguous"] == with_can > 0
     assert plain["ambiguous_share"] == round(with_can / plain["sentences"], 6)
-    assert set(plain["readings"]) == {
+    # a run with a document about a pair fluent that has a profile statement (stage c5b) reads
+    # ``profile`` too; the levels apart from it are these
+    assert set(plain["readings"]) - {"profile"} == {
         "capacity",
         "capacity+able_now",
         "causal",

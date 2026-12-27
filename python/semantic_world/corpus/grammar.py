@@ -89,6 +89,7 @@ How a restriction is realized is fixed, so that a tree has one reading:
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 
 from semantic_world.corpus.errors import CorpusError
@@ -99,6 +100,9 @@ from semantic_world.corpus.propositions import (
     ALL,
     ASPECTS,
     ASYMMETRIC,
+    AT_LEAST,
+    AT_MOST,
+    BACKWARD_PARTNERS,
     CAN,
     CAUSAL_KINDS,
     CHANGE,
@@ -110,6 +114,7 @@ from semantic_world.corpus.propositions import (
     EVENT,
     EVENT_KINDS,
     EVENT_VARIABLE,
+    EXACT,
     HAS,
     HIGH,
     INSTANCE,
@@ -121,6 +126,7 @@ from semantic_world.corpus.propositions import (
     NEC_NO,
     NO,
     PAIR_STATE,
+    PARTNERS,
     PATIENT,
     PLACE_EVENT,
     PRECONDITION,
@@ -130,6 +136,7 @@ from semantic_world.corpus.propositions import (
     QUANTIFIERS,
     SOME,
     SOME_PREFIX,
+    SOMEOF_PREFIX,
     STATE,
     STATE_KIND,
     SYMMETRIC,
@@ -138,6 +145,7 @@ from semantic_world.corpus.propositions import (
     CategoryTerm,
     Clause,
     Condition,
+    Count,
     EventTerm,
     Literal,
     PairTerm,
@@ -149,6 +157,7 @@ from semantic_world.corpus.propositions import (
     is_part_feature,
     is_property_feature,
     is_same_label,
+    other_role,
     pole_dimension,
     pole_direction,
     scene_of,
@@ -174,6 +183,17 @@ a language setting; "most" and "some" express ``most`` and ``some``."""
 WORD_OF = {NEC_ALL: "all", ALL: "all", MOST: "most", SOME: "some", NO: "no", NEC_NO: "no"}
 """The determiner word that states each quantifier."""
 OBJECT_QUANTIFIERS = ("some", "no")
+FORWARD = "forward"
+BACKWARD = "backward"
+FRAMES = (FORWARD, BACKWARD)
+"""The frames of a prepositional predicate (stage d8b, WM.80): ``forward`` says the pair with
+the pair fluent's own preposition, its first argument as the subject ("the owl is above the
+mouse"); ``backward`` says the same pair with the backward word, its second argument as the
+subject ("the mouse is below the owl"). The logical form is the same in both."""
+COUNT_WORDS = {EXACT: "only", AT_LEAST: "at_least", AT_MOST: "at_most"}
+"""The function word that says a counting determiner's operator (stage d8b, WM.90): "only"
+with "one" for exactly one, "at least" and "at most" with a number word; a bare number word
+says ``quantifiers.numbers.expresses``."""
 """The determiner words of a quantified object of a preposition (stage c5a, WM.55): "near some
 things" says ``SOME`` of the pair fluent, and "near no things" its negation."""
 CLAUSE_KINDS = (CAN, VERB, PLACE_EVENT, PROJECTION, MEMBER)
@@ -203,10 +223,19 @@ class NounPhrase:
     plural), or a pronoun."""
     restriction: tuple[Literal, ...] = ()
     clause: RelativeClause | None = None
+    count: Count | None = None
+    """A counting determiner on a class-level noun phrase (stage d8b, WM.90): the object of
+    the preposition of a one-partner profile statement, "at most one thing", "only one
+    place". None for every other phrase; a count on a part noun is in its literal."""
 
     def __post_init__(self) -> None:
         ordered = tuple(sorted(set(self.restriction), key=lambda x: x.sort_key))
         object.__setattr__(self, "restriction", ordered)
+
+    @property
+    def counted(self) -> bool:
+        """Whether the phrase carries a counting determiner (stage d8b)."""
+        return self.count is not None
 
     @property
     def pronoun(self) -> bool:
@@ -259,11 +288,19 @@ class NounPhrase:
     @property
     def adjectives(self) -> tuple[Literal, ...]:
         """The positive PROPERTY literals and the scalar poles."""
-        return tuple(x for x in self.restriction if x.positive and not is_part_feature(x.feature))
+        return tuple(
+            x
+            for x in self.restriction
+            if x.positive and x.count is None and not is_part_feature(x.feature)
+        )
 
     @property
     def with_phrases(self) -> tuple[Literal, ...]:
-        return tuple(x for x in self.restriction if is_part_feature(x.feature))
+        """The PART literals, and the counted part nouns (stage d8b), said with "with" or
+        "without"."""
+        return tuple(
+            x for x in self.restriction if x.count is not None or is_part_feature(x.feature)
+        )
 
 
 @dataclass(frozen=True)
@@ -298,6 +335,15 @@ class Predication:
     time: str | None = None
     """State, change, and able_now levels: the time point the verb phrase is about, qualified
     by its scene (``SCENE.8.TIME.2``)."""
+    frame: str = FORWARD
+    """A prepositional predicate's frame (stage d8b, WM.80): ``forward`` for the pair fluent's
+    own preposition, ``backward`` for its backward word, under which the subject is the pair's
+    second argument. Every other predicate is ``forward``."""
+
+    @property
+    def backward(self) -> bool:
+        return self.frame == BACKWARD
+
     become: bool = False
     """A change: the fluent came to have the value at the time point (``become``), rather than
     held it (the copula)."""
@@ -412,6 +458,17 @@ class SentencePlan:
         predication = self.predication
         target = predication.object
         if self.profile:
+            if target is not None and target.counted:
+                # a one-partner profile statement (stage d8b, WM.90): the bare generic noun,
+                # the preposition or the backward word, and a counted generic noun
+                form = BACKWARD_PARTNERS if predication.backward else PARTNERS
+                return Proposition(
+                    CLASS,
+                    CategoryTerm(THING),
+                    Predicate(PROFILE, predication.label, form=form, count=target.count),
+                    True,
+                    NEC_ALL,
+                )
             form = SYMMETRIC if predication.polarity else ASYMMETRIC
             return Proposition(
                 CLASS,
@@ -421,20 +478,29 @@ class SentencePlan:
                 NEC_ALL,
             )
         if self.causal:
+            subject_term = event_term_of(self.subject)
             if predication.prepositional:
                 # a pair literal (stage c5a): with the bound pronoun, the pair or SAME between
                 # the two participants; with a quantified generic noun, SOME of the subject's
-                # role, its value in the determiner
+                # role, its value in the determiner. In the backward frame (stage d8b, WM.80)
+                # the subject is the pair's second argument: with the bound pronoun the literal
+                # is the forward one about the other role, and with a quantified generic noun
+                # it is SOMEOF of the subject's role, which only the backward word says
                 if target is None:
                     raise GrammarError("a preposition has an object")
                 if target.bound_pronoun:
                     predicate = Predicate(
                         predication.kind, predication.label, value=predication.polarity
                     )
+                    if predication.backward:
+                        subject_term = dataclasses.replace(
+                            subject_term, role=other_role(subject_term.role)
+                        )
                 else:
+                    prefix = SOMEOF_PREFIX if predication.backward else SOME_PREFIX
                     predicate = Predicate(
                         predication.kind,
-                        f"{SOME_PREFIX}{predication.label}",
+                        f"{prefix}{predication.label}",
                         value=target.determiner == "some",
                     )
             elif predication.numeric:
@@ -445,7 +511,7 @@ class SentencePlan:
                 predicate = Predicate(
                     predication.kind, predication.label, value=predication.polarity
                 )
-            return Proposition(CLASS, event_term_of(self.subject), predicate, True, NEC_ALL)
+            return Proposition(CLASS, subject_term, predicate, True, NEC_ALL)
         if predication.kind == COMPARATIVE:
             return self._comparative()
         if self.subject.kind == CLASS_NP:
@@ -480,9 +546,16 @@ class SentencePlan:
                 )
             else:
                 predicate = Predicate(predication.kind, predication.label, patient)
+            subject_label = self.subject.referent
+            if predication.backward:
+                # the backward frame of a pair state (stage d8b, WM.80): the subject is the
+                # pair's second argument, so the logical form is the forward one, swapped
+                assert patient is not None
+                predicate = dataclasses.replace(predicate, patient=subject_label)
+                subject_label = patient
             return Proposition(
                 self.level,
-                self.subject.referent,
+                subject_label,
                 predicate,
                 predication.polarity,
                 scene=scene,
@@ -626,6 +699,26 @@ def quantified_things(some: bool) -> NounPhrase:
     """The quantified object of a preposition (stage c5a, WM.55): "some things" for ``SOME``
     of a pair fluent, and "no things" for its negation."""
     return NounPhrase(CLASS_NP, THING, THING, "some" if some else "no")
+
+
+def counted_things(count: Count, noun: str = THING) -> NounPhrase:
+    """The counted object of the preposition of a one-partner profile statement (stage d8b,
+    WM.90): "at most one thing", "only one place" (``noun`` is ``SOMEPLACE``)."""
+    return NounPhrase(CLASS_NP, noun, noun, None, count=count)
+
+
+def partner_plan(
+    pair_fluent: str, form: str, count: Count, noun: str = THING, determiner: str | None = None
+) -> SentencePlan:
+    """The plan of a one-partner profile statement (stage d8b, WM.90): the bare generic noun
+    (or "all things"), the copula with the pair fluent's preposition (``partners``) or its
+    backward word (``backward_partners``), and the counted generic noun as the preposition's
+    object: "things hold at most one thing", "things are held by at most one thing", "things
+    are at only one place"."""
+    frame = BACKWARD if form == BACKWARD_PARTNERS else FORWARD
+    subject = NounPhrase(CLASS_NP, THING, THING, determiner)
+    predication = Predication(PROFILE, pair_fluent, True, counted_things(count, noun), frame=frame)
+    return SentencePlan(subject, predication, NEC_ALL)
 
 
 def event_kind(world: World, event_type: str) -> str:
@@ -785,7 +878,7 @@ def check_plan(plan: SentencePlan, world: World) -> None:
         _check_phrase(subject, CLASS, world, top=True, causal=True)
         return
     if plan.profile:
-        _check_profile(plan)
+        _check_profile(plan, world)
         return
     if subject.kind == CLASS_NP:
         quantifier = plan.quantifier
@@ -973,7 +1066,7 @@ def _check_causal(plan: SentencePlan, world: World) -> None:
     if kind == PLACE_EVENT and clause.object_relative:
         raise GrammarError("a causal statement about a place event type is about its agent")
     if predication.prepositional:
-        _check_pair_literal(predication, other)
+        _check_pair_literal(predication, other, world)
     if predication.kind == PRECONDITION and term.condition:
         raise GrammarError("a precondition statement has no condition: only an effect does")
     for phrase in (subject, other):
@@ -1000,12 +1093,14 @@ def _check_causal(plan: SentencePlan, world: World) -> None:
         )
 
 
-def _check_pair_literal(predication: Predication, other: NounPhrase | None) -> None:
+def _check_pair_literal(predication: Predication, other: NounPhrase | None, world: World) -> None:
     """The prepositional predicate of a causal statement (stage c5a): the pair fluent's
     preposition, or a ``SAME`` preposition, with the bound pronoun for the other participant
     ("become near them", "are at them before"), or the pair fluent's preposition with a
     quantified generic noun ("are near no things before": ``SOME`` of the subject's role,
-    never negated, because the determiner carries the value)."""
+    never negated, because the determiner carries the value). In the backward frame (stage
+    d8b, WM.80) the backward word stands in the preposition's place, on a pair fluent that is
+    not symmetric ("become below them", "are below no things before": ``SOMEOF``)."""
     target = predication.object
     assert target is not None
     if target.kind != CLASS_NP or target.restriction or target.clause is not None:
@@ -1013,6 +1108,17 @@ def _check_pair_literal(predication: Predication, other: NounPhrase | None) -> N
             "the object of the preposition of a causal statement is the bound pronoun or a "
             "quantified generic noun"
         )
+    if target.counted:
+        raise GrammarError("a counting determiner is the object of a one-partner statement")
+    if predication.backward and (
+        is_same_label(predication.label) or world.symmetric(predication.label)
+    ):
+        raise GrammarError(
+            "the backward frame is for a pair fluent that is not symmetric: SAME and a "
+            "symmetric pair fluent have no backward word"
+        )
+    if predication.backward and world.is_location_fluent(predication.label):
+        raise GrammarError("a place is never the subject of a pair: no backward frame on at")
     if target.bound_pronoun:
         if target.determiner is not None:
             raise GrammarError("the bound pronoun takes no determiner")
@@ -1044,16 +1150,57 @@ def _check_pair_literal(predication: Predication, other: NounPhrase | None) -> N
         )
 
 
-def _check_profile(plan: SentencePlan) -> None:
+def _check_profile(plan: SentencePlan, world: World) -> None:
     """A profile statement (stage c5a): the generic noun with an object relative whose
     predicate is a pair fluent's preposition ("things that things are near"), ``nec_all``,
     said with "all" or bare, and the same preposition with the bound pronoun as its object,
-    negated for the asymmetric form ("are not above them"); timeless."""
+    negated for the asymmetric form ("are not above them"); timeless. A one-partner statement
+    (stage d8b, WM.90) has the bare generic noun as its subject, the preposition or the
+    backward word, and a counted generic noun as its object ("things hold at most one thing",
+    "things are at only one place"); never negated, and the backward word only on a pair
+    fluent that is not symmetric."""
     subject, predication = plan.subject, plan.predication
     if plan.quantifier != NEC_ALL:
         raise GrammarError("a profile statement is nec_all: the definition guarantees it")
     if subject.determiner not in (WORD_OF[NEC_ALL], None):
         raise GrammarError("a profile statement says all, or uses the bare plural")
+    _check_timeless(predication)
+    target = predication.object
+    if target is not None and target.counted:
+        if subject != NounPhrase(CLASS_NP, THING, THING, subject.determiner):
+            raise GrammarError(
+                "the subject of a one-partner profile statement is the bare generic noun"
+            )
+        if not predication.label.startswith(PAIR_PREFIX) or not world.is_pair_fluent(
+            predication.label
+        ):
+            raise GrammarError("a one-partner profile statement is about one pair fluent")
+        if not predication.polarity:
+            raise GrammarError(
+                "a one-partner profile statement is never negated: the count says it"
+            )
+        wanted = SOMEPLACE if world.signature(predication.label)[1] == PLACE_SORT else THING
+        if (
+            target.kind != CLASS_NP
+            or target.referent != wanted
+            or target.noun != wanted
+            or target.determiner is not None
+            or target.restriction
+            or target.clause is not None
+        ):
+            raise GrammarError(
+                "the object of a one-partner profile statement is the counted generic noun of "
+                "the pair fluent's second argument, a thing or a place"
+            )
+        if predication.backward and (
+            world.symmetric(predication.label) or world.is_location_fluent(predication.label)
+        ):
+            raise GrammarError(
+                "the backward word is for a pair fluent that is not symmetric, between entities"
+            )
+        return
+    if predication.backward:
+        raise GrammarError("a symmetry statement is said in the forward frame")
     term = pair_term_of(subject)
     if subject != pair_phrase_of(term, subject.determiner):
         raise GrammarError(
@@ -1072,6 +1219,9 @@ def _check_profile(plan: SentencePlan) -> None:
         or target.clause is not None
     ):
         raise GrammarError("the object of a profile statement's preposition is the bound pronoun")
+
+
+def _check_timeless(predication: Predication) -> None:
     if (
         predication.time is not None
         or predication.event is not None
@@ -1095,6 +1245,11 @@ def _check_phrase(
     if (phrase.kind == CLASS_NP) != (level == CLASS):
         raise GrammarError(
             "a class-level sentence is about categories, and the other levels about instances"
+        )
+    if phrase.counted:
+        raise GrammarError(
+            "a counting determiner is the object of the preposition of a one-partner profile "
+            "statement, and of nothing else"
         )
     if phrase.kind == CLASS_NP:
         if phrase.bound_pronoun:
@@ -1149,6 +1304,17 @@ def _check_phrase(
     for literal in phrase.restriction:
         if literal.pole and not literal.positive:
             raise GrammarError("a scalar pole in a restriction is never negated")
+        if literal.counted:
+            # a count on a part noun (stage d8b, WM.90), "with at least two wings": the count
+            # of a rich kind of part, up to the largest typical count, which the number words
+            # reach; whether the language has the words is the realizer's check
+            if not world.is_count(literal.feature):
+                raise GrammarError(f"{literal.feature} is not a count of a kind of part")
+            if literal.count is not None and literal.count.number > world.largest_count:
+                raise GrammarError(
+                    f"no number word says {literal.count.number}: the words go to the largest "
+                    f"typical count, {world.largest_count}"
+                )
         if literal.feature.startswith("PAIRFL.") or literal.feature.startswith("SAME."):
             raise GrammarError(
                 "a pair fluent or a location is never a modifier of a mention: it would need a "
@@ -1253,6 +1419,8 @@ def _check_predication(
         )
     if predication.become and kind not in (STATE_KIND, PAIR_STATE):
         raise GrammarError("only a change of a fluent, or of a pair, says become")
+    if predication.backward and kind != PAIR_STATE:
+        raise GrammarError("only a prepositional predicate has a backward frame")
     if kind == PAIR_STATE:
         # a prepositional predicate (stage c4b): the copula or become, the pair fluent's
         # preposition, and an object, an entity or a place, never a category
@@ -1263,10 +1431,23 @@ def _check_predication(
             raise GrammarError("the first argument of a pair state is an entity")
         if target.referent == subject.referent:
             raise GrammarError("a thing is never in a pair with itself")
+        if predication.backward:
+            # the backward frame (stage d8b, WM.80): the subject is the pair's second argument
+            # and the object its first, on a pair fluent between entities that is not symmetric
+            if (
+                world.is_same_literal(predication.label) is not None
+                or world.symmetric(predication.label)
+                or world.is_location_fluent(predication.label)
+            ):
+                raise GrammarError(
+                    "the backward frame is for a pair fluent between entities that is not symmetric"
+                )
+            if target.is_place(sorts):
+                raise GrammarError("the object of a backward word is an entity")
         # the object's sort is the pair symbol's second argument (stage d1): an entity for a
         # pair fluent between entities and for SAME (stage c4c, WM.73), a place for a location
         wanted = world.signature(predication.label)[1]
-        if target.sort(sorts) != wanted:
+        if not predication.backward and target.sort(sorts) != wanted:
             if wanted != PLACE_SORT and world.is_same_literal(predication.label) is not None:
                 raise GrammarError("the object of a SAME preposition is an entity")
             raise GrammarError(

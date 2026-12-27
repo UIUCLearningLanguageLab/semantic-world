@@ -23,7 +23,14 @@ one of three kinds of logical form, one for each level:
   sentence;
 - ``profile`` (stage c5a): a class-level sentence whose predicate is the copula with a
   prepositional phrase and no ``before`` ("things that things are near are near them"), which
-  states what a pair fluent's symmetry guarantees. It takes the place of ``generic`` too.
+  states what a pair fluent's symmetry guarantees. It takes the place of ``generic`` too; a
+  one-partner statement ("things hold at most one thing", stage d8b) reads ``profile`` as well.
+
+A sentence with a bare number word (stage d8b, WM.90) has two count readings after its other
+readings: ``count_exact`` and ``count_at_least``, the one ``quantifiers.numbers.expresses``
+gives first, then the other. A number word with "only", "at least", or "at most" is not
+ambiguous, and adds no count reading. A sentence with a backward word (WM.80) reads as its
+forward twin: the frame is a choice of words, and adds no reading.
 
 A noun phrase shows whether it names a category or an instance, so a class-level sentence has the
 one level reading ``generic``, followed by its quantifier readings: the quantifiers that its
@@ -86,6 +93,12 @@ ABLE_NOW = "able_now"
 CAUSAL = "causal"
 PROFILE = "profile"
 READINGS = (GENERIC, CAPACITY, EVENT, STATE, ABLE_NOW, CAUSAL, PROFILE)
+COUNT_EXACT = "count_exact"
+COUNT_AT_LEAST = "count_at_least"
+COUNT_READINGS = (COUNT_EXACT, COUNT_AT_LEAST)
+"""The count readings of a bare number word (stage d8b): exactly, or at least."""
+_COUNT_READING_OF = {"exact": COUNT_EXACT, "at_least": COUNT_AT_LEAST}
+_COUNT_WORDS = ("only", "at_least", "at_most")
 LEVEL_READINGS = READINGS
 """The readings that name a level, in the order they are listed."""
 QUANTIFIER_READINGS = (NEC_ALL, ALL, MOST, SOME, NO, NEC_NO)
@@ -106,6 +119,13 @@ class _Reader:
         self.lexicon = lexicon
         morphology = config.grammar.morphology
         events = config.propositions
+        expresses = _COUNT_READING_OF[config.quantifiers.numbers_expresses]
+        self.count_readings: tuple[str, ...] = (
+            expresses,
+            *(r for r in COUNT_READINGS if r != expresses),
+        )
+        """The count readings of a bare number word: what the language says it means, then
+        the other (stage d8b)."""
         self.bare_capacity = config.grammar.can_rate["instance"] < 1
         """Whether an instance's capacity can be said without ``can``."""
         shared = config.lexicon.can_words == "shared"
@@ -180,14 +200,26 @@ class _Reader:
         subject = self.child(tree, "NP-SBJ")
         if subject is None:
             raise ValueError("a sentence has a subject")
+        counts = self.count_readings if self.bare_number(tree) else ()
         if not self.names_an_instance(subject):
             if self.causal(tree):
                 level = CAUSAL
             else:
                 level = PROFILE if self.profile(tree) else GENERIC
-            return (level, *self.quantifier_readings(tree, subject))
+            return (level, *self.quantifier_readings(tree, subject), *counts)
         allowed = self.walk(tree)
-        return tuple(reading for reading in READINGS if reading in allowed)
+        return (*(reading for reading in READINGS if reading in allowed), *counts)
+
+    def bare_number(self, node: Tree) -> bool:
+        """Whether a number word stands anywhere below a node without "only", "at least", or
+        "at most" beside it (stage d8b): its count is what ``quantifiers.numbers.expresses``
+        says, and the sentence has the other count reading too."""
+        children = [c for c in node[1:] if not isinstance(c, str)]
+        if any(c[0] == "Num" for c in children):
+            determiner = self.child(node, "Det")
+            if determiner is None or self.gloss(determiner) not in _COUNT_WORDS:
+                return True
+        return any(self.bare_number(c) for c in children)
 
     def quantifier_readings(self, tree: Tree, subject: Tree) -> tuple[str, ...]:
         """The quantifiers that a class-level sentence's words allow: those of its determiner

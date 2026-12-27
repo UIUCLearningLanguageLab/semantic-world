@@ -323,8 +323,9 @@ def generate_function_words(
     requirements: dict[str, list[Affix]] | None = None,
 ) -> tuple[list[WordForm], dict[str, Any]]:
     """One function word for each gloss, without statistics, and a report of the draws. The
-    glosses are in order of frequency, and the first ``SHORT_SHARE`` of them (rounded up) take
-    two-phoneme shapes when a two-phoneme shape has weight. ``avoid`` holds more forms, without
+    glosses are in order of frequency, and the first ``SHORT_SHARE`` of those with a frequency
+    above zero (``settings.used``, rounded up; Jon's ruling WF.59) take two-phoneme shapes when
+    a two-phoneme shape has weight. ``avoid`` holds more forms, without
     stress, that a function word must not be. ``requirements`` gives, for a gloss that an
     inflect entry names, the affixes its form must be able to take."""
     content_forms = {w.stripped for w in content} | (avoid or set())
@@ -343,7 +344,7 @@ def generate_function_words(
             "not_content_words": len(pools[shape]),
         }
     two_phoneme = {s for s in settings.function_shapes if len(s) == 2}
-    short = math.ceil(SHORT_SHARE * len(settings.glosses))
+    short = math.ceil(SHORT_SHARE * settings.used)  # WF.59: over the words the corpus uses
     words: list[WordForm] = []
     accepted: list[tuple[str, ...]] = []
     shapes: Counter[str] = Counter()
@@ -771,10 +772,12 @@ def select_function_words(
     bank's two-phoneme class lasts, and the later ones, from the first word for which no
     two-phoneme form is left, own a three-phoneme short form and a four-phoneme long form (the
     bank's third class). The frequency order (``settings.glosses``, the label order) decides
-    only which of its own two forms a word uses: the first ``SHORT_SHARE`` of the glosses
-    (rounded up) use their short forms and the rest their long forms (WM.76 (4), Jon's ruling
-    WF.53). Both forms of a word are reserved, whether used or not, so a word that crosses the
-    boundary when a gloss is added takes its own other form and no other function word changes.
+    only which of its own two forms a word uses: the first ``SHORT_SHARE`` of the glosses with
+    a frequency above zero in the corpus (``settings.used``, rounded up; a word the corpus never
+    uses moves no boundary, Jon's ruling WF.59) use their short forms and the rest their long
+    forms (WM.76 (4), Jon's ruling WF.53). Both forms of a word are reserved, whether used or
+    not, so a word that crosses the boundary when a gloss is added takes its own other form and
+    no other function word changes.
     A candidate is drawn again when it is a content word of the run or a form in ``avoid`` (a
     form a content word could have with an affix, a marked form, a marker), when it is within
     ``min_distance`` of either form of a function word before it in the list (the bank keeps
@@ -794,7 +797,7 @@ def select_function_words(
     two, three, four = bank.two_phoneme(), bank.three_phoneme(), bank.four_phoneme()
     order = list(settings.gloss_order) or list(settings.glosses)
     rank = {gloss: index for index, gloss in enumerate(settings.glosses)}
-    short = math.ceil(SHORT_SHARE * len(settings.glosses))
+    short = math.ceil(SHORT_SHARE * settings.used)  # WF.59: over the words the corpus uses
     chosen_words: dict[str, WordForm] = {}
     shapes: Counter[str] = Counter()
     skipped = 0

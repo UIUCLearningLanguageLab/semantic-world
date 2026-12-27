@@ -95,6 +95,7 @@ and the grammar's choices from ``corpus:grammar``. Each scene draws from its own
 from __future__ import annotations
 
 import dataclasses
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -104,7 +105,14 @@ import numpy as np
 from semantic_world.corpus.config import DOCUMENT_TYPES, Config
 from semantic_world.corpus.errors import CorpusError
 from semantic_world.corpus.facts import Facts
-from semantic_world.corpus.grammar import NounPhrase, Predication, SentencePlan
+from semantic_world.corpus.grammar import (
+    BACKWARD,
+    FORWARD,
+    NounPhrase,
+    Predication,
+    SentencePlan,
+    realizable_condition,
+)
 from semantic_world.corpus.histories import (
     SceneEvent,
     SceneGenerator,
@@ -127,6 +135,7 @@ from semantic_world.corpus.mentions import (
 )
 from semantic_world.corpus.propositions import (
     ABLE_NOW,
+    BACKWARD_PARTNERS,
     CAN,
     CHANGE,
     CLASS,
@@ -149,11 +158,17 @@ from semantic_world.corpus.propositions import (
     UNIVERSALS,
     VERB,
     CategoryTerm,
+    EventTerm,
     Predicate,
     Proposition,
     Truth,
+    backward_concept,
+    is_same_label,
+    is_some_label,
+    is_someof_label,
+    other_role,
 )
-from semantic_world.corpus.readings import LEVEL_READINGS, readings
+from semantic_world.corpus.readings import COUNT_READINGS, LEVEL_READINGS, readings
 from semantic_world.corpus.realize import Realizer, Sentence, as_json
 from semantic_world.corpus.renderings import propositional
 from semantic_world.corpus.streams import Streams
@@ -254,6 +269,10 @@ class DocumentSentence:
     """For a class-level sentence: the quantifier of its fact (``nec_all``, ``all``, ``most``,
     ``some``, ``no``, or ``nec_no``), or ``pole`` for a scalar pole, which takes no quantifier
     word. It is kept for the statistics, and is not written to ``documents.jsonl``."""
+    frame: str | None = None
+    """The frame of a sentence about a pair fluent that has a backward word (stage d8b, WM.80):
+    ``forward`` or ``backward``. None for every other sentence, which ``documents.jsonl`` then
+    leaves without the key."""
 
     @property
     def plan(self) -> SentencePlan:
@@ -270,7 +289,7 @@ class DocumentSentence:
     def to_json(self) -> dict[str, Any]:
         """The sentence as ``documents.jsonl`` holds it. The word forms come with ``render``."""
         sentence = self.sentence
-        return {
+        data: dict[str, Any] = {
             "label": self.label,
             "tokens": list(sentence.tokens),
             "words": None,
@@ -288,6 +307,9 @@ class DocumentSentence:
             "distinguished": list(self.distinguished),
             "readings": list(self.readings),
         }
+        if self.frame is not None:
+            data["frame"] = self.frame
+        return data
 
 
 @dataclass(frozen=True)
@@ -333,6 +355,9 @@ class _Item:
     low: bool = False
     """Whether a comparison fact is said with the low pole's word ("smaller than"): the topic
     is the lesser argument, and stays the subject."""
+    frame: str = FORWARD
+    """The frame of a causal statement with a pair literal (stage d8b, WM.80): ``backward``
+    puts the other role in the subject with the backward word."""
 
 
 @dataclass
@@ -393,7 +418,7 @@ def reading_counts(documents: Sequence[Document]) -> dict[str, Any]:
     ``quantifier_readings``."""
     sets: dict[str, int] = {}
     quantifier_sets: dict[str, int] = {}
-    total = ambiguous = 0
+    total = ambiguous = counted = 0
     for document in documents:
         for sentence in document.sentences:
             total += 1
@@ -401,8 +426,14 @@ def reading_counts(documents: Sequence[Document]) -> dict[str, Any]:
             ambiguous += len(levels) > 1
             key = "+".join(levels)
             sets[key] = sets.get(key, 0) + 1
+            counted += any(r in COUNT_READINGS for r in sentence.readings)
             if sentence.proposition.level == CLASS:
-                quantifiers = "+".join(r for r in sentence.readings if r not in levels) or "none"
+                quantifiers = (
+                    "+".join(
+                        r for r in sentence.readings if r not in levels and r not in COUNT_READINGS
+                    )
+                    or "none"
+                )
                 quantifier_sets[quantifiers] = quantifier_sets.get(quantifiers, 0) + 1
     return {
         "sentences": total,
@@ -410,6 +441,8 @@ def reading_counts(documents: Sequence[Document]) -> dict[str, Any]:
         "ambiguous_share": ambiguous / total if total else 0.0,
         "readings": dict(sorted(sets.items())),
         "quantifier_readings": dict(sorted(quantifier_sets.items())),
+        # the sentences with a bare number word (stage d8b), which read exactly and at least
+        "count_ambiguous": counted,
     }
 
 
@@ -445,6 +478,13 @@ class Planner:
         (Jon's ruling 3 of WM.75, stage c5b), of participants and of places."""
         self.redrawn_drafts = 0
         """Drafts with nothing to say that ``next_document`` drew again (stage c4a)."""
+        self.frames: Counter[str] = Counter()
+        """How the frames of the sentences about pair fluents with a backward word were chosen
+        (stage d8b, WM.80): ``forward_by_topic`` and ``backward_by_topic`` (the document's
+        topic, or the argument mentioned first, is the subject), ``forward_by_rate`` and
+        ``backward_by_rate`` (drawn at ``lexicon.backward_rate``), and ``backward_only``
+        (``SOMEOF`` and the backward one-partner statements, which only the backward word
+        says)."""
         """Every scene of the documents made so far, in order."""
         self._proposition_ids: dict[Proposition, str] = {}
         self._made = 0
@@ -516,7 +556,14 @@ class Planner:
         label = f"{DOCUMENT_PREFIX}{number}"
         rngs = {
             name: self.streams.substream(name, label)
-            for name in ("documents", "propositions", "mentions", "grammar", "comparatives")
+            for name in (
+                "documents",
+                "propositions",
+                "mentions",
+                "grammar",
+                "comparatives",
+                "frames",
+            )
         }
         mix = self.config.documents.mix
         weights = np.array([mix[kind] for kind in DOCUMENT_TYPES], dtype=float)
@@ -560,7 +607,9 @@ class Planner:
         descriptions = self.config.propositional_descriptions
         sentences = []
         for number, item in enumerate(draft.items, start=1):
-            plan = item.plan or plan_for(self.facts, item.proposition, bare=item.bare, low=item.low)
+            plan = item.plan or plan_for(
+                self.facts, item.proposition, bare=item.bare, low=item.low, frame=item.frame
+            )
             proposition = item.proposition
             identifier = self._proposition_ids.setdefault(
                 proposition, f"{PROPOSITION_PREFIX}{len(self._proposition_ids) + 1}"
@@ -583,6 +632,7 @@ class Planner:
                         for phrase in sentence.phrases
                     ),
                     strength=item.strength,
+                    frame=self.frame_record(plan),
                 )
             )
         return Document(
@@ -598,6 +648,89 @@ class Planner:
     def _length(self, kind: str, rng: np.random.Generator) -> int:
         limits = self.config.documents.sentences[kind]
         return int(rng.integers(limits.min, limits.max + 1))
+
+    # Frames (stage d8b, WM.80) ---------------------------------------------------------------
+
+    def has_frames(self, label: str) -> bool:
+        """Whether a prepositional predicate's label is a pair fluent between entities with a
+        backward word: a sentence about it has a frame, which its record notes."""
+        world = self.world
+        return (
+            world.is_pair_fluent(label)
+            and not world.is_location_fluent(label)
+            and backward_concept(label) in self.facts.named
+        )
+
+    def frame_record(self, plan: SentencePlan) -> str | None:
+        """The frame a sentence's record notes: that of its prepositional predicate, when the
+        pair fluent has a backward word; None otherwise, so that a corpus without backward words
+        writes the records of before."""
+        predication = plan.predication
+        if predication.prepositional and self.has_frames(predication.label):
+            return predication.frame
+        return None
+
+    def _frame(
+        self,
+        frames: np.random.Generator,
+        first: str,
+        second: str,
+        mentions: Mentions,
+        topic: str | None,
+    ) -> str:
+        """The frame of a pair state between two entities (WM.80): the document's topic, or
+        the argument mentioned before the other, is the subject; where neither applies, the
+        backward frame at ``lexicon.backward_rate`` from the document's part of the frames
+        stream."""
+        chosen: str | None = None
+        if topic == first:
+            chosen = FORWARD
+        elif topic == second:
+            chosen = BACKWARD
+        else:
+            order = list(mentions.referents)
+            if first in order and (second not in order or order.index(first) < order.index(second)):
+                chosen = FORWARD
+            elif second in order:
+                chosen = BACKWARD
+        if chosen is not None:
+            self.frames[f"{chosen}_by_topic"] += 1
+            return chosen
+        chosen = BACKWARD if frames.random() < self.config.lexicon.backward_rate else FORWARD
+        self.frames[f"{chosen}_by_rate"] += 1
+        return chosen
+
+    def _class_frame(self, frames: np.random.Generator, fact: Proposition) -> str:
+        """The frame of a class-level sentence (WM.80): a ``SOMEOF`` statement and a backward
+        one-partner statement are backward, the only way to say them; a causal statement with
+        a pair literal on a pair fluent with a backward word that is not symmetric is backward
+        at ``lexicon.backward_rate``, when the other role can be its subject; everything else
+        is forward."""
+        predicate = fact.predicate
+        if fact.profile:
+            if predicate.form == BACKWARD_PARTNERS:
+                self.frames["backward_only"] += 1
+                return BACKWARD
+            return FORWARD
+        if not (fact.causal and predicate.pair_literal):
+            return FORWARD
+        label = predicate.label
+        if is_someof_label(label):
+            self.frames["backward_only"] += 1
+            return BACKWARD
+        if is_some_label(label) or is_same_label(label):
+            return FORWARD
+        assert isinstance(fact.subject, EventTerm)
+        swapped = dataclasses.replace(fact.subject, role=other_role(fact.subject.role))
+        if (
+            not self.has_frames(label)
+            or self.world.symmetric(label)
+            or not realizable_condition(swapped)
+        ):
+            return FORWARD
+        chosen = BACKWARD if frames.random() < self.config.lexicon.backward_rate else FORWARD
+        self.frames[f"{chosen}_by_rate"] += 1
+        return chosen
 
     # Class-level facts -----------------------------------------------------------------------
 
@@ -1131,7 +1264,9 @@ class Planner:
             if fact is None:
                 continue
             stated.add(self._key(fact))
-            items.append(self._stated(facts_rng, fact))
+            item = self._stated(facts_rng, fact)
+            item.frame = self._class_frame(rngs["frames"], fact)
+            items.append(item)
         return _Draft(kind, topic, self._order(rng, items), length=length)
 
     # Facts for the test sets -----------------------------------------------------------------
@@ -1256,14 +1391,29 @@ class Planner:
                         step = self._first_step(sentence.plan, scene, participant, event)
                         before_state = set(mentions.referents)
                         stated_state = self._initial_state(
-                            facts_rng, mention_rng, participant, scene, step, mentions
+                            facts_rng,
+                            mention_rng,
+                            participant,
+                            scene,
+                            step,
+                            mentions,
+                            rngs["frames"],
+                            seed if kind == ENTITY else None,
                         )
                         if stated_state is not None:
                             items.append(stated_state)
                             place_comparatives(before_state)
                 if len(items) < length and facts_rng.random() < settings.result_rate:
                     before_result = set(mentions.referents)
-                    result = self._result(facts_rng, mention_rng, event, scene, mentions)
+                    result = self._result(
+                        facts_rng,
+                        mention_rng,
+                        event,
+                        scene,
+                        mentions,
+                        rngs["frames"],
+                        seed if kind == ENTITY else None,
+                    )
                     if result is not None:
                         items.append(result)
                         place_comparatives(before_result)
@@ -1430,12 +1580,38 @@ class Planner:
         return proposition
 
     def _timed_plan(
-        self, rng: np.random.Generator, proposition: Proposition, mentions: Mentions
+        self,
+        rng: np.random.Generator,
+        proposition: Proposition,
+        mentions: Mentions,
+        frames: np.random.Generator | None = None,
+        topic: str | None = None,
     ) -> SentencePlan:
         """The plan of a timed proposition: its subject and its patient as the document's next
-        mentions, with static modifiers only."""
+        mentions, with static modifiers only. A pair state on a pair fluent with a backward
+        word (stage d8b, WM.80) takes its frame from :meth:`_frame` when ``frames`` is given:
+        in the backward frame the pair's second argument is the subject, mentioned first, and
+        the first argument the object of the backward word."""
         assert isinstance(proposition.subject, str)
         predicate = proposition.predicate
+        frame = FORWARD
+        if (
+            frames is not None
+            and predicate.kind == PAIR_STATE
+            and isinstance(predicate.patient, str)
+            and self.has_frames(predicate.label)
+        ):
+            frame = self._frame(frames, proposition.subject, predicate.patient, mentions, topic)
+        if frame == BACKWARD:
+            assert isinstance(predicate.patient, str)
+            subject = mentions.noun_phrase(rng, predicate.patient)
+            target = mentions.noun_phrase(rng, proposition.subject)
+            predication = dataclasses.replace(
+                timed_predication(proposition, target), frame=BACKWARD
+            )
+            plan = SentencePlan(subject, predication)
+            mentions.end_sentence(predicate.patient)
+            return plan
         subject = mentions.noun_phrase(rng, proposition.subject)
         target = None
         if isinstance(predicate.patient, str):
@@ -1453,6 +1629,8 @@ class Planner:
         scene: History,
         step: int,
         mentions: Mentions,
+        frames: np.random.Generator | None = None,
+        topic: str | None = None,
     ) -> _Item | None:
         """A sentence stating one of a participant's fluents at ``TIME.<step>``, a numeric pole
         (stage b3b), or (stage c4c, ``WORLD_PHASE_C.md``, "Initial states", and Jon's ruling 1
@@ -1494,7 +1672,11 @@ class Planner:
         proposition = self._timed(STATE, participant, predicate, polarity, scene, step)
         if proposition is None:
             return None
-        return _Item(INITIAL_STATE, proposition, self._timed_plan(rng, proposition, mentions))
+        return _Item(
+            INITIAL_STATE,
+            proposition,
+            self._timed_plan(rng, proposition, mentions, frames, topic),
+        )
 
     def _result(
         self,
@@ -1503,6 +1685,8 @@ class Planner:
         event: SceneEvent,
         scene: History,
         mentions: Mentions,
+        frames: np.random.Generator | None = None,
+        topic: str | None = None,
     ) -> _Item | None:
         """A sentence stating one change that the event's own effects made in its step: a base
         fluent the event changed, a derived fluent of a participant of the event that the
@@ -1561,7 +1745,9 @@ class Planner:
         proposition = self._timed(CHANGE, entity, predicate, value, scene, step)
         if proposition is None:
             return None
-        return _Item(RESULT, proposition, self._timed_plan(rng, proposition, mentions))
+        return _Item(
+            RESULT, proposition, self._timed_plan(rng, proposition, mentions, frames, topic)
+        )
 
     def _blocked(
         self,

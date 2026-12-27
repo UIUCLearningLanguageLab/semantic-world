@@ -499,7 +499,7 @@ def test_documents_about_places_and_pair_fluents(cases, runs, name) -> None:
                     assert sentence.section == PROFILE_SECTION and predicate.label == topic
                     assert proposition in facts.profile_statements(topic)
                     assert proposition.grounding["can_hold"] is True
-                    assert not seen, "the profile statement comes first"
+                    assert all(p.profile for p in seen), "the profile statements come first"
                     assert "profile" in sentence.readings
                 else:
                     assert proposition.causal and sentence.section == CAUSAL
@@ -623,12 +623,18 @@ def test_the_profile_sets_and_their_observed_marks(worlds, name) -> None:
     facts, truth = corpus.planner.facts, corpus.planner.truth
     scenes = [json.loads(json.dumps(scene.to_json())) for scene in corpus.planner.scenes]
     sets = {s.name: s for s in corpus.test_sets if s.level == PROFILE_LEVEL}
-    assert list(sets) == ["profile_predicate", "profile_predicate_lawlike", "profile_form"]
+    assert list(sets) == [
+        "profile_predicate",
+        "profile_predicate_lawlike",
+        "profile_form",
+        "profile_number",
+        "profile_number_lawlike",
+    ]
     statements = facts.profile_statements()
     for statement in statements:
         assert truth.can_hold(statement.predicate.label)
     expected: dict[str, list] = {name: [] for name in sets}
-    for change in (PREDICATE, FORM):
+    for change in (PREDICATE, FORM, "number"):
         for true in statements:
             for false in false_items(facts, true, change):
                 observed = oracle.profile_observed(form_of(false), scenes)
@@ -654,6 +660,11 @@ def test_the_profile_sets_and_their_observed_marks(worlds, name) -> None:
             if test_set.change == FORM:
                 assert a.predicate.label == b.predicate.label
                 assert a.predicate.form != b.predicate.form
+            elif test_set.change == "number":
+                # a one-partner statement with another count (stage d8b, WM.90)
+                assert a.predicate.label == b.predicate.label
+                assert a.predicate.form == b.predicate.form
+                assert a.predicate.count != b.predicate.count
             else:
                 assert a.predicate.form == b.predicate.form
                 symbol = case.world.pair_fluent_info[b.predicate.label]

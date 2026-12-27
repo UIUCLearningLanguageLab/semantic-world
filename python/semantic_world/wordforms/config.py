@@ -698,6 +698,11 @@ class ClosedClassConfig:
     three-sound short forms with four-sound long forms, whatever their frequency. The
     frequency order (``glosses``) picks which of its own two forms a word uses (WF.53). A
     configuration without a request orders the words as ``glosses`` lists them."""
+    used: int
+    """How many of the glosses have a frequency above zero in the corpus, the first ``used`` of
+    ``glosses`` (the request's ``function_words_used``, Jon's ruling WF.59, stage d8b): the
+    most frequent half of these, rounded up, use their short forms, so that a function word
+    the corpus never uses moves no boundary. Every gloss without a request."""
     function_source: str
     """``pseudo``: generated forms; ``english``: each gloss's English pronunciation."""
     function_shapes: dict[str, float]
@@ -753,6 +758,7 @@ class ClosedClassConfig:
             "function_words": {
                 "glosses": list(self.glosses),
                 "order": list(self.gloss_order),
+                "used": self.used,
                 "source": self.function_source,
                 "shapes": dict(self.function_shapes),
                 "min_distance": self.min_distance,
@@ -1647,6 +1653,9 @@ class _RequestFile:
     order: tuple[str, ...]
     """The glosses in the order of the grammar's fixed list (``function_word_order``, WF.57);
     the glosses' own order when the request gives none."""
+    used: int
+    """How many glosses have a frequency above zero (``function_words_used``, WF.59); every
+    gloss when the request gives no count."""
     items: tuple[AffixItem, ...]
     inflect: tuple[InflectEntry, ...]
     lexemes: RequestConfig | None
@@ -1730,13 +1739,14 @@ def _read_request_file(path: str, config_source: str) -> _RequestFile:
     order = _read_gloss_order(
         path, "function_word_order", node.get("function_word_order", None, nullable=True), glosses
     )
+    used = node.int("function_words_used", len(glosses), min=0, max=len(glosses))
     items = _read_affix_items(path, "affixes", node.get("affixes", []))
     inflect = _read_inflect(path, "inflect", node.get("inflect", []))
     lexemes = _read_lexemes(node, Path(path).parent)
     node.finish()
     if lexemes is not None:
         lexemes = RequestConfig(lexemes.lexemes, lexemes.takes, lexemes.meanings, file=path)
-    return _RequestFile(path, glosses, order, items, inflect, lexemes)
+    return _RequestFile(path, glosses, order, used, items, inflect, lexemes)
 
 
 def _read_gloss_order(
@@ -1797,15 +1807,17 @@ def _read_closed_class(
         for owner, key in (
             (function_node, "glosses"),
             (function_node, "order"),
+            (function_node, "used"),
             (affix_node, "items"),
             (node, "inflect"),
         ):
             if key in owner.data:
                 raise owner.error(key, "must not be given together with request, which replaces it")
         owner_source = request.path
-        glosses, order, items, inflect = (
+        glosses, order, used, items, inflect = (
             request.glosses,
             request.order,
+            request.used,
             request.items,
             request.inflect,
         )
@@ -1823,6 +1835,7 @@ def _read_closed_class(
             function_node.get("order", None, nullable=True),
             glosses,
         )
+        used = function_node.int("used", len(glosses), min=0, max=len(glosses))
         items = _read_affix_items(
             root.source, affix_node.field("items"), affix_node.get("items", default_items)
         )
@@ -1867,6 +1880,7 @@ def _read_closed_class(
     config = ClosedClassConfig(
         glosses=glosses,
         gloss_order=order,
+        used=used,
         function_source=function_node.choice("source", "pseudo", CLOSED_CLASS_SOURCES),
         function_shapes=_read_shapes(function_node, DEFAULT_FUNCTION_SHAPES, FUNCTION_SHAPES),
         min_distance=function_node.int("min_distance", 2, min=1),

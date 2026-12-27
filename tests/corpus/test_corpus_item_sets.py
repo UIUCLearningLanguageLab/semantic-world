@@ -107,6 +107,8 @@ ALL_SETS = (
     "state_role_unchanged",
     "state_object_changed",
     "state_object_unchanged",
+    "state_frame_changed",
+    "state_frame_unchanged",
     "state_comparison_role",
     "able_now_predicate_blocked",
     "able_now_predicate_impossible",
@@ -131,6 +133,8 @@ ALL_SETS = (
     "profile_predicate",
     "profile_predicate_lawlike",
     "profile_form",
+    "profile_number",
+    "profile_number_lawlike",
 )
 CAUSAL_SETS = tuple(name for name in ALL_SETS if name.startswith("causal"))
 PROFILE_SETS = tuple(name for name in ALL_SETS if name.startswith("profile"))
@@ -150,6 +154,15 @@ UNFILLED_IN_DEFAULT = (
     # event with its roles swapped is rare (4 pairs in the slow tier's run of 200 documents,
     # 315 of 500 in the shipped default run)
     "event_role_possible",
+    # the frame sets (stage d8b, WM.80) need what the role sets of pair states need, a pair
+    # state on the default world's one pair fluent between entities with a backward word
+    # that is not symmetric: 46 pairs in the shipped run of 10,000 documents
+    "state_frame_changed",
+    "state_frame_unchanged",
+    # a law-like false item of a one-partner statement (stage d8b, WM.90) needs another
+    # count that every observed pair set meets, such as exactly one partner wherever the
+    # profile allows at most one: none in the shipped default run
+    "profile_number_lawlike",
 )
 """The sets of stage c4c that the default world may not fill, and may leave empty in a run of
 a few hundred documents: a role swap of a pair between entities needs a pair fluent between
@@ -376,17 +389,29 @@ def test_true_items_are_true_and_false_items_differ_by_one_change(cases, runs, n
             # the profile changes (stage c5b): the same form about another pair fluent, which
             # lacks the profile, or the other form about the same pair fluent
             assert a.profile and b.profile
-            if test_set.change == PREDICATE:
+            if test_set.change == PREDICATE and a.predicate.counted_profile:
+                # a one-partner statement (stage d8b, WM.90) about another pair fluent of the
+                # same kind, with the same form and count, about the bare generic noun
+                assert changed == {"predicate"}
+                assert b.predicate.form == a.predicate.form
+                assert b.predicate.count == a.predicate.count
+                assert b.predicate.label != a.predicate.label
+            elif test_set.change == PREDICATE:
                 assert changed == {"subject", "predicate"}
                 assert b.predicate.form == a.predicate.form
                 assert b.predicate.label != a.predicate.label
                 assert b.subject.pair_fluent == b.predicate.label
                 symmetry = corpus.planner.world.pair_fluent_info[b.predicate.label].symmetry
                 assert symmetry != b.predicate.form
-            else:
-                assert test_set.change == FORM and changed == {"predicate"}
+            elif test_set.change == FORM:
+                assert changed == {"predicate"}
                 assert dataclasses.replace(b.predicate, form=a.predicate.form) == a.predicate
                 assert b.predicate.form != a.predicate.form
+            else:
+                # another count in a one-partner statement (stage d8b, WM.90)
+                assert test_set.change == "number" and changed == {"predicate"}
+                assert dataclasses.replace(b.predicate, count=a.predicate.count) == a.predicate
+                assert b.predicate.count != a.predicate.count
             assert false.meta["observed"] == oracle.profile_observed(
                 false.input["logical_form"], list(scenes.values())
             )
@@ -616,8 +641,8 @@ def test_a_pair_that_differs_in_format_stops_the_run(runs, monkeypatch) -> None:
     builder = TestSetBuilder(corpus.planner, corpus.documents)
     real = builder._input
 
-    def leaky(name, number, document, proposition, bare, low=False):
-        record = real(name, number, document, proposition, bare, low)
+    def leaky(name, number, document, proposition, bare, low=False, frame="forward"):
+        record = real(name, number, document, proposition, bare, low, frame)
         if record is not None and proposition.grounding.get("step") is not None:
             record["logical_form"]["event"] = f"{proposition.scene}.EVENTINSTANCE.1"  # a true item
         return record
@@ -656,6 +681,10 @@ def test_instance_and_event_items_continue_a_document(runs, name) -> None:
                 # a referent that the document has already mentioned, under its own label
                 assert labels[mention["instance"]] == mention["referent"]
                 assert mention["noun"] is not None and "clauses" not in mention
+            if item.meta.get("frame") == "backward":
+                # the backward frame (stage d8b): the sentence mentions the pair's second
+                # argument first, and the logical form is the forward fact
+                mentions = mentions[::-1]
             assert record["coreference"] == [m["referent"] for m in mentions]
             assert [r["referent"] for r in record["referents"]] == [m["instance"] for m in mentions]
             # every noun phrase is a definite mention
