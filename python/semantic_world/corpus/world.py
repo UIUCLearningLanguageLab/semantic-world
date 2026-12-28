@@ -67,7 +67,7 @@ from semantic_world.world.places import EVERYPLACE
 from semantic_world.world.planning_graph import Reachability
 from semantic_world.world.reachability import analyze
 from semantic_world.world.runtime import ENTITY, able_table, place_able_table, place_facts
-from semantic_world.world.sorts import PLACE_SORT, Sorts
+from semantic_world.world.sorts import ENTITY_SORT, PLACE_SORT, Sorts
 from semantic_world.world.unary import EVENT_TYPE1_TYPE
 
 THING = "THING"
@@ -640,6 +640,23 @@ class World:
         fact = self.definition.computed_fact(label)
         return fact.pair_fluent if fact.same else None
 
+    def is_computed_pair(self, label: str) -> bool:
+        """Whether a label is a declared computed fact of form 1 or 3 with two arguments, other
+        than ``SAME``, said of an entity (stage d9a): ``PARTNERS.PAIRFL.k.R``,
+        ``VIA.PAIRFL.k.R``, or ``VIAOF.PAIRFL.k.R`` whose first argument is an entity, the facts
+        a computed state can be about. A fact whose first argument is a place (``VIAOF`` on a
+        location fluent) is no computed state, since a place is the subject of no sentence
+        about a time point; the chain facts (form 4) wait for stage d11."""
+        if not self.definition.is_computed(label):
+            return False
+        fact = self.definition.computed_fact(label)
+        return (
+            fact.arity == 2
+            and not fact.same
+            and fact.relation is not None
+            and self.definition.signature(label)[0] == ENTITY_SORT
+        )
+
     def symmetric(self, label: str) -> bool:
         """Whether a pair symbol's declared profile is symmetric (stage d1): a pair fluent's, or
         a computed fact's (``SAME``, declared symmetric, WM.79). The one place the corpus reads
@@ -654,7 +671,10 @@ class World:
     # Sorts (stage d1) ------------------------------------------------------------------------
 
     def signature(self, label: str) -> tuple[str, ...]:
-        """The sorts of a symbol's arguments, as the definition declares them."""
+        """The sorts of a symbol's arguments, as the definition declares them; the adjacency
+        relation between places (stage d9a), which is no symbol, is between two places."""
+        if label == self.place_relation and label is not None:
+            return (PLACE_SORT, PLACE_SORT)
         return self.definition.signature(label)
 
     def sort_of_instance(self, label: str) -> str | None:
@@ -681,6 +701,8 @@ class World:
         found = self.sort_of_class(label)
         if found is not None:
             return found
+        if label == self.place_relation and label is not None:
+            return PLACE_SORT  # the adjacency relation is said of a place (stage d9a)
         if label.startswith(PATIENT_CAPACITY_PREFIX):
             event_type = label[len(PATIENT_CAPACITY_PREFIX) :]
             if event_type in self.definition.signatures:

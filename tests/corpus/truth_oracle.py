@@ -904,12 +904,14 @@ class Oracle:
         """Whether the fluent's value at the scene's final time point differs from its value
         at ``TIME.1``; for a numeric pole (``NUMFL.1.HIGH``, with the form's ``cut``), whether
         the pole holds at one of the two time points and not at the other; for a pair state
-        (stage c4c: a pair fluent or ``SAME`` on one, toward ``second``), whether it holds at
-        one of the two time points and not at the other."""
+        (stage c4c: a pair fluent or ``SAME`` on one, toward ``second``) or a computed state
+        (stage d9a), whether it holds at one of the two time points and not at the other."""
         final = int(scene["final"].split(".")[1])
-        if fluent.startswith(("PAIRFL.", "SAME.")):
+        if fluent.startswith(("PAIRFL.", "SAME.", "PARTNERS.", "VIA.", "VIAOF.")):
             assert second is not None
-            predicate = {"kind": "pair_state", "label": fluent, "patient": {"instance": second}}
+            # a pair state, or (stage d9a) a computed state of form 1 or 3
+            kind = "pair_state" if fluent.startswith(("PAIRFL.", "SAME.")) else "computed_state"
+            predicate = {"kind": kind, "label": fluent, "patient": {"instance": second}}
             form = {"predicate": predicate, "subject": {"instance": entity}, "polarity": True}
             at_final = self.state({**form, "time": scene["final"]}, scene)
             at_start = self.state({**form, "time": "TIME.1"}, scene)
@@ -1024,6 +1026,14 @@ class Oracle:
         time = int(form["time"].split(".")[1])
         predicate = form["predicate"]
         entity = form["subject"]["instance"]
+        if predicate["kind"] == "computed_state":
+            # a computed state (stage d9a): the computed fact of form 1 or 3, evaluated over
+            # the replayed pairs and the static relation, from the definition's record
+            other = predicate["patient"]["instance"]
+            if other == entity:
+                return None  # type: ignore[return-value]
+            held = self.computed_holds(scene, time, predicate["label"], entity, other)
+            return None if held is None else held == form["polarity"]  # type: ignore[return-value]
         if predicate["kind"] == "pair_state":
             other = predicate["patient"]["instance"]
             label = predicate["label"]
@@ -1066,6 +1076,17 @@ class Oracle:
         time = int(form["time"].split(".")[1])
         entity, fluent = form["subject"]["instance"], form["predicate"]["label"]
         direction = form["predicate"].get("direction")
+        if form["predicate"]["kind"] == "computed_state":
+            # a computed change (stage d9a): the fact lacked the stated value at the time point
+            # and has it at the next, whatever changed the pairs it reads
+            other = form["predicate"]["patient"]["instance"]
+            if other == entity:
+                return None  # type: ignore[return-value]
+            before = self.computed_holds(scene, time, fluent, entity, other)
+            after = self.computed_holds(scene, time + 1, fluent, entity, other)
+            if before is None or after is None:
+                return None  # type: ignore[return-value]
+            return before != form["polarity"] and after == form["polarity"]
         if form["predicate"]["kind"] == "pair_state":
             # a pair change (stage c4b): the pair lacked the stated value at the time point
             # and has it at the next, a move's new place or lost place included
@@ -1082,6 +1103,31 @@ class Oracle:
         before = self.fluent_at(scene, time, entity, fluent)
         after = self.fluent_at(scene, time + 1, entity, fluent)
         return before != form["polarity"] and after == form["polarity"]
+
+    def computed_holds(
+        self, scene: dict[str, Any], time: int, label: str, first: str, second: str
+    ) -> bool | None:
+        """Whether a computed fact of form 1 or 3 holds between two individuals at
+        ``TIME.<time>`` (stage d9a), from the definition's record of the fact and the replayed
+        pairs, by the brute-force evaluator's partner sets and static relations: a ``VIA`` fact
+        when some partner of the first (in its row; ``VIAOF``: in its column) stands in the
+        relation to the second; a ``PARTNERS`` fact when some partner of the first stands in
+        the relation to some partner of the second, both read forward. None for a fact of
+        another form."""
+        rule = self.brute.computed_fact(label)["rule"]
+        fluent, relation = str(rule["pair_fluent"]), rule.get("relation")
+        if relation is None:
+            return None
+        brute = self._at(scene, time)
+        partners = brute.partners(fluent, first, rule.get("direction") != "backward")
+        if rule["form"] == "partner_related_to":
+            return any(brute.relation_holds(str(relation), z, second) for z in partners)
+        if rule["form"] == "partners_related":
+            others = brute.partners(fluent, second, True)
+            return any(
+                brute.relation_holds(str(relation), z1, z2) for z1 in partners for z2 in others
+            )
+        return None
 
     def able_now(self, form: dict[str, Any], scene: dict[str, Any]) -> bool:
         """Whether an able_now form is true of the scene: the binding was legal at the time
@@ -1730,6 +1776,13 @@ class Oracle:
             if self._low_word(predicate):
                 first, second = second, first
             return bool(first > second)
+        elif kind == "place_relation":
+            # a neighbor (stage d9a): the adjacency relation from the places' coordinates and
+            # the space block's distance, by the brute-force evaluator
+            other = predicate["patient"]["instance"]
+            if other == subject or not self.is_place(other):
+                return None
+            value = self.brute.relation_holds(predicate["label"], subject, other)
         else:
             return None
         return bool(value) == form["polarity"]

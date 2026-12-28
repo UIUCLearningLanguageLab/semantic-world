@@ -146,6 +146,7 @@ from semantic_world.corpus.mentions import (
 from semantic_world.corpus.planner import (
     COMPARISON_KIND,
     CONTENT_KINDS,
+    INITIAL_STATE,
     RELATION,
     SITUATIONAL,
     Document,
@@ -162,6 +163,7 @@ from semantic_world.corpus.propositions import (
     CLASS,
     COMPARATIVE,
     COMPARISON,
+    COMPUTED_STATE,
     EFFECT,
     EVENT,
     EXACT,
@@ -180,6 +182,7 @@ from semantic_world.corpus.propositions import (
     PATIENT,
     PLACE_EVENT,
     PRECONDITION,
+    PREPOSITIONAL_STATE_KINDS,
     PROFILE,
     PROGRESSIVE,
     PROJECTION,
@@ -202,6 +205,7 @@ from semantic_world.corpus.propositions import (
     Proposition,
     Truth,
     count_word_concepts,
+    is_computed_pair_label,
     is_property_feature,
     is_same_label,
     is_some_label,
@@ -242,6 +246,14 @@ frame; the role change tests the forward frame."""
 NUMBER = "number"
 """The number change of the profile sets (stage d8b, WM.90): another count on a one-partner
 profile statement ("things hold at most two things" for "at most one")."""
+PARAPHRASE = "paraphrase"
+"""The backward-paraphrase change of the state sets (stage d9a, WM.80 and WM.189): the true
+item restates a pair state that its document stated, in the other frame than the document's
+("the mouse was below the owl" after the document's "the owl was above the mouse"); the false
+item is the role swap said in that same frame ("the owl was below the mouse"), the word with
+the arguments of the document's fact. The frame sets (``frame``) test how the backward word
+binds its participants; this set tests whether the backward word is known to be the converse
+of the forward one, so that each set measures one thing (WM.189)."""
 CHANGES = (
     PREDICATE,
     SUBJECT,
@@ -254,6 +266,7 @@ CHANGES = (
     FORM,
     FRAME,
     NUMBER,
+    PARAPHRASE,
 )
 
 LAWLIKE = "lawlike"
@@ -301,15 +314,18 @@ NEITHER_ITEM = "neither"
 CHANGED_ITEMS = (TRUE_ITEM, FALSE_ITEM, BOTH_ITEMS, NEITHER_ITEM)
 """Which item of a state pair changed, as ``changed_item`` records it (``neither`` is written
 null in the metadata)."""
-ITEM_KINDS = ("boolean", "numeric", "pair", "location", "same")
+ITEM_KINDS = ("boolean", "numeric", "pair", "location", "same", "computed")
 """The kinds of state item (stage c4c), as ``pairs_by_item_kind`` counts them: a Boolean
-fluent, a numeric pole, a pair between entities, a location, or ``SAME``."""
+fluent, a numeric pole, a pair between entities, a location, ``SAME``, or (stage d9a) a
+computed fact with a preposition."""
 
 
 def item_kind(world: World, proposition: Proposition) -> str:
     """The kind of a state item's proposition, one of ``ITEM_KINDS``: a ``SAME`` state by its
     computed fact, a location by the pair symbol's signature (stage d1)."""
     predicate = proposition.predicate
+    if predicate.kind == COMPUTED_STATE:
+        return "computed"
     if predicate.kind != PAIR_STATE:
         return "numeric" if predicate.numeric else "boolean"
     label = predicate.label
@@ -331,7 +347,7 @@ LEVEL_CHANGES = {
     INSTANCE: (PREDICATE, SUBJECT, ROLE),
     INSTANCE_COMPARISON: (PREDICATE, ROLE),
     EVENT: (PREDICATE, SUBJECT, ROLE, OBJECT),
-    STATE: (PREDICATE, SUBJECT, ROLE, OBJECT, FRAME),
+    STATE: (PREDICATE, SUBJECT, ROLE, OBJECT, FRAME, PARAPHRASE),
     STATE_COMPARISON: (ROLE,),
     ABLE_NOW: (PREDICATE, SUBJECT),
     CAUSAL_EFFECT: (PREDICATE, POLARITY, EVENT_SWAP, ROLE, CONDITION),
@@ -346,7 +362,8 @@ two-place event type and (stage c4c) the object swap of a place event type, the 
 comparison sets a predicate swap (the scalar) and a role swap (the arguments), the state
 comparison set a role swap, and the causal sets the predicate, polarity, event, and role swaps,
 with the condition change for the effect statements. Stage d8b adds the frame change of the
-state sets (WM.80) and the number change of the profile sets (WM.90)."""
+state sets (WM.80) and the number change of the profile sets (WM.90), and stage d9a the
+backward-paraphrase change of the state sets (WM.189)."""
 
 SAYABLE_COUNTS = (
     Count(EXACT, 1),
@@ -431,7 +448,7 @@ def candidates(
         # the second argument swapped (stage c4c, WM.56): another place of the scene for a
         # location state or an event of a place event type, another referent for a pair state
         # between entities or a SAME state; the kind of the second argument is kept
-        if predicate.kind not in (PAIR_STATE, PLACE_EVENT) or not isinstance(
+        if predicate.kind not in (*PREPOSITIONAL_STATE_KINDS, PLACE_EVENT) or not isinstance(
             predicate.patient, str
         ):
             return []
@@ -453,6 +470,14 @@ def candidates(
     if change == PREDICATE:
         if predicate.kind == PLACE_EVENT:
             return with_predicate(facts.place_verbs)  # another move or act (stage c4c)
+        if predicate.kind == COMPUTED_STATE:
+            # another computed fact with a preposition toward the same sort of second argument
+            # (stage d9a): a fact toward places for a fact toward places, between entities for
+            # one between entities; never a fact that can never hold (WM.92)
+            sort = world.signature(predicate.label)[1]
+            return with_predicate(
+                [f for f in facts.state_computed_prepositions if world.signature(f)[1] == sort]
+            )
         if predicate.kind == PAIR_STATE:
             # another pair fluent of the same kind (stage c4c): a location fluent, a pair fluent
             # between entities, or SAME; never a pair fluent that can never hold (Jon's ruling
@@ -533,15 +558,17 @@ def candidates(
             if quantifier != proposition.quantifier
         ]
 
-    if change == FRAME:
+    if change in (FRAME, PARAPHRASE):
         # the backward word with the forward fact's arguments (stage d8b, WM.80): the role
         # swap, said in the backward frame, of a pair state on a pair fluent with a backward
-        # word; a location, SAME, and a symmetric pair fluent have no frame
+        # word; a location, SAME, and a symmetric pair fluent have no frame. The paraphrase
+        # change (stage d9a) is the same swap, said in the frame of its true item
         if predicate.kind != PAIR_STATE or not _frame_swappable(facts, predicate):
             return []
-    elif predicate.kind == PAIR_STATE:
+    elif predicate.kind in PREPOSITIONAL_STATE_KINDS:
         # the arguments of a pair state exchanged (stage c4c): a pair fluent between entities
-        # that is not symmetric; never SAME or a location, whose second argument is a place
+        # that is not symmetric; never SAME or a location, whose second argument is a place;
+        # since stage d9a a computed state between entities whose fact is not symmetric
         if not _role_swappable(facts, predicate):
             return []
     elif predicate.kind not in (VERB, COMPARATIVE):
@@ -552,14 +579,19 @@ def candidates(
 
 def _frame_swappable(facts: Facts, predicate: Predicate) -> bool:
     """Whether a pair state has a frame (stage d8b, WM.80): its pair fluent is between entities,
-    is not symmetric, and has a backward word."""
-    return _role_swappable(facts, predicate) and predicate.label in facts.backward_prepositions
+    is not symmetric, and has a backward word. A computed state (stage d9a) has none."""
+    return (
+        predicate.kind == PAIR_STATE
+        and _role_swappable(facts, predicate)
+        and predicate.label in facts.backward_prepositions
+    )
 
 
 def _role_swappable(facts: Facts, predicate: Predicate) -> bool:
     """Whether a pair state's arguments can be exchanged for a false item (stage c4c): its label
     is a pair fluent between entities that is not symmetric (a symmetric pair holds both ways, a
-    location's second argument is a place, and SAME is symmetric by its meaning)."""
+    location's second argument is a place, and SAME is symmetric by its meaning); or (stage
+    d9a) a computed fact between entities whose declared symmetry is not symmetric."""
     world = facts.world
     label = predicate.label
     signature = world.signature(label)
@@ -758,7 +790,7 @@ def changes_for(proposition: Proposition, facts: Facts | None = None) -> tuple[s
         return (PREDICATE, SUBJECT, QUANTIFIER)
     if proposition.predicate.kind == PLACE_EVENT:
         return (PREDICATE, SUBJECT, OBJECT)
-    if proposition.predicate.kind == PAIR_STATE:
+    if proposition.predicate.kind in PREPOSITIONAL_STATE_KINDS:
         changes = [PREDICATE, SUBJECT]
         if facts is not None and _role_swappable(facts, proposition.predicate):
             changes.append(ROLE)
@@ -938,6 +970,10 @@ def notation(value: str) -> str | None:
     is a value and not a notation."""
     if not any(character.isdigit() for character in value):
         return None
+    if is_computed_pair_label(value):
+        # a computed fact's label names its form and its relation (stage d9a), which are its
+        # content, as a pole's side is: every computed fact is written alike
+        return "COMPUTED.PAIRFL.#"
     return re.sub(r"\.(HIGH|LOW)$", ".POLE", _INDICES.sub("#", value))
 
 
@@ -1099,6 +1135,8 @@ class ItemSet:
             # pole, a pair between entities, a location, or SAME
             by_kind = Counter(item_kind(world, true.proposition) for true, _ in self.pairs)
             record["pairs_by_item_kind"] = {kind: by_kind[kind] for kind in ITEM_KINDS}
+            # the items whose subject was carried before the time point (stage d9a)
+            record["items_carried"] = sum(bool(item.meta.get("carried")) for item in self.items)
         if self.level in (EVENT, ABLE_NOW):
             record["place_event_pairs"] = sum(
                 true.proposition.predicate.kind == PLACE_EVENT for true, _ in self.pairs
@@ -1206,6 +1244,9 @@ class TestSetBuilder:
         self.reporting = [d for d in self.narratives if self._reports[d.label]]
         self.situational = [d for d in self.narratives if d.type == SITUATIONAL]
         self._tense = self.config.propositions.event_tense
+        self._paraphrased: dict[tuple[str, Proposition], tuple[str, str]] = {}
+        """For each true item of the paraphrase sets (stage d9a), by its document and
+        proposition: the label and the frame of the document's sentence that stated it."""
 
     def entity_referents(self, document: Document) -> tuple[str, ...]:
         """The referents of a document that are entities, in the order of first mention: what
@@ -1464,14 +1505,18 @@ class TestSetBuilder:
     ) -> tuple[Document, Proposition, bool] | None:
         """A fluent with a word, a numeric pole with words (stage b3b), or (stage c4c) a pair
         state with a preposition (a pair with another referent of the document, the location on
-        a location fluent toward a place of the scene, or ``SAME`` with another referent), that
-        holds of a participant of a situational narrative at the scene's final time point. For
-        the role and object changes the predicate is drawn among the pair states they apply
-        to. No item, true or false, names a pair fluent that can never hold (Jon's ruling 3 of
-        WM.76)."""
+        a location fluent toward a place of the scene, or ``SAME`` with another referent), or
+        (stage d9a) a computed state with a preposition toward another referent or a place of
+        the document, that holds of a participant of a situational narrative at the scene's
+        final time point. For the role and object changes the predicate is drawn among the pair
+        states they apply to. No item, true or false, names a pair fluent that can never hold
+        (Jon's ruling 3 of WM.76). The paraphrase change (stage d9a) takes a pair state the
+        document stated instead (:meth:`_draw_paraphrase`)."""
         if not self.situational:
             return None
         document = self.situational[int(rng.integers(len(self.situational)))]
+        if change == PARAPHRASE:
+            return self._draw_paraphrase(rng, document)
         scene = document.scenes[0]
         referents = self.entity_referents(document)
         instance = referents[int(rng.integers(len(referents)))]
@@ -1482,6 +1527,8 @@ class TestSetBuilder:
             predicates += self.facts.numeric_pole_predicates()
         others = tuple(r for r in referents if r != instance and r in scene.participants)
         pairs = self.facts.pair_predicates(others, self.places_of(document))
+        if self.config.propositions.computed_states:
+            pairs += self.facts.computed_predicates(others, self.places_of(document))
         if change == ROLE:
             pairs = [p for p in pairs if _role_swappable(self.facts, p)]
         if change == FRAME:
@@ -1504,6 +1551,27 @@ class TestSetBuilder:
             )
         )
         return None if proposition is None else (document, proposition, False)
+
+    def _draw_paraphrase(
+        self, rng: np.random.Generator, document: Document
+    ) -> tuple[Document, Proposition, bool] | None:
+        """A pair state that the document stated in an initial-state sentence, on a pair fluent
+        with a backward word (stage d9a, the paraphrase change): the proposition as the document
+        grounded it, at its own time point, with the sentence's frame kept for :meth:`_pair`,
+        which says the item in the other frame."""
+        stated = [
+            s
+            for s in document.sentences
+            if s.section == INITIAL_STATE
+            and s.frame is not None
+            and s.proposition.level == STATE
+            and _frame_swappable(self.facts, s.proposition.predicate)
+        ]
+        if not stated:
+            return None
+        sentence = stated[int(rng.integers(len(stated)))]
+        self._paraphrased[(document.label, sentence.proposition)] = (sentence.label, sentence.frame)
+        return (document, sentence.proposition, False)
 
     def _draw_state_comparison(
         self, rng: np.random.Generator, change: str, aspects: np.random.Generator
@@ -1589,8 +1657,15 @@ class TestSetBuilder:
         changed_item = None
         low = False
         # the frame change says both items in the backward frame (stage d8b, WM.80); every
-        # other state item is forward, and a pair item with a backward word notes its frame
+        # other state item is forward, and a pair item with a backward word notes its frame;
+        # the paraphrase change (stage d9a) says both items in the other frame than the
+        # document's sentence
         frame = BACKWARD if change == FRAME else FORWARD
+        paraphrased: tuple[str, str] | None = None
+        if change == PARAPHRASE:
+            assert document is not None
+            paraphrased = self._paraphrased[(document.label, true)]
+            frame = FORWARD if paraphrased[1] == BACKWARD else BACKWARD
         if true.predicate.kind == COMPARATIVE:
             # the word of a comparative item, "bigger" or "smaller", drawn half and half from
             # the pair's part of the tests stream, the same for both items (Jon's ruling 3 on
@@ -1651,6 +1726,17 @@ class TestSetBuilder:
                     and proposition.predicate.label in self.facts.backward_prepositions
                 ):
                     meta["frame"] = frame
+                # whether the item's subject was carried before the time point (stage d9a):
+                # the carried changes are rare (WM.168, WM.174), and the items about a carried
+                # entity can be told apart
+                assert isinstance(proposition.subject, str)
+                assert proposition.scene is not None and proposition.time is not None
+                meta["carried"] = self.truth.carried_before(
+                    proposition.scene, time_index(proposition.time), proposition.subject
+                )
+                if paraphrased is not None:
+                    meta["paraphrase_of"] = paraphrased[0]
+                    meta["document_frame"] = paraphrased[1]
             meta["grounding"] = proposition.grounding
             items.append(Item(record, meta, proposition))
         if level == PROFILE_LEVEL:

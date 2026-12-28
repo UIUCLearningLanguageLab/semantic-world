@@ -780,8 +780,20 @@ def corpus_figures(folder: str | Path) -> dict[str, Any]:
                     # the backward ones among them
                     "framed_pair_state_sentences",
                     "backward_pair_state_sentences",
+                    # stage d9a: the computed states and changes, the neighbors, and the
+                    # blocked moves said negatively
+                    "computed_state_sentences",
+                    "computed_change_sentences",
+                    "neighbor_sentences",
+                    "blocked_move_negative_sentences",
                 )
             },
+            # stage d9a: the result sentences about pair changes by their recorded cause, and
+            # the blocked moves by what blocks them
+            "result_pair_changes_by_cause": dict(
+                stats["states"].get("result_pair_changes_by_cause", {})
+            ),
+            "blocked_moves_by_reason": dict(stats["states"].get("blocked_moves_by_reason", {})),
             "place_comparative_sentences": stats["comparisons"].get("place_comparative_sentences"),
             **{
                 key: stats["scenes"].get(key)
@@ -796,8 +808,13 @@ def corpus_figures(folder: str | Path) -> dict[str, Any]:
             # and the place event items of the event and able_now sets, summed over the sets
             "state_items_by_kind": {
                 kind: sum(s.get("pairs_by_item_kind", {}).get(kind, 0) for s in sets.values())
-                for kind in ("boolean", "numeric", "pair", "location", "same")
+                for kind in ("boolean", "numeric", "pair", "location", "same", "computed")
             },
+            # stage d9a: the state items whose subject was carried, and the paraphrase pairs
+            "state_items_carried": sum(s.get("items_carried", 0) for s in sets.values()),
+            "paraphrase_pairs": sum(
+                s["pairs"] for name, s in sets.items() if "_paraphrase_" in name
+            ),
             "place_event_pairs": sum(s.get("place_event_pairs", 0) for s in sets.values()),
         },
         # stage c5b: the documents about places and about pair fluents, the class-level
@@ -923,11 +940,23 @@ CORPUS_OFF_SETTINGS: dict[str, Any] = {
 }
 
 
-def corpus_config_off(name: str) -> dict[str, Any]:
-    """The corpus configuration of ``name`` with the corpus settings of stages d8a and d8b off, as a
-    mapping: the settings of :data:`CORPUS_OFF_SETTINGS` merged into the file's."""
+CORPUS_STATEMENTS_OFF = "corpus_statements_off"
+"""The baseline of the statement switches of stage d9a off: the hash of ``documents.jsonl`` of
+the tiny and default corpora with ``propositions.computed_states`` and
+``propositions.neighbor_statements`` false (:data:`CORPUS_STATEMENTS_OFF_SETTINGS`), which is
+the corpus of stage d8b: the switches add predicates to the pools the documents draw from, and
+no draw is made when they are off."""
+CORPUS_STATEMENTS_OFF_SETTINGS: dict[str, Any] = {
+    "propositions": {"computed_states": False, "neighbor_statements": False},
+}
+
+
+def corpus_config_off(name: str, settings: dict[str, Any] = CORPUS_OFF_SETTINGS) -> dict[str, Any]:
+    """The corpus configuration of ``name`` with the given off settings (by default the corpus
+    settings of stages d8a and d8b, :data:`CORPUS_OFF_SETTINGS`) merged into the file's, as a
+    mapping."""
     data = yaml.safe_load((REPO / CORPUS_CONFIGS[name]).read_text(encoding="utf-8"))
-    for key, value in CORPUS_OFF_SETTINGS.items():
+    for key, value in settings.items():
         section = dict(data.get(key) or {})
         for inner, setting in value.items():
             if isinstance(setting, dict):
@@ -938,12 +967,14 @@ def corpus_config_off(name: str) -> dict[str, Any]:
     return data
 
 
-def corpus_hash_settings_off(name: str, folder: str | Path) -> str:
-    """The hash of ``documents.jsonl`` of the corpus ``name`` with the corpus settings of stages
-    d8a and d8b off, generated into ``folder``."""
+def corpus_hash_settings_off(
+    name: str, folder: str | Path, settings: dict[str, Any] = CORPUS_OFF_SETTINGS
+) -> str:
+    """The hash of ``documents.jsonl`` of the corpus ``name`` with the given off settings (by
+    default the corpus settings of stages d8a and d8b), generated into ``folder``."""
     from semantic_world.corpus import config_from_mapping, generate
 
-    corpus = generate(config_from_mapping(corpus_config_off(name)))
+    corpus = generate(config_from_mapping(corpus_config_off(name, settings)))
     return documents_hash(corpus.write(Path(folder) / "corpus"))
 
 
@@ -969,6 +1000,15 @@ def baselines(names: Sequence[str] = BASELINE_NAMES) -> dict[str, Any]:
             found[feature][name] = entry
     found[CORPUS_SETTINGS_OFF] = {
         name: {"documents_sha256": corpus_hash_settings_off(name, tempfile.mkdtemp())}
+        for name in names
+        if name in CORPUS_CONFIGS
+    }
+    found[CORPUS_STATEMENTS_OFF] = {
+        name: {
+            "documents_sha256": corpus_hash_settings_off(
+                name, tempfile.mkdtemp(), CORPUS_STATEMENTS_OFF_SETTINGS
+            )
+        }
         for name in names
         if name in CORPUS_CONFIGS
     }

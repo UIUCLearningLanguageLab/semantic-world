@@ -141,6 +141,7 @@ from semantic_world.corpus.propositions import (
     CLASS,
     COMPARATIVE,
     COMPARISON,
+    COMPUTED_STATE,
     DECREASE,
     EVENT,
     HAS,
@@ -151,6 +152,7 @@ from semantic_world.corpus.propositions import (
     MOST,
     PAIR_STATE,
     PLACE_EVENT,
+    PLACE_RELATION,
     PROGRESSIVE,
     SIMPLE,
     STATE,
@@ -173,7 +175,9 @@ from semantic_world.corpus.realize import Realizer, Sentence, as_json
 from semantic_world.corpus.renderings import propositional
 from semantic_world.corpus.streams import Streams
 from semantic_world.corpus.world import World, load_world
+from semantic_world.world.computed import PARTNERS_RELATED
 from semantic_world.world.history import History, HistoryEvent
+from semantic_world.world.sorts import PLACE_SORT
 
 CATEGORY, FEATURE, ENTITY, SITUATIONAL = DOCUMENT_TYPES
 
@@ -1350,6 +1354,7 @@ class Planner:
         items: list[_Item] = []
         stated: set = set()
         settings = self.config.documents
+        settings_propositions = self.config.propositions
 
         def place_comparatives(known_before: set[str]) -> None:
             # a place the last sentence introduced, compared with a place mentioned before
@@ -1462,8 +1467,15 @@ class Planner:
                     new_places = [q for q in mentioned_places if q not in known]
                     pool = new_places or mentioned_places
                     place = pool[int(facts_rng.integers(len(pool)))]
+                    # the other nameable places of the document's scenes (stage d9a): what the
+                    # place can be described as a neighbor of, or as no neighbor of
+                    others = (
+                        [q for q in places if q != place and mentions.nameable(q)]
+                        if settings_propositions.neighbor_statements
+                        else []
+                    )
                     described = self._place_description(
-                        facts_rng, mention_rng, place, mentions, stated
+                        facts_rng, mention_rng, place, mentions, stated, others
                     )
                     if described is not None:
                         items.append(described)
@@ -1655,7 +1667,30 @@ class Planner:
             others,
             [q for q in dict.fromkeys(own_places + mentioned_places) if mentions.nameable(q)],
         )
-        if not predicates:
+        # a computed state (stage d9a, ``WORLD_PHASE_D.md``, "Instance level"): a computed fact
+        # with a preposition toward an entity already mentioned, or toward a place of the
+        # scene: any nameable place for a positive state ("the owl was next to the desert"),
+        # a place already mentioned for a negative one, as a location state does. Each
+        # computed fact is one candidate of the draw, whatever the number of its second
+        # arguments, since a computed fact toward places holds toward several at once (an
+        # entity at a place is next to every neighbor of that place) where a location holds
+        # toward one; the second argument is drawn after the fact (WM.E566)
+        computed = self.config.propositions.computed_states
+        scene_places = [q for q in (scene.places or ()) if mentions.nameable(q)]
+
+        def computed_for(polarity: bool) -> list[list[Predicate]]:
+            if not computed:
+                return []
+            places = (
+                scene_places if polarity else [q for q in mentioned_places if mentions.nameable(q)]
+            )
+            by_fact: dict[str, list[Predicate]] = {}
+            for p in self.facts.computed_predicates(others, places):
+                if truth.predicate_holds(scene.label, step, participant, p) == polarity:
+                    by_fact.setdefault(p.label, []).append(p)
+            return list(by_fact.values())
+
+        if not predicates and not (computed and self.facts.state_computed_prepositions):
             return None
         negative = bool(facts_rng.random() < self.config.propositions.negation_rate[STATE])
         for polarity in (not negative, negative):
@@ -1664,11 +1699,17 @@ class Planner:
                 for p in predicates
                 if truth.predicate_holds(scene.label, step, participant, p) == polarity
             ]
-            if pool:
+            groups = computed_for(polarity)
+            if pool or groups:
                 break
         else:
             return None
-        predicate = pool[int(facts_rng.integers(len(pool)))]
+        index = int(facts_rng.integers(len(pool) + len(groups)))
+        if index < len(pool):
+            predicate = pool[index]
+        else:
+            group = groups[index - len(pool)]
+            predicate = group[int(facts_rng.integers(len(group)))]
         proposition = self._timed(STATE, participant, predicate, polarity, scene, step)
         if proposition is None:
             return None
@@ -1739,15 +1780,77 @@ class Planner:
                     scene.label, step, entity, fluent, event.label
                 ):
                     candidates.append((entity, Predicate(STATE_KIND, fluent), after))
-        if not candidates:
+        # the computed changes (stage d9a): one candidate per changed argument and computed
+        # fact, whatever the number of second arguments whose value moved, the second argument
+        # drawn after, as in the initial states (WM.E566)
+        groups: list[list[tuple[str, Predicate, bool]]] = []
+        if self.config.propositions.computed_states:
+            groups = self._computed_changes(recorded, scene, step, mentions)
+        if not candidates and not groups:
             return None
-        entity, predicate, value = candidates[int(facts_rng.integers(len(candidates)))]
+        index = int(facts_rng.integers(len(candidates) + len(groups)))
+        if index < len(candidates):
+            entity, predicate, value = candidates[index]
+        else:
+            group = groups[index - len(candidates)]
+            entity, predicate, value = group[int(facts_rng.integers(len(group)))]
         proposition = self._timed(CHANGE, entity, predicate, value, scene, step)
         if proposition is None:
             return None
         return _Item(
             RESULT, proposition, self._timed_plan(rng, proposition, mentions, frames, topic)
         )
+
+    def _computed_changes(
+        self, recorded: HistoryEvent, scene: History, step: int, mentions: Mentions
+    ) -> list[list[tuple[str, Predicate, bool]]]:
+        """The computed changes an event's recorded pair changes made in its step (stage d9a):
+        for each computed fact with a preposition over the changed pair's pair fluent, each
+        argument whose row the change touches (the first argument of a ``VIA`` fact, the second
+        of a ``VIAOF`` fact, both of a ``PARTNERS`` fact, and both for a symmetric pair fluent)
+        toward each participant of the scene, or each nameable place of the scene, with which
+        the fact's value at ``TIME.<step+1>`` differs from its value at ``TIME.<step>``: "the
+        owl became next to the desert" after a move. A carried change and an automatic ending
+        count, since the move records them. The changes are grouped by argument and fact, one
+        group per candidate of the result draw."""
+        truth, world = self.truth, self.world
+        definition = world.definition
+        scene_places = [q for q in (scene.places or ()) if mentions.nameable(q)]
+        found: dict[tuple[str, str], list[tuple[str, Predicate, bool]]] = {}
+        seen: set[tuple[str, str, str]] = set()
+        for change in recorded.changes:
+            if not change.pair:
+                continue
+            for label in self.facts.state_computed_prepositions:
+                fact = definition.computed_fact(label)
+                if fact.pair_fluent != change.pair_fluent:
+                    continue
+                if fact.form == PARTNERS_RELATED or world.symmetric(change.pair_fluent):
+                    firsts = [change.first, change.second]
+                elif fact.direction == "backward":
+                    firsts = [change.second]
+                else:
+                    firsts = [change.first]
+                toward_places = world.signature(label)[1] == PLACE_SORT
+                for first in firsts:
+                    if world.is_place(first) or first not in scene.participants:
+                        continue
+                    targets = (
+                        scene_places
+                        if toward_places
+                        else [p for p in scene.participants if p != first]
+                    )
+                    for target in targets:
+                        if (first, label, target) in seen:
+                            continue
+                        seen.add((first, label, target))
+                        before = truth.pair_holds_at(scene.label, step, label, first, target)
+                        after = truth.pair_holds_at(scene.label, step + 1, label, first, target)
+                        if before != after:
+                            found.setdefault((first, label), []).append(
+                                (first, Predicate(COMPUTED_STATE, label, target), after)
+                            )
+        return list(found.values())
 
     def _blocked(
         self,
@@ -1964,13 +2067,17 @@ class Planner:
         place: str,
         mentions: Mentions,
         stated: set,
+        others: Sequence[str] = (),
     ) -> _Item | None:
         """An instance-level sentence about a place (stage c4c, Jon's ruling 3 of WM.73): a
         fact drawn among its true facts, a place property or part, a place pole against a
         category of places it is below, or membership in a category of places, with the place
-        as its subject. None when the document has stated it, or no noun can name the place
-        (a membership fact needs another noun than its own category)."""
-        fact = self.facts.draw_place(facts_rng, place)
+        as its subject; or (stage d9a, ``propositions.neighbor_statements``) its adjacency to
+        one of ``others``, the other nameable places of the document's scenes ("the desert was
+        next to the meadow"), the other place mentioned as the object. None when the document
+        has stated it, or no noun can name the place (a membership fact needs another noun than
+        its own category)."""
+        fact = self.facts.draw_place(facts_rng, place, others)
         if fact is None or self._key(fact) in stated:
             return None
         predicate = fact.predicate
@@ -1985,7 +2092,16 @@ class Planner:
         if subject.pronoun:
             mentions.drop_sentence(known)
             return None
-        plan = SentencePlan(subject, Predication(predicate.kind, predicate.label, fact.polarity))
+        target = None
+        if predicate.kind == PLACE_RELATION:
+            assert isinstance(predicate.patient, str)
+            target = mentions.noun_phrase(rng, predicate.patient)
+            if target.pronoun:
+                mentions.drop_sentence(known)
+                return None
+        plan = SentencePlan(
+            subject, Predication(predicate.kind, predicate.label, fact.polarity, target)
+        )
         stated.add(self._key(fact))
         mentions.end_sentence(place)
         return _Item(PLACE_DESCRIPTION, fact, plan)

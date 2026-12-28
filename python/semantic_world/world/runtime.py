@@ -1069,6 +1069,20 @@ def _precondition_holds(
     holds = np.ones(array.shape[0], dtype=bool)
     if not et.precondition or array.shape[0] == 0:
         return holds
+    for values in precondition_literal_values(definition, state, et, array):
+        holds &= values
+    return holds
+
+
+def precondition_literal_values(
+    definition: RuntimeDefinition, state: State, et: EventTypeRecord, array: np.ndarray
+) -> list[np.ndarray]:
+    """Whether each literal of the event type's precondition holds for each binding in
+    ``state``: one bool array per literal, in the precondition's order (stage d9a factors it
+    out of the legality check, so that the corpus can say what blocked a binding). Derived
+    fluents are computed over the bound entities only."""
+    if not et.precondition or array.shape[0] == 0:
+        return [np.ones(array.shape[0], dtype=bool) for _ in et.precondition]
     needed = np.unique(array[:, :1] if et.place else array)
     facts = (
         derive(definition, state, needed)
@@ -1078,14 +1092,15 @@ def _precondition_holds(
         )
         else None
     )
+    found: list[np.ndarray] = []
     for lit in et.precondition:
         if isinstance(lit, PairLiteral):
-            holds &= pair_literal_holds(definition, state, lit, et.roles, array)
+            found.append(pair_literal_holds(definition, state, lit, et.roles, array))
             continue
         rows = array[:, et.roles.index(lit.role)]
         if lit.numeric:
             column = state.numeric[rows, definition.numeric_index(lit.fluent)]
-            holds &= (column > lit.threshold) if lit.value else (column <= lit.threshold)
+            found.append((column > lit.threshold) if lit.value else (column <= lit.threshold))
             continue
         if definition.is_base_fluent(lit.fluent):
             values = state.values[rows, definition.base_fluent_index(lit.fluent)]
@@ -1093,8 +1108,8 @@ def _precondition_holds(
             assert facts is not None
             positions = np.searchsorted(needed, rows)
             values = facts.fluent[positions, definition.derived_fluent_index(lit.fluent)]
-        holds &= values == int(lit.value)
-    return holds
+        found.append(values == int(lit.value))
+    return found
 
 
 def pair_literal_holds(

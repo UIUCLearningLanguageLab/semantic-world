@@ -122,6 +122,8 @@ from semantic_world.corpus.propositions import (
     CLASS,
     COMPARATIVE,
     COMPARISON,
+    COMPUTED_PAIR_PREFIXES,
+    COMPUTED_STATE,
     COUNT_FORMS,
     COUNT_MARK,
     DECREASE,
@@ -147,7 +149,10 @@ from semantic_world.corpus.propositions import (
     PARTNERS,
     PATIENT,
     PLACE_EVENT,
+    PLACE_RELATION,
+    PLACE_RELATION_PREFIX,
     PRECONDITION,
+    PREPOSITIONAL_STATE_KINDS,
     PROFILE,
     PROJECTION,
     RAISES,
@@ -198,7 +203,7 @@ from semantic_world.corpus.world import (
 )
 from semantic_world.world.runtime import RANGE
 
-TWO_PLACE_KINDS = (VERB, PAIR_STATE, PLACE_EVENT)
+TWO_PLACE_KINDS = (VERB, PAIR_STATE, PLACE_EVENT, COMPUTED_STATE, PLACE_RELATION)
 """The kinds whose atom has two arguments: a two-place event type, a pair state (stage c4b,
 ``PAIRFL.2(REF.1, REF.2)``), and a place event type (``PLACEEVENTTYPE.2(REF.1, REF.3)``)."""
 
@@ -567,9 +572,10 @@ def _predication(
             return Timed(
                 TIMED_OPERATORS[level], scene, time, tense, atom if polarity else Not(atom)
             )
-        if kind == PAIR_STATE:
-            # a pair state or a pair change (stage c4b): the pair fluent's atom over the two
-            # arguments, negated inside for the value, as a Boolean fluent's is
+        if kind in PREPOSITIONAL_STATE_KINDS:
+            # a pair state or a pair change (stage c4b), or a computed state or change (stage
+            # d9a): the fact's atom over the two arguments, negated inside for the value, as a
+            # Boolean fluent's is
             if patient is None:
                 raise RenderingError(f"the pair fluent {label} has no second argument")
             atom = Atom(label, (subject, patient))
@@ -604,7 +610,7 @@ def _predication(
             atom = Atom(label, (subject,))
         body = Timed(TIMED_OPERATORS[level], scene, time, tense, atom)
         return body if polarity else Not(body)
-    if kind in (STATE_KIND, PAIR_STATE):
+    if kind in (STATE_KIND, *PREPOSITIONAL_STATE_KINDS):
         raise RenderingError(f"the fluent {label} is stated at a time point of a scene")
     if kind == COMPARISON:
         comparison = _pole(label, subject, predicate.get("class"), z)
@@ -617,7 +623,7 @@ def _predication(
         if low_word(predicate):
             subject, patient = patient, subject  # "smaller than": the object is the greater
         return Comparison(GREATER, label, (subject, patient))
-    if kind in (VERB, PLACE_EVENT):
+    if kind in (VERB, PLACE_EVENT, PLACE_RELATION):
         if patient is None:
             raise RenderingError(f"the verb {label} has no patient")
         atom = Atom(label, (subject, patient))
@@ -1049,6 +1055,9 @@ def _kind(world: World, label: str) -> str:
         # categories and features are named as the entities' are
         (PAIR_PREFIX, PAIR_STATE),
         (SAME_PREFIX, PAIR_STATE),  # SAME on a functional pair fluent (stage c4c, WM.73)
+        # the computed facts with a preposition and the adjacency relation (stage d9a)
+        *((prefix, COMPUTED_STATE) for prefix in COMPUTED_PAIR_PREFIXES),
+        (PLACE_RELATION_PREFIX, PLACE_RELATION),
         (PLACE_CATEGORY_PREFIX, MEMBER),
         (PLACE_PROPERTY_PREFIX, IS),
         (PLACE_PART_PREFIX, HAS),

@@ -46,6 +46,8 @@ propositions:
   causal_statement_rate: 0.5     # share of sentences of a feature document about an event type or a fluent that are causal statements
   rule_statements: {max_literals: null, places: true}   # a number skips the rule terms with more literals; null: no cap; places: the rules of the determined place features stated with the generic noun for places (stage d8a, WM.78)
   vacuous: skip                  # skip | state: whether a sentence or a test item whose truth follows from the world's reachability analysis alone is left out (stage d8a, WM.92)
+  computed_states: true          # the states and changes of the computed facts with a preposition ("the owl was next to the desert", "the owl became below the cliff"; stage d9a); false: the corpus says nothing about them
+  neighbor_statements: true      # a place described as a neighbor of another place of the scene ("the desert was next to the meadow"; stage d9a); false: the descriptions of places are those of stage c4c
   restriction_rate: 0.1          # the probability that a class-level subject takes a restriction ("red penguins")
   events: {tense: past}          # the tense of every event (past or present)
 
@@ -107,5 +109,5 @@ renderings:
 
 test_sets:
   size: 500                      # true items per set; each gets one matched false item
-  changes: [predicate, subject, quantifier, polarity, event, role, condition, object, form, frame, number]   # polarity and event apply to the causal sets, condition to the conditional effect statements, object (stage c4c, WM.56) to the pair, location, and SAME items of the state sets and to the event items of place event types, form (stage c5b) to the profile sets, frame (stage d8b, WM.80) to the pair states on a pair fluent with a backward word, and number (stage d8b, WM.90) to the one-partner profile statements
+  changes: [predicate, subject, quantifier, polarity, event, role, condition, object, form, frame, number, paraphrase]   # polarity and event apply to the causal sets, condition to the conditional effect statements, object (stage c4c, WM.56) to the pair, location, SAME, and computed items of the state sets and to the event items of place event types, form (stage c5b) to the profile sets, frame (stage d8b, WM.80) to the pair states on a pair fluent with a backward word, number (stage d8b, WM.90) to the one-partner profile statements, and paraphrase (stage d9a, WM.189) to the pair states a document stated on a pair fluent with a backward word, restated in the other frame
   seen: {descriptions: true}     # whether a description counts as stated, for the seen mark

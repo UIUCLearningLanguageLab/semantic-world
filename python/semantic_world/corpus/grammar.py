@@ -110,6 +110,7 @@ from semantic_world.corpus.propositions import (
     COMPARATIVE,
     COMPARISON,
     COMPARISON_KINDS,
+    COMPUTED_STATE,
     EFFECT,
     EVENT,
     EVENT_KINDS,
@@ -129,7 +130,9 @@ from semantic_world.corpus.propositions import (
     PARTNERS,
     PATIENT,
     PLACE_EVENT,
+    PLACE_RELATION,
     PRECONDITION,
+    PREPOSITIONAL_STATE_KINDS,
     PRESENT,
     PROFILE,
     PROJECTION,
@@ -152,9 +155,11 @@ from semantic_world.corpus.propositions import (
     Predicate,
     Proposition,
     event_of,
+    is_computed_pair_label,
     is_event_variable,
     is_numeric,
     is_part_feature,
+    is_place_relation_label,
     is_property_feature,
     is_same_label,
     other_role,
@@ -359,9 +364,14 @@ class Predication:
     @property
     def prepositional(self) -> bool:
         """Whether the predicate word is a preposition: the word of a pair fluent, or of
-        ``SAME`` on one (stage c4b). An effect, a precondition, or a profile with one is a
-        prepositional predicate with an object (stage c5a)."""
-        return self.label.startswith((PAIR_PREFIX, SAME_PREFIX))
+        ``SAME`` on one (stage c4b), or (stage d9a) of a computed fact of form 1 or 3 or of the
+        adjacency relation between places. An effect, a precondition, or a profile with one is
+        a prepositional predicate with an object (stage c5a)."""
+        return (
+            self.label.startswith((PAIR_PREFIX, SAME_PREFIX))
+            or is_computed_pair_label(self.label)
+            or is_place_relation_label(self.label)
+        )
 
     @property
     def low(self) -> bool:
@@ -960,10 +970,13 @@ def _check_place_subject(plan: SentencePlan, world: World) -> None:
             "a place is the subject of an instance-level sentence about its own features, and "
             "of nothing about a time point or an event"
         )
-    if predication.kind not in (IS, HAS, MEMBER, COMPARISON, COMPARATIVE) or not about_a_place:
+    if (
+        predication.kind not in (IS, HAS, MEMBER, COMPARISON, COMPARATIVE, PLACE_RELATION)
+        or not about_a_place
+    ):
         raise GrammarError(
             "a place is described by a place property or part, a category of places, a place "
-            "pole, or a comparative on a place scalar"
+            "pole, a comparative on a place scalar, or (stage d9a) its adjacency to another place"
         )
     target = predication.object
     if predication.kind == COMPARATIVE and (target is None or not target.is_place(sorts)):
@@ -1395,6 +1408,8 @@ def _check_predication(
         VERB,
         STATE_KIND,
         PAIR_STATE,
+        COMPUTED_STATE,
+        PLACE_RELATION,
         PLACE_EVENT,
         *CAUSAL_KINDS,
     ):
@@ -1408,7 +1423,7 @@ def _check_predication(
         )
     if in_clause and predication.time is not None:
         raise GrammarError("a relative clause is never about a time point")
-    timed_kinds = (STATE_KIND, PAIR_STATE) + (
+    timed_kinds = (STATE_KIND, *PREPOSITIONAL_STATE_KINDS) + (
         (COMPARISON, COMPARATIVE) if predication.numeric else ()
     )
     if (kind in timed_kinds) != (predication.time is not None and kind not in EVENT_KINDS):
@@ -1417,13 +1432,29 @@ def _check_predication(
             "point belongs to a fluent, a pair fluent, a numeric pole or comparative, or to what "
             "was possible then (able_now)"
         )
-    if predication.become and kind not in (STATE_KIND, PAIR_STATE):
-        raise GrammarError("only a change of a fluent, or of a pair, says become")
+    if predication.become and kind not in (STATE_KIND, *PREPOSITIONAL_STATE_KINDS):
+        raise GrammarError(
+            "only a change of a fluent, of a pair, or of a computed fact says become"
+        )
     if predication.backward and kind != PAIR_STATE:
-        raise GrammarError("only a prepositional predicate has a backward frame")
-    if kind == PAIR_STATE:
+        raise GrammarError(
+            "only a pair fluent's preposition has a backward frame: a computed fact and the "
+            "adjacency relation have no backward word"
+        )
+    if kind == PLACE_RELATION:
+        # a neighbor (stage d9a): the copula, the adjacency preposition, and another place as
+        # the object; the subject is a place, which _check_place_subject checks
+        target = predication.object
+        if target is None or not target.is_place(sorts):
+            raise GrammarError("a place relation has an object: another place")
+        if target.referent == subject.referent:
+            raise GrammarError("a place is never next to itself")
+        if predication.become or predication.time is not None:
+            raise GrammarError("the adjacency between places is static: no time point, no become")
+    if kind in PREPOSITIONAL_STATE_KINDS:
         # a prepositional predicate (stage c4b): the copula or become, the pair fluent's
-        # preposition, and an object, an entity or a place, never a category
+        # preposition (or, stage d9a, a computed fact's), and an object, an entity or a place,
+        # never a category
         target = predication.object
         if target is None or target.kind != INSTANCE_NP:
             raise GrammarError("a pair state has an object: an instance or a place")
@@ -1491,12 +1522,12 @@ def _check_predication(
             "a class-level relative clause holds a one-place or a two-place event type, and is "
             "never negated"
         )
-    if (kind in (VERB, COMPARATIVE, PAIR_STATE, PLACE_EVENT)) != (
+    if (kind in (VERB, COMPARATIVE, PAIR_STATE, COMPUTED_STATE, PLACE_RELATION, PLACE_EVENT)) != (
         predication.object is not None or gap
     ):
         raise GrammarError(
-            "a verb, a comparative, a pair state, or a place event type, and only one, has an "
-            "object"
+            "a verb, a comparative, a pair state, a computed state, a place relation, or a place "
+            "event type, and only one, has an object"
         )
     if (predication.event is not None) != (level == EVENT):
         raise GrammarError(

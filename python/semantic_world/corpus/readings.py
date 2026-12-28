@@ -73,6 +73,7 @@ from semantic_world.corpus.propositions import (
     NEC_NO,
     NO,
     SOME,
+    is_place_relation_label,
     is_property_feature,
 )
 from semantic_world.corpus.realize import Tree, token_parts
@@ -269,6 +270,20 @@ class _Reader:
             return False
         return all(self.child(verb_phrase, label) is None for label in ("V", "A", "NP-PRD"))
 
+    def place_relation(self, verb_phrase: Tree) -> bool:
+        """Whether a verb phrase's prepositional phrase holds the adjacency preposition between
+        places (stage d9a), whose sentence is a static fact about two places."""
+        for phrase in verb_phrase[1:]:
+            if isinstance(phrase, str) or phrase[0] != "PP":
+                continue
+            adposition = self.child(phrase, "P")
+            if adposition is None:
+                continue
+            concept = self.lexicon.lexeme(token_parts(self.token(adposition))[0]).concept
+            if is_place_relation_label(concept):
+                return True
+        return False
+
     def negated(self, verb_phrase: Tree) -> bool:
         """Whether a verb phrase is negated: by ``not``, or by ``no`` on its predicate noun."""
         if self.child(verb_phrase, "Neg") is not None:
@@ -315,7 +330,10 @@ class _Reader:
             adjective = self.child(node, "A")
             if adjective is None and self.child(node, "NP-PRD") is None:
                 # a verb phrase with no predicate word of its own: the copula or become with a
-                # prepositional phrase, a pair state at a time point (stage c4b)
+                # prepositional phrase, a pair state at a time point (stage c4b), or (stage
+                # d9a) the adjacency preposition between two places, a static fact
+                if self.place_relation(node):
+                    return {CAPACITY}
                 return {STATE}
             if adjective is not None:
                 concept = self.lexicon.lexeme(token_parts(self.token(adjective))[0]).concept

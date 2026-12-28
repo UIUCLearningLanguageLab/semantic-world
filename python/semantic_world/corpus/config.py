@@ -153,13 +153,15 @@ TEST_CHANGES = (
     "form",
     "frame",
     "number",
+    "paraphrase",
 )
 """The changes of the test sets, in the order of ``test_sets.changes``: ``object`` (stage c4c,
 WM.56) swaps the second argument of a pair, location, or ``SAME`` item, or the place of an event
 of a place event type; ``form`` (stage c5b) gives the other form of a profile statement;
-``frame`` (stage d8b, WM.80) restates a pair fact of a document in the other frame against the
-backward word with the forward fact's arguments; ``number`` (stage d8b, WM.90) gives another
-count to a one-partner profile statement."""
+``frame`` (stage d8b, WM.80) says a pair state in the backward frame against the backward word
+with the forward fact's arguments; ``number`` (stage d8b, WM.90) gives another count to a
+one-partner profile statement; ``paraphrase`` (stage d9a, WM.189) restates a pair state of a
+document in the other frame than the document's, against the role swap in that frame."""
 """The changes a false test item can be made by. ``predicate``, ``subject``, ``quantifier``, and
 ``role`` are those of ``CORPUS_GENERATOR.md``; ``polarity`` and ``event`` are the changes of the
 causal sets (``WORLD_AND_LANGUAGE.md``, "Test sets"), beside ``predicate`` and ``role``;
@@ -332,6 +334,14 @@ class PropositionsConfig:
     vacuous: str
     """``skip`` or ``state`` (stage d8a, WM.92): whether a sentence or a test item whose truth
     follows from the reachability analysis alone is skipped, or stated."""
+    computed_states: bool
+    """Whether the states and changes of the computed facts with a preposition are stated and
+    tested (stage d9a): "the owl was next to the desert", "the owl became below the cliff". Off,
+    the corpus says nothing about them."""
+    neighbor_statements: bool
+    """Whether a place is described as a neighbor of another place of the scene (stage d9a):
+    "the desert was next to the meadow". Off, the descriptions of places are those of stage
+    c4c."""
     restriction_rate: float
     """The probability that the subject of a class-level fact in an encyclopedic document takes
     a restriction ("red penguins")."""
@@ -351,6 +361,8 @@ class PropositionsConfig:
             "restriction_rate": self.restriction_rate,
             "events": {"tense": self.event_tense},
             "vacuous": self.vacuous,
+            "computed_states": self.computed_states,
+            "neighbor_statements": self.neighbor_statements,
         }
 
 
@@ -859,6 +871,8 @@ def _read_propositions(node: _Node) -> PropositionsConfig:
         rule_max_literals=max_literals,
         place_rule_statements=places,
         vacuous=node.choice("vacuous", "skip", VACUOUS),
+        computed_states=node.bool("computed_states", True),
+        neighbor_statements=node.bool("neighbor_statements", True),
         restriction_rate=node.probability("restriction_rate", 0.1),
         event_tense=event_tense,
     )
