@@ -9,6 +9,15 @@ world: {config: data/world/tiny.yaml, seed: 1}
 
 documents:
   count: 20
+  # The tiny corpus is a small showcase, not a realistic sample (Jon's ruling WM.196, the stage d9a follow-up): these
+  # three rates are raised from their defaults (0.2, 0.1, 0.1), chosen by a sweep over the rates at this seed, so that
+  # the 20 documents show the sentence types of stage d9a that the tiny world's scenes can make: computed states in
+  # the initial states, a place described as a neighbor, and the unseen paraphrase items. The scenes are the same at
+  # every rate, and the one move the documents could report is the ninth event of a 15-sentence narrative, so the
+  # carried change it records is stated at the default rates and crowded out at these; the default corpus shows it.
+  initial_state_rate: 1.0
+  blocked_rate: 1.0
+  place_description_rate: 1.0
 
 test_sets:
   size: 20

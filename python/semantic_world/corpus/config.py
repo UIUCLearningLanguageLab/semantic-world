@@ -154,6 +154,7 @@ TEST_CHANGES = (
     "frame",
     "number",
     "paraphrase",
+    "paraphrase_unseen",
 )
 """The changes of the test sets, in the order of ``test_sets.changes``: ``object`` (stage c4c,
 WM.56) swaps the second argument of a pair, location, or ``SAME`` item, or the place of an event
@@ -161,7 +162,10 @@ of a place event type; ``form`` (stage c5b) gives the other form of a profile st
 ``frame`` (stage d8b, WM.80) says a pair state in the backward frame against the backward word
 with the forward fact's arguments; ``number`` (stage d8b, WM.90) gives another count to a
 one-partner profile statement; ``paraphrase`` (stage d9a, WM.189) restates a pair state of a
-document in the other frame than the document's, against the role swap in that frame."""
+document in the other frame than the document's, against the role swap in that frame;
+``paraphrase_unseen`` (the stage d9a follow-up, WM.192) says a pair state that holds at the
+scene's final time point and that the document did not state, in the backward frame, against the
+role swap in that frame."""
 """The changes a false test item can be made by. ``predicate``, ``subject``, ``quantifier``, and
 ``role`` are those of ``CORPUS_GENERATOR.md``; ``polarity`` and ``event`` are the changes of the
 causal sets (``WORLD_AND_LANGUAGE.md``, "Test sets"), beside ``predicate`` and ``role``;
@@ -290,6 +294,11 @@ class DocumentsConfig:
     """The probability that an event sentence that mentions a place is followed by an
     instance-level description of the place by its static place features (stage c4c, Jon's
     ruling 3 of WM.73)."""
+    carried_result_rate: float
+    """The probability that the sentence reporting a move whose record holds a carried change
+    or an automatic ending is followed by a result sentence stating one of those, in place of
+    the ordinary result draw (the stage d9a follow-up, WM.191). 0, the default: the carried
+    changes and the endings are stated only when the ordinary draw lands on them."""
     comparison_partners: str
     """The comparison partners of a category document's topic: ``siblings``, ``thematic``, or
     ``both`` (stage b3b)."""
@@ -312,6 +321,7 @@ class DocumentsConfig:
             "blocked_rate": self.blocked_rate,
             "comparative_rate": self.comparative_rate,
             "place_description_rate": self.place_description_rate,
+            "carried_result_rate": self.carried_result_rate,
             "comparison_partners": self.comparison_partners,
         }
 
@@ -342,6 +352,11 @@ class PropositionsConfig:
     """Whether a place is described as a neighbor of another place of the scene (stage d9a):
     "the desert was next to the meadow". Off, the descriptions of places are those of stage
     c4c."""
+    computed_state_weight: float
+    """The weight of each computed fact in the initial-state and result draws, relative to a
+    fluent's weight of 1 (the stage d9a follow-up, WM.197). 1, the default: each computed fact is
+    one candidate beside each fluent, pole, and pair fluent (WM.E566). 0: no computed state or
+    change is drawn, while the state sets keep their computed items."""
     restriction_rate: float
     """The probability that the subject of a class-level fact in an encyclopedic document takes
     a restriction ("red penguins")."""
@@ -363,6 +378,7 @@ class PropositionsConfig:
             "vacuous": self.vacuous,
             "computed_states": self.computed_states,
             "neighbor_statements": self.neighbor_statements,
+            "computed_state_weight": self.computed_state_weight,
         }
 
 
@@ -842,6 +858,7 @@ def _read_documents(node: _Node, depth: int) -> DocumentsConfig:
         blocked_rate=node.probability("blocked_rate", 0.1),
         comparative_rate=node.probability("comparative_rate", 0.1),
         place_description_rate=node.probability("place_description_rate", 0.1),
+        carried_result_rate=node.probability("carried_result_rate", 0.0),
         comparison_partners=node.choice("comparison_partners", "siblings", COMPARISON_PARTNERS),
     )
     node.finish()
@@ -873,6 +890,7 @@ def _read_propositions(node: _Node) -> PropositionsConfig:
         vacuous=node.choice("vacuous", "skip", VACUOUS),
         computed_states=node.bool("computed_states", True),
         neighbor_statements=node.bool("neighbor_statements", True),
+        computed_state_weight=node.number("computed_state_weight", 1.0, min=0),
         restriction_rate=node.probability("restriction_rate", 0.1),
         event_tense=event_tense,
     )

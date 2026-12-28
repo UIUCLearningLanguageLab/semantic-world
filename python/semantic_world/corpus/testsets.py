@@ -160,6 +160,7 @@ from semantic_world.corpus.propositions import (
     AT_MOST,
     BACKWARD_PARTNERS,
     CAN,
+    CHANGE,
     CLASS,
     COMPARATIVE,
     COMPARISON,
@@ -254,6 +255,14 @@ item is the role swap said in that same frame ("the owl was below the mouse"), t
 the arguments of the document's fact. The frame sets (``frame``) test how the backward word
 binds its participants; this set tests whether the backward word is known to be the converse
 of the forward one, so that each set measures one thing (WM.189)."""
+PARAPHRASE_UNSEEN = "paraphrase_unseen"
+"""The unseen backward-paraphrase change of the state sets (the stage d9a follow-up, Jon's
+ruling WM.192): the true item is a pair state on a pair fluent between entities with a backward
+word that is not symmetric, which holds at the scene's final time point and which the document
+did not state, in any frame, at any time point, as a state or as a change; it is said in the
+backward frame, against the role swap in that frame, as the frame sets say theirs. The
+``paraphrase`` sets restate a sentence of the document, so they test the converse together with
+memory for the sentence; this set tests the converse apart from memory."""
 CHANGES = (
     PREDICATE,
     SUBJECT,
@@ -267,6 +276,7 @@ CHANGES = (
     FRAME,
     NUMBER,
     PARAPHRASE,
+    PARAPHRASE_UNSEEN,
 )
 
 LAWLIKE = "lawlike"
@@ -347,7 +357,7 @@ LEVEL_CHANGES = {
     INSTANCE: (PREDICATE, SUBJECT, ROLE),
     INSTANCE_COMPARISON: (PREDICATE, ROLE),
     EVENT: (PREDICATE, SUBJECT, ROLE, OBJECT),
-    STATE: (PREDICATE, SUBJECT, ROLE, OBJECT, FRAME, PARAPHRASE),
+    STATE: (PREDICATE, SUBJECT, ROLE, OBJECT, FRAME, PARAPHRASE, PARAPHRASE_UNSEEN),
     STATE_COMPARISON: (ROLE,),
     ABLE_NOW: (PREDICATE, SUBJECT),
     CAUSAL_EFFECT: (PREDICATE, POLARITY, EVENT_SWAP, ROLE, CONDITION),
@@ -362,8 +372,9 @@ two-place event type and (stage c4c) the object swap of a place event type, the 
 comparison sets a predicate swap (the scalar) and a role swap (the arguments), the state
 comparison set a role swap, and the causal sets the predicate, polarity, event, and role swaps,
 with the condition change for the effect statements. Stage d8b adds the frame change of the
-state sets (WM.80) and the number change of the profile sets (WM.90), and stage d9a the
-backward-paraphrase change of the state sets (WM.189)."""
+state sets (WM.80) and the number change of the profile sets (WM.90), stage d9a the
+backward-paraphrase change of the state sets (WM.189), and its follow-up the unseen
+backward-paraphrase change (WM.192)."""
 
 SAYABLE_COUNTS = (
     Count(EXACT, 1),
@@ -558,11 +569,12 @@ def candidates(
             if quantifier != proposition.quantifier
         ]
 
-    if change in (FRAME, PARAPHRASE):
+    if change in (FRAME, PARAPHRASE, PARAPHRASE_UNSEEN):
         # the backward word with the forward fact's arguments (stage d8b, WM.80): the role
         # swap, said in the backward frame, of a pair state on a pair fluent with a backward
         # word; a location, SAME, and a symmetric pair fluent have no frame. The paraphrase
-        # change (stage d9a) is the same swap, said in the frame of its true item
+        # changes (stage d9a and its follow-up) are the same swap, said in the frame of their
+        # true item
         if predicate.kind != PAIR_STATE or not _frame_swappable(facts, predicate):
             return []
     elif predicate.kind in PREPOSITIONAL_STATE_KINDS:
@@ -575,6 +587,22 @@ def candidates(
         return []
     swapped = dataclasses.replace(predicate, patient=subject)
     return [dataclasses.replace(proposition, subject=predicate.patient, predicate=swapped)]
+
+
+def _document_states_pair(document: Document, subject: str, predicate: Predicate) -> bool:
+    """Whether a document says, in some sentence's main clause, that the pair holds (the stage
+    d9a follow-up, WM.192): a state or a change with the pair state's label and arguments and
+    the polarity true, at any time point, in either frame (the proposition is the forward fact
+    whatever the frame)."""
+    return any(
+        s.proposition.level in (STATE, CHANGE)
+        and s.proposition.polarity
+        and s.proposition.subject == subject
+        and s.proposition.predicate.kind == predicate.kind
+        and s.proposition.predicate.label == predicate.label
+        and s.proposition.predicate.patient == predicate.patient
+        for s in document.sentences
+    )
 
 
 def _frame_swappable(facts: Facts, predicate: Predicate) -> bool:
@@ -1522,7 +1550,7 @@ class TestSetBuilder:
         instance = referents[int(rng.integers(len(referents)))]
         final = time_index(scene.final)
         predicates: list[Predicate] = []
-        if change not in (ROLE, OBJECT, FRAME):
+        if change not in (ROLE, OBJECT, FRAME, PARAPHRASE_UNSEEN):
             predicates += [Predicate(STATE_KIND, f) for f in self.facts.fluents]
             predicates += self.facts.numeric_pole_predicates()
         others = tuple(r for r in referents if r != instance and r in scene.participants)
@@ -1531,7 +1559,7 @@ class TestSetBuilder:
             pairs += self.facts.computed_predicates(others, self.places_of(document))
         if change == ROLE:
             pairs = [p for p in pairs if _role_swappable(self.facts, p)]
-        if change == FRAME:
+        if change in (FRAME, PARAPHRASE_UNSEEN):
             # a pair state with a frame (stage d8b): a backward word, and no symmetry
             pairs = [p for p in pairs if _frame_swappable(self.facts, p)]
         predicates += pairs
@@ -1539,6 +1567,10 @@ class TestSetBuilder:
             return None
         predicate = predicates[int(rng.integers(len(predicates)))]
         if not self.truth.predicate_holds(scene.label, final, instance, predicate):
+            return None
+        if change == PARAPHRASE_UNSEEN and _document_states_pair(document, instance, predicate):
+            # the unseen paraphrase (WM.192): the pair is known to hold, but the document said
+            # nothing of it, in either frame, at any time point, as a state or as a change
             return None
         proposition = self.truth.grounded(
             Proposition(
@@ -1660,7 +1692,7 @@ class TestSetBuilder:
         # other state item is forward, and a pair item with a backward word notes its frame;
         # the paraphrase change (stage d9a) says both items in the other frame than the
         # document's sentence
-        frame = BACKWARD if change == FRAME else FORWARD
+        frame = BACKWARD if change in (FRAME, PARAPHRASE_UNSEEN) else FORWARD
         paraphrased: tuple[str, str] | None = None
         if change == PARAPHRASE:
             assert document is not None

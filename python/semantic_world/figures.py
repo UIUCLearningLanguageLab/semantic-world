@@ -74,6 +74,7 @@ WORLD_CONFIGS = {
     "tiny_place_chain": "data/world/tiny_place_chain.yaml",
     "tiny_carry": "data/world/tiny_carry.yaml",
     "tiny_assembly": "data/world/tiny_assembly.yaml",
+    "tiny_link_ending": "data/world/tiny_link_ending.yaml",
 }
 """The worlds of the snapshot. ``tiny`` and ``default`` carry the phase (c) settings since stage
 c4a (WM.63; until then they lived in ``tiny_full.yaml`` and ``default_full.yaml``, which stage
@@ -82,18 +83,19 @@ in a second ``tiny_full.yaml`` and ``default_full.yaml``, from stage d2 on, whic
 removed), ``tiny_pairs`` is stage c2a's world from an event file, kept so that its identity
 is tested, and ``tiny_place_chain`` is stage c3a's world with a location fluent and the place
 chain example's moves and acts, ``tiny_carry`` is stage d3b's world with the carry example's
-two carrying pair fluents, and ``tiny_assembly`` is stage d5b's world with the assembly
-example's attachment pair fluent and arrangement fact. The four example worlds write the
-phase (d) settings out at the values they had before stage d7b, and build on the tiny taxonomy,
-which carries the parts since then."""
+two carrying pair fluents, ``tiny_assembly`` is stage d5b's world with the assembly example's
+attachment pair fluent and arrangement fact, and ``tiny_link_ending`` is the stage d9a
+follow-up's world (WM.198) with the link ending example's inclusion in a computed fact over the
+location fluent. The five example worlds write the phase (d) settings out at the values they had
+before stage d7b, and build on the tiny taxonomy, which carries the parts since then."""
 CORPUS_CONFIGS = {"tiny": "data/corpus/tiny.yaml", "default": "data/corpus/default.yaml"}
 """The corpora of the snapshot, on the tiny and default worlds (with pair fluents and places
 since stage c4a)."""
 BASELINE_NAMES = ("tiny", "default")
 """The worlds whose off-setting baselines the snapshot holds: every world of the snapshot
-without an event file (``tiny_pairs``, ``tiny_place_chain``, ``tiny_carry``, and
-``tiny_assembly`` define pair fluents, place event types, carry modes, or an attachment in a
-file, which the off settings would refuse)."""
+without an event file (``tiny_pairs``, ``tiny_place_chain``, ``tiny_carry``,
+``tiny_assembly``, and ``tiny_link_ending`` define pair fluents, place event types, carry modes,
+an attachment, or a link in a file, which the off settings would refuse)."""
 GUIDES = (
     "README.md",
     "docs/guides/README.md",
@@ -813,7 +815,13 @@ def corpus_figures(folder: str | Path) -> dict[str, Any]:
             # stage d9a: the state items whose subject was carried, and the paraphrase pairs
             "state_items_carried": sum(s.get("items_carried", 0) for s in sets.values()),
             "paraphrase_pairs": sum(
-                s["pairs"] for name, s in sets.items() if "_paraphrase_" in name
+                s["pairs"]
+                for name, s in sets.items()
+                if "_paraphrase_" in name and "unseen" not in name
+            ),
+            # the stage d9a follow-up (WM.192): the unseen paraphrase pairs
+            "paraphrase_unseen_pairs": sum(
+                s["pairs"] for name, s in sets.items() if "_paraphrase_unseen_" in name
             ),
             "place_event_pairs": sum(s.get("place_event_pairs", 0) for s in sets.values()),
         },
@@ -1432,7 +1440,8 @@ def write_snapshot(
     changed = moves(old, new)
     header = (
         "# The figures of the default and tiny runs (and of the tiny_pairs, tiny_place_chain,\n"
-        "# tiny_carry, and tiny_assembly worlds), and the baselines of the off settings.\n"
+        "# tiny_carry, tiny_assembly, and tiny_link_ending worlds), and the baselines of the off\n"
+        "# settings.\n"
         "# Written by `python -m semantic_world.figures snapshot` from the runs in runs/;\n"
         "# compared by tests/figures/test_figures.py against runs regenerated in memory. Never\n"
         "# edited by hand: rewrite it on purpose after a change that alters a run, and say what\n"

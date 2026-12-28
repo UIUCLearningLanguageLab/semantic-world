@@ -141,6 +141,7 @@ WRITTEN_SEEDS = {"deep": 3, "still": 2}
 TINY_CARRY_WORLD = "data/world/tiny_carry.yaml"
 TINY_ASSEMBLY_WORLD = "data/world/tiny_assembly.yaml"
 TINY_CHAIN_WORLD = "data/world/tiny_chain.yaml"
+TINY_LINK_ENDING_WORLD = "data/world/tiny_link_ending.yaml"
 EXAMPLE_WORLDS = {
     # since stage d7b the tiny and default worlds carry every phase (d) feature: the corpus
     # runs on them and says nothing new, and the oracle replays their computed facts, links,
@@ -154,6 +155,9 @@ EXAMPLE_WORLDS = {
     # place event types that are often legal: the world of the tests that need pairs and
     # moves in the documents (stage d7b, when the tiny world's moves became rare)
     "tiny_chain": TINY_CHAIN_WORLD,
+    # the link ending example's world (the stage d9a follow-up, WM.198): an inclusion in a
+    # computed fact over the location fluent, so that every move ends pairs with the cause link
+    "tiny_link_ending": TINY_LINK_ENDING_WORLD,
 }
 
 

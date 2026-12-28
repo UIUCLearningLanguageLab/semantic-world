@@ -377,11 +377,13 @@ KINDS = (
     PLACE_RELATION,
 )
 PREPOSITIONAL_STATE_KINDS = (PAIR_STATE, COMPUTED_STATE)
-BLOCKING_REASONS = ("adjacency", "carrier", "link", "move", "profile", "pair", "fluent")
-"""What can block a binding of an event type (stage d9a, :meth:`Truth.blocking_reasons`), by
-the origin of the failing precondition literal: a move's literal to a neighbor or up or down,
-the carry literal, a link's or a scope's literal, the compiled move literal, a profile's or the
-acyclic literal, another pair literal, or a literal on a fluent."""
+BLOCKING_REASONS = ("adjacency", "carrier", "move", "profile", "pair", "fluent")
+"""What can block a move (stage d9a, :meth:`Truth.blocking_reasons`), by the origin of the
+failing precondition literal: a move's literal to a neighbor or up or down, the carry literal,
+the compiled move literal, a profile's or the acyclic literal, another pair literal, or a literal
+on a fluent. A link's or a scope's literal is not among them (the stage d9a follow-up, WM.198):
+the links compile their literals onto the adds of pair fluents between entities, and a move adds
+a location, so no move carries one."""
 """The kinds of a prepositional predicate about a time point (stage d9a): a pair state and a
 computed state, which the planner, the test sets, and the grammar treat alike."""
 FEATURE_KINDS = (IS, HAS, CAN)
@@ -3350,10 +3352,11 @@ class Truth:
         the statistics): the origins of the precondition literals that fail for the binding in
         the replayed state, sorted and without repeats: ``adjacency`` for a move's literal to a
         neighbor or up or down (origins ``adjacent`` and ``vertical``), ``carrier`` for the
-        carry literal, ``link`` for a link's or a scope's literal, ``move`` for the compiled
-        move literal, ``profile`` for a profile's or the acyclic literal, ``pair`` for another
-        pair literal, and ``fluent`` for a literal on a fluent. Empty when the binding is legal,
-        or its requirement fails."""
+        carry literal, ``move`` for the compiled move literal, ``profile`` for a profile's or
+        the acyclic literal, ``pair`` for another pair literal, and ``fluent`` for a literal on
+        a fluent; ``link`` for a link's or a scope's literal, which an add on a pair fluent
+        between entities can carry and a move never does (WM.198). Empty when the binding is
+        legal, or its requirement fails."""
         world = self.world
         definition = world.definition
         state = self.states_of(scene)[time - 1]

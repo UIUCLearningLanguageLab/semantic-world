@@ -43,7 +43,7 @@ from semantic_world.world.carry import (
     with_carries,
 )
 from semantic_world.world.comparisons import COMPARISON_CLASSES_FILE, comparison_classes_frame
-from semantic_world.world.computed import ComputedFact, parse_relation
+from semantic_world.world.computed import ADJACENT, ComputedFact, parse_relation
 from semantic_world.world.computed_literals import ComputedPool, computed_pool
 from semantic_world.world.config import Config
 from semantic_world.world.constraints import constraint_label, relations_with_own
@@ -128,7 +128,7 @@ from semantic_world.world.relation_stats import (
     proportion_schema,
 )
 from semantic_world.world.roles import ROLES_FILE, role_rows, roles_frame
-from semantic_world.world.sorts import ENTITY_SORT
+from semantic_world.world.sorts import ENTITY_SORT, PLACE_SORT
 from semantic_world.world.space import ADJACENCY_FILE, adjacency_frame
 from semantic_world.world.statics import StaticWorld, build_statics
 from semantic_world.world.stats import episode_stats, move_directions, world_stats
@@ -349,7 +349,7 @@ def define(config: Config) -> WorldResult:
             pair_fluents,
             links,
             facts,
-            _link_relations(facts, taxonomy),
+            _link_relations(facts, taxonomy, pair_fluents, places),
             streams.part(LINKS_STREAM, INITIAL_PAIRS_PART),
         )
         pool = computed_pool(statics, places, pair_fluents)
@@ -972,14 +972,39 @@ def _event_file_links(
 
 
 def _link_relations(
-    facts: Mapping[str, ComputedFact], taxonomy: TaxonomyResult
+    facts: Mapping[str, ComputedFact],
+    taxonomy: TaxonomyResult,
+    pair_fluents: PairFluents,
+    places: Places | None,
 ) -> dict[str, np.ndarray]:
     """The matrices of the static relations the links' computed facts read (stage d3a), by
-    relation label, from the entities' scalar values."""
+    relation label: from the entities' scalar values for a fact over a pair fluent between
+    entities, and (the stage d9a follow-up, WM.198) from the places' adjacency, coordinates, or
+    scalar values for a fact over a location fluent, whose partners are places, as the runtime
+    reads them (``relation_matrix``)."""
     found: dict[str, np.ndarray] = {}
     labels = list(taxonomy.features.scalar_labels)
     for fact in facts.values():
         if fact.relation is None or fact.relation in found:
+            continue
+        if pair_fluents[fact.pair_fluent].location:
+            assert places is not None
+            if fact.relation == ADJACENT:
+                assert places.space is not None  # parse_relation refused it otherwise
+                found[fact.relation] = np.asarray(places.space.adjacency, dtype=bool)
+                continue
+            place_labels = list(places.taxonomy.features.scalar_labels)
+            scalar_sorts = dict.fromkeys(place_labels, PLACE_SORT)
+            if places.space is not None:
+                scalar_sorts.update(dict.fromkeys(places.space.labels, PLACE_SORT))
+            spec = parse_relation(fact.relation, scalar_sorts)
+            assert spec.scalar is not None
+            if spec.scalar in place_labels:
+                values = places.taxonomy.instances.scalars[:, place_labels.index(spec.scalar)]
+            else:
+                assert places.space is not None
+                values = places.space.coordinates[:, places.space.labels.index(spec.scalar)]
+            found[fact.relation] = spec.matrix(values)
             continue
         spec = parse_relation(fact.relation, dict.fromkeys(labels, ENTITY_SORT))
         assert spec.scalar is not None

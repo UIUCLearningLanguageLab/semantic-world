@@ -24,12 +24,16 @@ STREAM_NAMES = (
     "tests",
     "comparatives",
     "frames",
+    "carried",
 )
 """The short names of the generator's streams. The full name is ``corpus:<short name>``.
 ``comparatives`` (stage b3a) draws the comparative descriptions of the narratives, a part per
 document, so that the other draws of a document are unchanged when ``documents.comparative_rate``
 is 0. ``frames`` (stage d8b, WM.80) draws the backward frames at ``lexicon.backward_rate``, a
-part per document, so that the other draws are unchanged when the rate is 0."""
+part per document, so that the other draws are unchanged when the rate is 0. ``carried`` (the
+stage d9a follow-up, WM.191) draws the result sentences that state a carried change or an
+automatic ending at ``documents.carried_result_rate``, a part per document, so that the other
+draws are unchanged when the rate is 0."""
 
 
 class Streams:
@@ -43,6 +47,8 @@ class Streams:
     grammar: np.random.Generator
     tests: np.random.Generator
     comparatives: np.random.Generator
+    frames: np.random.Generator
+    carried: np.random.Generator
 
     def __init__(self, master_seed: int) -> None:
         self.master_seed = master_seed

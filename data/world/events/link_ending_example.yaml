@@ -1,0 +1,34 @@
+# A worked example of an inclusion in a computed fact that reads the location fluent (the stage
+# d9a follow-up, Jon's ruling WM.198). Over abstract labels, on the tiny world with one location
+# fluent (PAIRFL.2, which the configuration's pair_fluents.locations makes) and places in space:
+# PAIRFL.1 ("keeps watch over") is general and holds only between entities at neighboring places,
+# because the file's link includes it in PARTNERS.PAIRFL.2.PLACERELATION.ADJACENT(x, y), the
+# computed fact that holds when the place of x is next to the place of y. EVENTTYPE2.1.1 ("start
+# watching") adds PAIRFL.1(agent, patient) and gains the compiled literal of the fact (origin
+# link); EVENTTYPE2.1.2 ("stop watching") needs the pair and deletes it. Every drawn move writes
+# the location fluent the fact reads, so every move gains the automatic ending END
+# PAIRFL.1(agent) of origin link (WM.82): when an entity moves, every pair it keeps watch over,
+# and every pair that keeps watch over it, ends, and the history records each ended pair with the
+# cause link. The corpus states such an ending as a result sentence ("it became not watching the
+# owl"), the one sentence type of stage d9a that no shipped world can make: the shipped worlds'
+# automatic endings come from scopes, whose cause is scope. Event types not listed are sampled.
+# Use it with the tiny world: data/world/tiny_link_ending.yaml names it as
+# event_types.event_file, relative to the configuration file's folder.
+
+pair_fluents:
+  PAIRFL.1:                                                                # keeps watch over
+    symmetry: general
+    functional: false
+    initial_rate: 0.3
+computed: [PARTNERS.PAIRFL.2.PLACERELATION.ADJACENT]
+links:
+  LINK.1: {kind: inclusion, first: PAIRFL.1, second: PARTNERS.PAIRFL.2.PLACERELATION.ADJACENT}
+event_types:
+  EVENTTYPE2.1.1:                                                          # start watching
+    requirement: "TRUE"
+    precondition: "TRUE"
+    effects: ["PAIRFL.1(agent, patient) := 1"]
+  EVENTTYPE2.1.2:                                                          # stop watching
+    requirement: "TRUE"
+    precondition: "PAIRFL.1(agent, patient)"
+    effects: ["PAIRFL.1(agent, patient) := 0"]

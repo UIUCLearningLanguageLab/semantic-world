@@ -145,8 +145,9 @@ def test_every_false_item_fails_and_differs_by_exactly_one_change(cases, name) -
     # the frame and number changes (stage d8b) apply to pair states with a backward word and
     # to one-partner profile statements: test_corpus_stage_d8b.py tests them
     # the paraphrase change (stage d9a) restates the pair states a document stated on a pair
-    # fluent with a backward word: test_corpus_stage_d9a.py tests it
-    skipped = (OBJECT, "frame", "number", "paraphrase")
+    # fluent with a backward word: test_corpus_stage_d9a.py tests it, and the unseen paraphrase
+    # change of its follow-up (WM.192)
+    skipped = (OBJECT, "frame", "number", "paraphrase", "paraphrase_unseen")
     assert all(count > 10 for change, count in made.items() if change not in skipped), made
 
 

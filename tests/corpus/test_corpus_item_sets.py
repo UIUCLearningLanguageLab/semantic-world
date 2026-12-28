@@ -112,6 +112,8 @@ ALL_SETS = (
     "state_frame_unchanged",
     "state_paraphrase_changed",
     "state_paraphrase_unchanged",
+    "state_paraphrase_unseen_changed",
+    "state_paraphrase_unseen_unchanged",
     "state_comparison_role",
     "able_now_predicate_blocked",
     "able_now_predicate_impossible",
@@ -166,6 +168,11 @@ UNFILLED_IN_DEFAULT = (
     # rarer still: none in the shipped default run of 10,000 documents
     "state_paraphrase_changed",
     "state_paraphrase_unchanged",
+    # the unseen paraphrase sets (the stage d9a follow-up, WM.192) need a pair state on such a
+    # pair fluent that holds at the scene's final time point and that the document did not
+    # state: 36 pairs in the shipped default run of 10,000 documents
+    "state_paraphrase_unseen_changed",
+    "state_paraphrase_unseen_unchanged",
     # a law-like false item of a one-partner statement (stage d8b, WM.90) needs another
     # count that every observed pair set meets, such as exactly one partner wherever the
     # profile allows at most one: none in the shipped default run
@@ -1034,6 +1041,11 @@ def test_seen_says_whether_a_training_document_states_the_item(runs, name) -> No
             # a paraphrase item (stage d9a, WM.189) restates a sentence of its document in the
             # other frame, so its true item is always seen; it is counted apart
             assert true.meta["seen"] is True
+            continue
+        if test_set.change == "paraphrase_unseen":
+            # an unseen paraphrase item (the stage d9a follow-up, WM.192) states a pair that
+            # its document did not state, in either frame, so its true item is never seen
+            assert true.meta["seen"] is False
             continue
         seen[(test_set.level, true.meta["seen"])] += 1
     for test_set in corpus.test_sets:

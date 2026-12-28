@@ -1314,11 +1314,12 @@ def test_the_test_sets_hold_pair_location_same_and_place_event_items(cases, runs
                     assert world.is_location_fluent(world.pair_fluent_of(other)) == (
                         kind == "location"
                     )
-                elif test_set.change in ("role", "frame"):
+                elif test_set.change in ("role", "frame", "paraphrase", "paraphrase_unseen"):
                     assert kind == "pair" and not world.pair_fluent_info[label].symmetric
                     assert (b.subject, b.predicate.patient) == (a.predicate.patient, a.subject)
-                    if test_set.change == "frame":
-                        # the backward word with the forward fact's arguments (stage d8b)
+                    if test_set.change in ("frame", "paraphrase_unseen"):
+                        # the backward word with the forward fact's arguments (stage d8b, and
+                        # the unseen paraphrase items of the stage d9a follow-up)
                         assert true.meta["frame"] == false.meta["frame"] == "backward"
                 elif test_set.change == "object":
                     assert b.subject == a.subject and b.predicate.label == label

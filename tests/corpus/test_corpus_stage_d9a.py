@@ -59,7 +59,7 @@ from semantic_world.corpus.propositions import (
     backward_concept,
     is_computed_pair_label,
 )
-from semantic_world.corpus.testsets import PARAPHRASE, item_kind
+from semantic_world.corpus.testsets import PARAPHRASE, PARAPHRASE_UNSEEN, item_kind
 from semantic_world.figures import (
     CORPUS_STATEMENTS_OFF,
     CORPUS_STATEMENTS_OFF_SETTINGS,
@@ -68,6 +68,7 @@ from semantic_world.figures import (
     load_snapshot,
 )
 from semantic_world.world.computed import PARTNERS_RELATED
+from semantic_world.world.dynamics import PairLiteral
 from semantic_world.world.runtime import (
     _precondition_holds,
     precondition_literal_values,
@@ -673,3 +674,289 @@ def test_a_computed_change_follows_a_recorded_pair_change_of_its_fact(cases, run
                 if "pair" in c and c["pair"] == fact.pair_fluent
             }
         assert first in touched or (fact.form == PARTNERS_RELATED and second in touched)
+
+
+# ---------------------------------------------------------------------------------------------
+# The follow-up: Jon's rulings WM.191 to WM.198 on the stage's open questions
+# ---------------------------------------------------------------------------------------------
+
+CARRIED_SETTINGS = {**MANY, "documents": {**MANY["documents"], "carried_result_rate": 1.0}}
+"""Every move whose record holds a carried change or an ending states one of them (WM.191)."""
+CARRYING_WORLDS = (
+    "tiny_carry",
+    "tiny_link_ending",
+    pytest.param("default", marks=pytest.mark.slow),
+)
+"""The worlds whose moves record changes for others: the carry example's world (carried changes
+and endings by a scope), the link ending example's world (endings by a link), and the default
+world (its attachment is carried always and scoped)."""
+OTHER_CAUSES = ("carried", "scope", "link")
+
+
+@pytest.mark.parametrize("name", CARRYING_WORLDS)
+def test_the_carried_result_rate_states_the_moves_changes_for_others(cases, runs, name) -> None:
+    """``documents.carried_result_rate`` (WM.191): at the rate 1, every sentence that reports a
+    move whose record holds a carried change or an ending that the language can say is
+    followed, before the next event sentence and while the document has room, by a result
+    sentence stating one of those, and no ordinary result of that move; every such sentence is
+    true by the independent oracle and is caused by the move; the statistics count them by
+    cause."""
+    case = cases(name)
+    corpus = runs(name, **CARRIED_SETTINGS)
+    truth, world = corpus.planner.truth, case.world
+    oracle = case.oracle(**CARRIED_SETTINGS)
+    scenes = scenes_json(corpus)
+    pair_named = set(corpus.planner.facts.pair_prepositions)
+    stated: Counter = Counter()
+    checked_moves = 0
+    for document in corpus.documents:
+        if not document.scenes:
+            continue
+        histories = {scene.label: scene for scene in document.scenes}
+        sentences = list(document.sentences)
+        for index, sentence in enumerate(sentences):
+            event_label = sentence.proposition.event
+            if event_label is None or sentence.section != "event":
+                continue
+            scene = histories[sentence.proposition.scene]
+            event = next(e for e in truth.events_of(scene.label) if e.label == event_label)
+            if not event.place or world.place_event_kind(event.type) != "move":
+                continue
+            record = next(e for step in scene.steps for e in step.events if e.label == event_label)
+            sayable = [
+                c
+                for c in record.changes
+                if c.pair and c.cause in OTHER_CAUSES and c.pair_fluent in pair_named
+            ]
+            if not sayable:
+                continue
+            # the sentences of the move, up to the next event sentence
+            block = []
+            for later in sentences[index + 1 :]:
+                if later.section == "event":
+                    break
+                block.append(later)
+            results = [b for b in block if b.section == RESULT]
+            if not results:
+                # the document ran out of room, or no second argument has a noun
+                assert block == [] or len(document.sentences) == len(sentences)
+                continue
+            checked_moves += 1
+            assert len(results) == 1, sentence.label
+            result = results[0]
+            p = result.proposition
+            assert p.level == CHANGE and p.predicate.kind == PAIR_STATE
+            time = int(p.time.split(".")[1])
+            cause = truth.pair_change_cause(
+                p.scene, time, p.predicate.label, p.subject, p.predicate.patient
+            )
+            assert cause in OTHER_CAUSES, result.label
+            assert p.grounding is not None and p.grounding["caused_by"] == event_label
+            assert oracle.truth(result.logical_form, scenes[p.scene]) is True
+            stated[cause] += 1
+    assert checked_moves > 0, "no move with a change for others was reported"
+    counted = corpus.stats["states"]["result_pair_changes_by_cause"]
+    assert all(counted[cause] >= stated[cause] for cause in OTHER_CAUSES), (counted, stated)
+    expected = {"tiny_carry": "carried", "tiny_link_ending": "link", "default": "carried"}[name]
+    assert stated[expected] > 0, stated
+
+
+def test_an_ending_by_a_link_is_a_moves_result_in_the_link_ending_world(cases, runs) -> None:
+    """The link ending example's world (``tiny_link_ending.yaml``, WM.198): its one pair fluent
+    between entities is included in ``PARTNERS.PAIRFL.2.PLACERELATION.ADJACENT``, a computed
+    fact over the location fluent, so every move carries an automatic ending of it with the
+    origin ``link``, the add of the pair carries the fact's literal with that origin, the
+    histories record the ended pairs with the cause ``link``, and the corpus states them as
+    result sentences, true by the independent oracle and counted under ``link``: the one
+    sentence type of stage d9a that no shipped world makes."""
+    case = cases("tiny_link_ending")
+    world = case.world
+    definition = world.definition
+    links = [s for s in definition.record["symbols"] if s.get("kind") == "link"]
+    assert [(k["link"], k["first"], k["second"]) for k in links] == [
+        ("inclusion", "PAIRFL.1", "PARTNERS.PAIRFL.2.PLACERELATION.ADJACENT")
+    ]
+    moves = [et for et in definition.event_types if world.place_event_kind(et.label) == "move"]
+    assert moves
+    for et in moves:
+        endings = [e for e in et.effects if e.ending]
+        assert [(e.role, e.fluent, e.origin) for e in endings] == [("agent", "PAIRFL.1", "link")]
+    adding = definition.event_type("EVENTTYPE2.1.1")
+    assert any(isinstance(lit, PairLiteral) and lit.origin == "link" for lit in adding.precondition)
+    corpus = runs("tiny_link_ending", **CARRIED_SETTINGS)
+    truth = corpus.planner.truth
+    oracle = case.oracle(**CARRIED_SETTINGS)
+    scenes = scenes_json(corpus)
+    recorded = Counter(
+        c.get("cause") or "own"
+        for scene in scenes.values()
+        for step in scene["steps"]
+        for event in step["events"]
+        for c in event["changes"]
+        if "pair" in c
+    )
+    assert recorded["link"] > 0 and recorded["scope"] == 0 and recorded["carried"] == 0
+    found = 0
+    for document in corpus.documents:
+        for sentence in document.sentences:
+            p = sentence.proposition
+            if sentence.section != RESULT or p.predicate.kind != PAIR_STATE:
+                continue
+            time = int(p.time.split(".")[1])
+            cause = truth.pair_change_cause(
+                p.scene, time, p.predicate.label, p.subject, p.predicate.patient
+            )
+            if cause != "link":
+                continue
+            found += 1
+            assert p.predicate.label == "PAIRFL.1" and not p.polarity
+            assert p.grounding is not None
+            mover = next(e for e in truth.events_of(p.scene) if e.label == p.grounding["caused_by"])
+            assert mover.place and world.place_event_kind(mover.type) == "move"
+            assert oracle.truth(sentence.logical_form, scenes[p.scene]) is True
+    assert found > 0, "no result sentence states an ending by a link"
+    assert corpus.stats["states"]["result_pair_changes_by_cause"]["link"] == found
+
+
+@pytest.mark.parametrize("name", WORLDS + ("tiny_assembly", "tiny_link_ending"))
+def test_no_move_carries_a_link_or_scope_literal(cases, name) -> None:
+    """No move of any world has a precondition literal of the origin ``link`` or ``scope``
+    (WM.198): the links compile their literals onto the adds of pair fluents between entities,
+    and a move adds a location. So a move is never blocked by a link, and ``link`` is not among
+    the reasons the blocked moves are counted by; the origins a move's literals do have are
+    among the reasons."""
+    world = cases(name).world
+    origins: Counter = Counter()
+    moves = 0
+    for et in world.definition.event_types:
+        if world.place_event_kind(et.label) != "move":
+            continue
+        moves += 1
+        for lit in et.precondition:
+            origin = lit.origin if isinstance(lit, PairLiteral) else "fluent"
+            origins[origin] += 1
+            assert origin not in ("link", "scope"), (et.label, lit)
+    assert moves > 0
+    assert "link" not in BLOCKING_REASONS
+    mapped = {
+        "adjacent": "adjacency",
+        "vertical": "adjacency",
+        "carry": "carrier",
+        "move": "move",
+        "profile": "profile",
+        "acyclic": "profile",
+        None: "pair",
+        "fluent": "fluent",
+    }
+    assert all(mapped.get(origin, "pair") in BLOCKING_REASONS for origin in origins)
+
+
+def weighted(weight: float) -> dict:
+    """The settings of ``MANY`` with ``propositions.computed_state_weight`` at ``weight``."""
+    return {**MANY, "propositions": {**MANY["propositions"], "computed_state_weight": weight}}
+
+
+def test_the_computed_state_weight(cases, runs) -> None:
+    """``propositions.computed_state_weight`` (WM.197): the draw gives each computed fact the
+    weight relative to an ordinary candidate's 1, measured on a seeded stream against the
+    configured probability with a sampling margin; at the weight 1 the draw is the uniform draw
+    of stage d9a; at 0 no sentence states a computed fact while the state sets keep their
+    computed items; and at a weight well above 1 the tiny corpus states computed facts in a
+    larger share of its initial states than at 1."""
+    corpus = runs("tiny", **MANY)
+    draws = 4000
+    for weight, candidates, groups in ((3.0, 3, 1), (0.5, 3, 2), (1.0, 2, 2)):
+        planner = runs("tiny", **weighted(weight)).planner
+        assert planner.config.propositions.computed_state_weight == weight
+        rng = np.random.default_rng(7)
+        picked = sum(
+            planner._candidate_index(rng, candidates, groups) >= candidates for _ in range(draws)
+        )
+        expected = weight * groups / (candidates + weight * groups)
+        margin = 4 * (expected * (1 - expected) / draws) ** 0.5
+        assert abs(picked / draws - expected) < margin, (weight, picked / draws, expected)
+        if weight == 1.0:
+            rng = np.random.default_rng(7)
+            uniform = [int(rng.integers(candidates + groups)) for _ in range(20)]
+            rng = np.random.default_rng(7)
+            assert [planner._candidate_index(rng, candidates, groups) for _ in range(20)] == uniform
+    off = runs("tiny", **weighted(0))
+    assert not computed_sentences(off)
+    assert any(
+        item_kind(off.planner.world, true.proposition) == "computed"
+        for test_set in off.test_sets
+        if test_set.level == STATE
+        for true, _ in test_set.pairs
+    )
+    heavy = runs("tiny", **weighted(20))
+
+    def share(run) -> float:
+        states = run.stats["states"]
+        return states["computed_state_sentences"] / states["initial_state_sentences"]
+
+    assert share(heavy) > share(corpus) > 0
+
+
+@pytest.mark.parametrize(
+    "name", ("tiny", "tiny_carry", pytest.param("default", marks=pytest.mark.slow))
+)
+def test_the_paraphrase_unseen_sets(cases, runs, name) -> None:
+    """The ``paraphrase_unseen`` change (WM.192): the true item is a pair state on a pair
+    fluent between entities with a backward word that is not symmetric, which holds at the
+    scene's final time point and which the document did not state in any sentence, in either
+    frame, at any time point, as a state or as a change; it is said in the backward frame
+    against the role swap in that frame, so that both items use the backward word; the true
+    item is true and the false item false by the independent oracle; the true item is unseen;
+    and no item carries the metadata of the paraphrase sets."""
+    case = cases(name)
+    settings = LONG_SETTINGS if name == "default" else MANY
+    corpus = runs(name, LONG_RUN if name == "default" else None, **settings)
+    facts, world = corpus.planner.facts, case.world
+    oracle = case.oracle(**settings)
+    scenes = scenes_json(corpus)
+    documents = {d.label: d for d in corpus.documents}
+    sets = {s.name: s for s in corpus.test_sets}
+    found = 0
+    for set_name in ("state_paraphrase_unseen_changed", "state_paraphrase_unseen_unchanged"):
+        test_set = sets[set_name]
+        assert test_set.change == PARAPHRASE_UNSEEN and test_set.level == STATE
+        for true, false in test_set.pairs:
+            found += 1
+            a, b = true.proposition, false.proposition
+            label = a.predicate.label
+            assert a.predicate.kind == b.predicate.kind == PAIR_STATE and b.predicate.label == label
+            assert label in facts.backward_prepositions and not world.symmetric(label)
+            assert (b.subject, b.predicate.patient) == (a.predicate.patient, a.subject)
+            document = documents[true.input["document"]]
+            scene = document.scenes[0]
+            assert a.time == b.time == scene.final
+            for sentence in document.sentences:
+                p = sentence.proposition
+                assert not (
+                    p.level in (STATE, CHANGE)
+                    and p.polarity
+                    and p.subject == a.subject
+                    and p.predicate.kind == PAIR_STATE
+                    and p.predicate.label == label
+                    and p.predicate.patient == a.predicate.patient
+                ), (sentence.label, true.input["conceptual"])
+            for item in (true, false):
+                assert item.meta["frame"] == BACKWARD
+                assert "paraphrase_of" not in item.meta and "document_frame" not in item.meta
+                tokens = item.input["conceptual"].split()
+                assert backward_concept(label) in tokens and label not in tokens
+            assert true.meta["seen"] is False
+            assert oracle.truth(true.input["logical_form"], scenes[a.scene]) is True
+            assert oracle.truth(false.input["logical_form"], scenes[a.scene]) is False
+            assert true.input["logical_form"]["subject"]["instance"] == a.subject
+    if not found and name == "default":
+        pytest.skip("the default run has no unseen pair with a backward word at a final time point")
+    assert found, "no unseen paraphrase item"
+
+
+def test_the_paraphrase_unseen_set_is_a_setting(runs) -> None:
+    """Without ``paraphrase_unseen`` among ``test_sets.changes`` the run has no such set."""
+    changes = ["predicate", "subject", "role", "object", "frame", "paraphrase"]
+    corpus = runs("tiny_carry", test_sets={"size": 30, "changes": changes})
+    assert not any(s.change == PARAPHRASE_UNSEEN for s in corpus.test_sets)
+    assert {s.change for s in corpus.test_sets} == set(changes)
