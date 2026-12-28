@@ -21,7 +21,9 @@ reported as exceptions: the facts of an individual that can never hold although 
 
 **Outputs.** ``derived/reachability.csv`` (one row per kind of fact: ``fact``, ``can_true``,
 ``can_false``, ``depth_true``, ``depth_false``), with reachability by individual
-``derived/reachability_individual.csv`` (the exceptions), ``derived/dependencies.csv`` (each
+``derived/reachability_individual.csv`` (the exceptions) and ``derived/never_able.csv`` (the
+individuals that can never perform an event type although its requirement admits them, Jon's
+ruling WM.187), ``derived/dependencies.csv`` (each
 performable event type's depth, and the edges: which event types' effects enable which event
 types' preconditions), and in ``world_stats.yaml`` the summary numbers under ``dependencies``
 (the distribution of the depths, the branches, and the shared subgoals) and ``reachability``.
@@ -487,7 +489,7 @@ def analyze(definition: RuntimeDefinition, level: str = "symbol") -> Reachabilit
     problem = problem_of(definition)
     result = _solve_with_never(problem)
     if level == "individual":
-        exceptions, depths = individual_analysis(definition, result)
+        exceptions, depths, never_able = individual_analysis(definition, result)
         result = Reachability(
             result.facts,
             result.depths,
@@ -497,6 +499,7 @@ def analyze(definition: RuntimeDefinition, level: str = "symbol") -> Reachabilit
             "individual",
             tuple(exceptions),
             depths,
+            never_able,
         )
     return result
 
@@ -788,6 +791,7 @@ class _Individuals:
         definition = self.definition
         actions = []
         self.event_depth: dict[str, np.ndarray] = {}
+        self.admitted: dict[str, np.ndarray] = {}
         for et in definition.event_types:
             if not et.performable:
                 continue
@@ -802,6 +806,8 @@ class _Individuals:
                 agents, patients = np.nonzero(table)
             actions.append((et, agents, patients))
             self.event_depth[et.label] = np.full(self.n, -1, dtype=np.int64)
+            # the individuals the requirement admits in the first role (WM.187)
+            self.admitted[et.label] = np.unique(agents)
         for round_number in range(10_000):
             # the bindings that can act this round, read before anything is produced
             ready = []
@@ -839,6 +845,18 @@ class _Individuals:
                 return
             self.settle()
         raise WorldError("the reachability analysis by individual did not settle")
+
+    def never_able(self) -> dict[str, tuple[str, ...]]:
+        """The individuals that can never perform each performable event type although its
+        requirement admits them in its first role (Jon's ruling WM.187), in table order: the
+        admitted individuals whose depth is -1 after the rounds."""
+        entities = self.definition.entity_labels
+        found: dict[str, tuple[str, ...]] = {}
+        for label, depth in self.event_depth.items():
+            admitted = self.admitted[label]
+            never = admitted[depth[admitted] < 0]
+            found[label] = tuple(entities[int(i)] for i in never)
+        return found
 
     def depth_summary(self) -> dict[str, Any]:
         """The depth by individual (WM.111): per performable event type, over the individuals
@@ -947,13 +965,18 @@ class _Individuals:
 
 def individual_analysis(
     definition: RuntimeDefinition, symbol_result: Reachability
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, tuple[str, ...]]]:
     """The analysis over every individual: the exceptions (the facts of an individual, or of
-    a pair of individuals, that can never hold although their kind can) and the depth by
-    individual (WM.111)."""
+    a pair of individuals, that can never hold although their kind can), the depth by
+    individual (WM.111), and the individuals that can never perform each event type although
+    its requirement admits them (WM.187)."""
     analysis = _Individuals(definition)
     analysis.run()
-    return _exceptions(definition, symbol_result, analysis), analysis.depth_summary()
+    return (
+        _exceptions(definition, symbol_result, analysis),
+        analysis.depth_summary(),
+        analysis.never_able(),
+    )
 
 
 def individual_exceptions(

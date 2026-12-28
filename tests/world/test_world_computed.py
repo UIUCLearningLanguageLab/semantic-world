@@ -69,6 +69,7 @@ from semantic_world.world.planning_graph import (
     DEPENDENCIES_FILE,
     FACT_KINDS,
     FLUENT_FACT,
+    NEVER_ABLE_FILE,
     NUMERIC_FACT,
     PAIR_FACT,
     REACHABILITY_FILE,
@@ -90,11 +91,13 @@ from semantic_world.world.roles import (
 from semantic_world.world.runtime import (
     Event,
     State,
+    able_table,
     apply,
     computed_literal_holds,
     derive,
     initial_state,
     legal_bindings,
+    place_able_table,
 )
 from semantic_world.world.streams import STREAM_NAMES, WorldStreams
 
@@ -1163,7 +1166,28 @@ def test_the_individual_level_adds_the_exceptions_and_changes_nothing_else(
         # a pair of individuals is written "A, B" (the guide, "reachability_individual.csv")
         for individual in str(row["individual"]).split(", "):
             assert individual in individuals, row
-    assert analyze(runtime, "individual").exceptions == reach.exceptions
+    again = analyze(runtime, "individual")
+    assert again.exceptions == reach.exceptions
+    # the individuals that can never perform an event type although its requirement admits
+    # them (Jon's ruling WM.187, the stage d8b follow-up): a file beside the exceptions, and a
+    # count in the statistics; each is an entity the able table admits as the agent, and the
+    # depth by individual counts it among the never
+    never_able = pl.read_csv(folder / "derived" / NEVER_ABLE_FILE)
+    assert never_able.columns == ["event_type", "individual"]
+    assert again.never_able == reach.never_able
+    assert set(reach.never_able) == set(_performable(runtime))
+    total = sum(len(found) for found in reach.never_able.values())
+    assert len(never_able) == total == by_individual.stats["reachability"]["never_able"]
+    by_event_type = reach.individual_depths["event_types"]
+    ables = able_table(runtime) | place_able_table(runtime)
+    for label, found in reach.never_able.items():
+        assert len(found) <= by_event_type[label]["never"]
+        for individual in found:
+            index = runtime.entity_labels.index(individual)
+            admitted = ables[label][index]
+            assert bool(np.asarray(admitted).any()), (label, individual)
+    at_symbol_level = analyze(runtime, "symbol")
+    assert at_symbol_level.never_able == {} and at_symbol_level.never_able_frame().is_empty()
     with pytest.raises(WorldError, match="symbol or individual"):
         analyze(runtime, "everything")
 

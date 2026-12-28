@@ -316,8 +316,10 @@ VACUOUS_EVENT_TYPE = "never_performable"
 """An ``able_now`` negative, or a causal statement, about an event type that no binding can
 ever perform."""
 VACUOUS_KINDS = (VACUOUS_FIXED_FLUENT, VACUOUS_PAIR, VACUOUS_EVENT_TYPE)
-VACUOUS_INDIVIDUAL_KINDS = (VACUOUS_FIXED_FLUENT, VACUOUS_PAIR)
-"""The kinds the rule by individual can find (Jon's ruling WM.183, stage d8b)."""
+VACUOUS_INDIVIDUAL_KINDS = (VACUOUS_FIXED_FLUENT, VACUOUS_PAIR, VACUOUS_EVENT_TYPE)
+"""The kinds the rule by individual can find (Jon's rulings WM.183, stage d8b, and WM.187, its
+follow-up: an ``able_now`` negative about an individual that can never perform the event
+type)."""
 SOME_PREFIX = "SOME."
 SOMEOF_PREFIX = "SOMEOF."
 """The prefix of the label of a ``SOMEOF`` literal in a causal statement (stage d8b, WM.80):
@@ -1418,6 +1420,7 @@ class Truth:
             k: set() for k in VACUOUS_INDIVIDUAL_KINDS
         }
         self._never_for_individual: dict[tuple[str, str], set[bool]] | None = None
+        self._never_able: dict[str, frozenset[str]] | None = None
         self.symmetric_pairs: frozenset[str] = frozenset(
             label for label in world.pair_fluents if world.symmetric(label)
         )
@@ -1798,21 +1801,41 @@ class Truth:
             self._never_for_individual = never
         return self._never_for_individual
 
+    @property
+    def never_able(self) -> dict[str, frozenset[str]]:
+        """With the analysis by individual: for each event type, the individuals its
+        requirement admits that can never perform it (Jon's ruling WM.187), as the analysis
+        records them. Empty at the symbol level."""
+        if self._never_able is None:
+            reachability = self.world.reachability
+            self._never_able = (
+                {label: frozenset(found) for label, found in reachability.never_able.items()}
+                if reachability.level == "individual"
+                else {}
+            )
+        return self._never_able
+
     def vacuous_by_individual(self, proposition: Proposition) -> str | None:
         """The rule by individual (Jon's ruling WM.183, stage d8b), where the world runs the
         analysis by individual: a state about a Boolean fluent is empty when its subject could
         never have had the other value (``VACUOUS_FIXED_FLUENT``), a change when its subject
         can never have both values, and a pair state or change when its pair can never hold
-        (``VACUOUS_PAIR``). An ``able_now`` negative stays judged by symbol, because the depth
-        by individual records how many individuals never can, not which (the note of the stage
-        d8 proposal). None at the symbol level."""
-        never = self.never_for_individual
-        if not never:
-            return None
+        (``VACUOUS_PAIR``); and, since the stage's follow-up (Jon's ruling WM.187), an
+        ``able_now`` negative when its subject can never perform the event type
+        (``VACUOUS_EVENT_TYPE``): "could not ... now" is said only where it could have been
+        otherwise for that individual. None at the symbol level."""
         predicate, level = proposition.predicate, proposition.level
-        if level not in (STATE, CHANGE) or not isinstance(proposition.subject, str):
+        if not isinstance(proposition.subject, str):
             return None
         subject = proposition.subject
+        if level == ABLE_NOW:
+            if proposition.polarity:
+                return None
+            never_able = self.never_able.get(predicate.label)
+            return VACUOUS_EVENT_TYPE if never_able and subject in never_able else None
+        never = self.never_for_individual
+        if not never or level not in (STATE, CHANGE):
+            return None
         if predicate.kind == PAIR_STATE:
             key = (predicate.label, f"{subject}, {predicate.patient}")
             return VACUOUS_PAIR if True in never.get(key, ()) else None
@@ -1856,7 +1879,7 @@ class Truth:
     def vacuous_report(self) -> dict[str, Any]:
         """The ``vacuous`` block of ``stats.yaml``: the setting, the distinct propositions left
         out as empty, by kind, and, with the analysis by individual, those among them that the
-        rule by individual found (``by_individual``, WM.183)."""
+        rule by individual found (``by_individual``, WM.183 and WM.187)."""
         report: dict[str, Any] = {
             "setting": self.vacuous_setting,
             "skipped": {kind: len(seen) for kind, seen in self._vacuous_seen.items()},

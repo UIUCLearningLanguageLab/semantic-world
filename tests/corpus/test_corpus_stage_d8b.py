@@ -76,6 +76,7 @@ from semantic_world.corpus.propositions import (
     STATE,
     STATE_KIND,
     THING,
+    VACUOUS_EVENT_TYPE,
     VACUOUS_FIXED_FLUENT,
     VACUOUS_INDIVIDUAL_KINDS,
     VACUOUS_PAIR,
@@ -92,7 +93,13 @@ from semantic_world.corpus.propositions import (
 )
 from semantic_world.corpus.readings import COUNT_READINGS, readings
 from semantic_world.corpus.realize import leaves
-from semantic_world.corpus.renderings import parse_propositional, proposition_of, propositional
+from semantic_world.corpus.renderings import (
+    RenderingError,
+    parse_propositional,
+    proposition_of,
+    propositional,
+    write,
+)
 from semantic_world.corpus.request import wordform_request
 from semantic_world.corpus.testsets import FRAME, NUMBER, SAYABLE_COUNTS, false_items
 
@@ -448,6 +455,31 @@ def test_the_one_partner_statements_are_what_the_profiles_guarantee(worlds, name
             )
 
 
+def test_a_count_over_a_pair_fluent_names_its_side_and_a_count_of_parts_none(cases) -> None:
+    """Jon's ruling WM.186 (the stage d8b follow-up): the propositional rendering of a count
+    over a pair fluent writes the argument's side, ``FIRST`` or ``SECOND``, and parses back to
+    the one-partner statement of that side; a rendering with no side, or with another word, is
+    refused, and so is a side on a count of a kind of part."""
+    case = cases("tiny")
+    world = case.world
+    pair = next(iter(case.facts().pair_prepositions))
+    for side, form in (("FIRST", PARTNERS), ("SECOND", BACKWARD_PARTNERS)):
+        text = f"NEC(ALL(THING(VAR.1), ATMOST(1, {pair}, VAR.1, {side})))"
+        formula = parse_propositional(text)
+        assert write(formula) == text
+        proposition = proposition_of(formula, world)
+        assert proposition.predicate == Predicate(PROFILE, pair, form=form, count=Count(AT_MOST, 1))
+    with pytest.raises(RenderingError, match="side"):
+        parse_propositional(f"NEC(ALL(THING(VAR.1), ATMOST(1, {pair}, VAR.1)))")
+    with pytest.raises(RenderingError, match="FIRST or SECOND"):
+        parse_propositional(f"NEC(ALL(THING(VAR.1), ATMOST(1, {pair}, VAR.1, THIRD)))")
+    part = world.count_labels[0].removeprefix(COUNT_MARK)
+    with pytest.raises(RenderingError, match="side"):
+        parse_propositional(f"NEC(ALL(THING(VAR.1), ATLEAST(2, {part}, VAR.1, FIRST)))")
+    text = f"NEC(ALL(THING(VAR.1), ATLEAST(2, {part}, VAR.1)))"
+    assert write(parse_propositional(text)) == text
+
+
 @pytest.mark.parametrize("name", STATEMENT_WORLDS)
 def test_counted_statements_in_the_six_clause_orders(worlds, name) -> None:
     """Every one-partner statement realizes in all six clause orders, with the adposition
@@ -480,6 +512,9 @@ def test_counted_statements_in_the_six_clause_orders(worlds, name) -> None:
             form = logical_form(plan, statement, {}, config.scalar_z, facts.truth.cuts)
             text = propositional(json.loads(json.dumps(form)))
             assert proposition_of(parse_propositional(text), case.world) == statement, text
+            # the side of the counted pair fluent is always written (Jon's ruling WM.186)
+            side = "SECOND" if statement.predicate.form == BACKWARD_PARTNERS else "FIRST"
+            assert f", {statement.predicate.label}, VAR.1, {side})" in text, text
             found = readings(sentence.tree, lexicon, config)
             assert found[0] == "profile" and not set(found) & set(COUNT_READINGS)
 
@@ -619,9 +654,10 @@ def test_the_rule_against_empty_statements_reads_the_analysis_by_individual(
     """Jon's ruling WM.183: where the world runs the reachability analysis by individual, a
     state about a Boolean fluent is empty when its subject could never have had the other
     value, a change when its subject can never have both values, and a pair state when its
-    pair can never hold; an ``able_now`` negative stays judged by symbol, because the depth by
-    individual records how many individuals never can, not which. The report counts what the
-    rule by individual found apart."""
+    pair can never hold; and, since the stage's follow-up (Jon's ruling WM.187), an
+    ``able_now`` negative when the analysis records its subject among the individuals that can
+    never perform the event type. The report counts what the rule by individual found
+    apart."""
     case = cases("tiny")
     world = case.world
     assert world.reachability.level == "individual"
@@ -636,7 +672,10 @@ def test_the_rule_against_empty_statements_reads_the_analysis_by_individual(
         {"fact": fluent, "individual": a, "value": False},
         {"fact": pair, "individual": f"{a}, {b}", "value": True},
     )
-    patched = dataclasses.replace(world.reachability, exceptions=exceptions)
+    event_type = facts.features["event_type1"][0]
+    patched = dataclasses.replace(
+        world.reachability, exceptions=exceptions, never_able={event_type: (a,)}
+    )
     monkeypatch.setattr(world, "reachability", patched)
     timed = {"scene": "SCENE.1", "time": "TIME.1"}
     state = Proposition(STATE, a, Predicate(STATE_KIND, fluent), True, **timed)
@@ -653,14 +692,18 @@ def test_the_rule_against_empty_statements_reads_the_analysis_by_individual(
     assert truth.vacuous(pair_change) == VACUOUS_PAIR
     other_way = Proposition(STATE, b, Predicate(PAIR_STATE, pair, patient=a), True, **timed)
     assert truth.vacuous(other_way) is None
-    event_type = facts.features["event_type1"][0]
     able = Proposition(ABLE_NOW, a, Predicate("event_type1", event_type), False, **timed)
-    assert truth.vacuous(able) is None
-    assert truth.empty(state) and truth.empty(pair_state) and not truth.empty(able)
+    assert truth.vacuous_by_symbol(able) is None  # some binding can perform it
+    assert truth.vacuous(able) == VACUOUS_EVENT_TYPE  # a never can (WM.187)
+    assert truth.vacuous(dataclasses.replace(able, subject=b)) is None
+    assert truth.vacuous(dataclasses.replace(able, polarity=True)) is None
+    assert truth.empty(state) and truth.empty(pair_state) and truth.empty(able)
+    assert not truth.empty(dataclasses.replace(able, subject=b))
     report = truth.vacuous_report()
     assert set(report["by_individual"]) == set(VACUOUS_INDIVIDUAL_KINDS)
     assert report["by_individual"][VACUOUS_FIXED_FLUENT] >= 1
     assert report["by_individual"][VACUOUS_PAIR] >= 1
+    assert report["by_individual"][VACUOUS_EVENT_TYPE] >= 1
     assert report["skipped"][VACUOUS_PAIR] >= report["by_individual"][VACUOUS_PAIR]
 
 

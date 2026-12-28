@@ -353,6 +353,7 @@ tiny:
       never_true: [PAIRFL.1, SOME.PAIRFL.1, SOMEOF.PAIRFL.1, SOME.PAIRFL.1.WITH.PROPERTY.1]
       never_false: [SOME.PAIRFL.3]
       individual_exceptions: 24
+      never_able: 0
     dependencies:
       rounds: 1
       event_types: 10
@@ -1058,6 +1059,7 @@ default:
         SOME.PAIRFL.3.WITH.PART.27]
       never_false: [SOME.PAIRFL.5]
       individual_exceptions: 2002
+      never_able: 5
     dependencies:
       rounds: 1
       event_types: 44
@@ -1166,9 +1168,9 @@ default:
     seed: 1
     world: 5f32085f7cc7
     documents: 10000
-    sentences: 99841
-    by_level: {class: 49383, instance: 6002, event: 28962, state: 3802, change: 9029, able_now: 2663}
-    tokens: 479399
+    sentences: 99840
+    by_level: {class: 49383, instance: 6003, event: 28965, state: 3802, change: 9030, able_now: 2657}
+    tokens: 479363
     scenes: 10080
     events: 83048
     lexemes:
@@ -1178,8 +1180,8 @@ default:
       without_word: {}
     test_sets:
       count: 60
-      pairs: 18465
-      items: 36930
+      pairs: 18477
+      items: 36954
       by_set:
         class_predicate: {pairs: 500, true_items_seen_share: 0.672}
         class_predicate_lawlike: {pairs: 389, true_items_seen_share: 0.652956}
@@ -1197,14 +1199,14 @@ default:
         event_predicate_blocked: {pairs: 500, true_items_seen_share: 0.84}
         event_predicate_impossible: {pairs: 500, true_items_seen_share: 0.894}
         event_subject_possible: {pairs: 500, true_items_seen_share: 0.88}
-        event_subject_blocked: {pairs: 500, true_items_seen_share: 0.878}
+        event_subject_blocked: {pairs: 500, true_items_seen_share: 0.876}
         event_subject_impossible: {pairs: 500, true_items_seen_share: 0.916}
-        event_role_possible: {pairs: 304, true_items_seen_share: 0.618421}
-        event_role_blocked: {pairs: 500, true_items_seen_share: 0.33}
+        event_role_possible: {pairs: 308, true_items_seen_share: 0.62013}
+        event_role_blocked: {pairs: 500, true_items_seen_share: 0.328}
         event_role_impossible: {pairs: 500, true_items_seen_share: 0.75}
-        event_object_possible: {pairs: 122, true_items_seen_share: 1.0}
-        event_object_blocked: {pairs: 380, true_items_seen_share: 1.0}
-        event_object_impossible: {pairs: 387, true_items_seen_share: 1.0}
+        event_object_possible: {pairs: 123, true_items_seen_share: 1.0}
+        event_object_blocked: {pairs: 385, true_items_seen_share: 1.0}
+        event_object_impossible: {pairs: 389, true_items_seen_share: 1.0}
         state_predicate_changed: {pairs: 500, true_items_seen_share: 0.0}
         state_predicate_unchanged: {pairs: 500, true_items_seen_share: 0.0}
         state_subject_changed: {pairs: 500, true_items_seen_share: 0.0}
@@ -1286,17 +1288,17 @@ default:
       skipped_not_told_apart: {participants: 0, places: 0}
     effect_statements: 78
     precondition_statements: 69
-    states: {events_with_result_share: 0.311753, result_sentences: 9029, numeric_state_sentences: 570,
+    states: {events_with_result_share: 0.311756, result_sentences: 9030, numeric_state_sentences: 570,
       numeric_change_sentences: 2658}
     pairs_places:
       pair_state_sentences: 648
-      pair_change_sentences: 880
-      location_sentences: 1329
-      move_sentences: 1879
+      pair_change_sentences: 881
+      location_sentences: 1330
+      move_sentences: 1880
       act_sentences: 626
       same_state_sentences: 93
-      blocked_place_sentences: 603
-      blocked_move_sentences: 431
+      blocked_place_sentences: 597
+      blocked_move_sentences: 425
       place_description_sentences: 212
       framed_pair_state_sentences: 42
       backward_pair_state_sentences: 36
@@ -1306,11 +1308,11 @@ default:
       acts: 1943
       pair_changes: 6081
       move_share: 0.068105
-      place_mentions: 4929
-      place_definite_not_distinguished_share: 0.010886
+      place_mentions: 4925
+      place_definite_not_distinguished_share: 0.010895
       prepositions: 13
       state_items_by_kind: {boolean: 1332, numeric: 512, pair: 195, location: 325, same: 588}
-      place_event_pairs: 1210
+      place_event_pairs: 1217
     class_places:
       documents_about_places: 764
       documents_about_pair_fluents: 64
@@ -1331,8 +1333,8 @@ default:
     cooccurrence:
       pairs: 741
       words:
-        entity: {thematic: 0.450731, taxonomic: 0.052108}
-        situational: {thematic: 0.39293, taxonomic: 0.121471}
+        entity: {thematic: 0.450709, taxonomic: 0.052106}
+        situational: {thematic: 0.392995, taxonomic: 0.121561}
         encyclopedic_category: {thematic: -0.15053, taxonomic: 0.449734}
         encyclopedic_feature: {thematic: 0.089098, taxonomic: 0.181597}
       check:
@@ -1342,19 +1344,19 @@ default:
         referents:
           thematic_situational_above_encyclopedic: {pearson: true, spearman: true}
           taxonomic_situational_below_encyclopedic: {pearson: true, spearman: true}
-    ambiguity: {ambiguous: 5549, share: 0.055578}
+    ambiguity: {ambiguous: 5543, share: 0.055519}
     changed_items_share: {state_predicate_changed: 0.527, state_subject_changed: 0.518, state_role_changed: 0.5,
       state_object_changed: 0.616246, state_frame_changed: 0.5}
-    wrote_line: 10000 documents, 99841 sentences, 479399 tokens, 10080 scenes, 60 test sets with 18465
+    wrote_line: 10000 documents, 99840 sentences, 479363 tokens, 10080 scenes, 60 test sets with 18477
       pairs
-    wrote_code: '`10000 documents, 99841 sentences, 479399 tokens, 10080 scenes, 60 test sets with 18465
+    wrote_code: '`10000 documents, 99840 sentences, 479363 tokens, 10080 scenes, 60 test sets with 18477
       pairs`'
     quick_start_block: '
 
       ```
 
-      wrote runs/corpus/default_seed1: 10000 documents, 99841 sentences, 479399 tokens, 10080 scenes,
-      60 test sets with 18465 pairs
+      wrote runs/corpus/default_seed1: 10000 documents, 99840 sentences, 479363 tokens, 10080 scenes,
+      60 test sets with 18477 pairs
 
       ```
 
@@ -2648,4 +2650,4 @@ baselines:
       rule_set_code: '`a0bd47214ec4...`'}
   corpus_settings_off:
     tiny: {documents_sha256: 57ead51107abbfa6fbba0d9025830c197063c26eb745ffb391185a5db046c203}
-    default: {documents_sha256: 731da8aaa1c12ddfa83dfd41e624ebab2da84cbcfc1456e0e78c2dfdf093579a}
+    default: {documents_sha256: 5b4b018cabc18e62aefd21f8a9917ca9b437162e7b29046331b8def11ae4b629}
