@@ -27,6 +27,7 @@ from semantic_world.corpus.propositions import (
     CAN,
     CLASS,
     COMPARATIVE,
+    COMPUTED_STATE,
     EVENT,
     FEATURE_KINDS,
     INSTANCE,
@@ -109,6 +110,10 @@ ALL_SETS = (
     "state_object_unchanged",
     "state_frame_changed",
     "state_frame_unchanged",
+    "state_paraphrase_changed",
+    "state_paraphrase_unchanged",
+    "state_paraphrase_unseen_changed",
+    "state_paraphrase_unseen_unchanged",
     "state_comparison_role",
     "able_now_predicate_blocked",
     "able_now_predicate_impossible",
@@ -159,6 +164,15 @@ UNFILLED_IN_DEFAULT = (
     # that is not symmetric: 46 pairs in the shipped run of 10,000 documents
     "state_frame_changed",
     "state_frame_unchanged",
+    # the paraphrase sets (stage d9a, WM.189) need a framed pair state stated in a document,
+    # rarer still: none in the shipped default run of 10,000 documents
+    "state_paraphrase_changed",
+    "state_paraphrase_unchanged",
+    # the unseen paraphrase sets (the stage d9a follow-up, WM.192) need a pair state on such a
+    # pair fluent that holds at the scene's final time point and that the document did not
+    # state: 36 pairs in the shipped default run of 10,000 documents
+    "state_paraphrase_unseen_changed",
+    "state_paraphrase_unseen_unchanged",
     # a law-like false item of a one-partner statement (stage d8b, WM.90) needs another
     # count that every observed pair set meets, such as exactly one partner wherever the
     # profile allows at most one: none in the shipped default run
@@ -471,7 +485,7 @@ def test_true_items_are_true_and_false_items_differ_by_one_change(cases, runs, n
             # for a pair between entities or SAME, another place the document mentioned for a
             # location or a place event; the kind of the second argument is kept
             assert changed == {"predicate"}
-            assert a.predicate.kind in (PAIR_STATE, PLACE_EVENT)
+            assert a.predicate.kind in (PAIR_STATE, PLACE_EVENT, COMPUTED_STATE)
             assert dataclasses.replace(b.predicate, patient=a.predicate.patient) == a.predicate
             assert b.predicate.patient != a.predicate.patient
             referents = documents[true.input["document"]]["referents"].values()
@@ -479,14 +493,18 @@ def test_true_items_are_true_and_false_items_differ_by_one_change(cases, runs, n
             world = corpus.planner.world
             assert world.is_place(b.predicate.patient) == world.is_place(a.predicate.patient)
         else:
+            # the role, frame, and (stage d9a) paraphrase changes: the arguments exchanged
             assert changed == {"subject", "predicate"}
-            assert a.predicate.kind in (VERB, COMPARATIVE, PAIR_STATE)
+            assert a.predicate.kind in (VERB, COMPARATIVE, PAIR_STATE, COMPUTED_STATE)
             assert (b.subject, b.predicate.patient) == (a.predicate.patient, a.subject)
             assert b.predicate.label == a.predicate.label
             if a.predicate.kind == PAIR_STATE:
                 # a pair fluent between entities that is not symmetric (stage c4c)
                 world = corpus.planner.world
                 assert not world.pair_fluent_info[a.predicate.label].symmetric
+            elif a.predicate.kind == COMPUTED_STATE:
+                # a computed fact between entities that is not symmetric (stage d9a)
+                assert not corpus.planner.world.symmetric(a.predicate.label)
     assert sum(made.values()) > 150, made
     if name == "default":
         rare = EMPTY_IN_DEFAULT + UNFILLED_IN_DEFAULT
@@ -525,6 +543,10 @@ def shape(value, key: str = ""):
         return "word"
     if value.startswith("SCENE."):
         return re.sub(r"\d+", "#", value)
+    if value.startswith(("PARTNERS.", "VIA.", "VIAOF.")):
+        # a computed fact's label names its form and its relation (stage d9a), which are its
+        # content, as a pole's side is: every computed fact is written alike
+        return "COMPUTED.PAIRFL.#"
     return re.sub(r"\.(HIGH|LOW)$", "", re.sub(r"\d+(\.\d+)*", "#", value))
 
 
@@ -1015,6 +1037,16 @@ def test_seen_says_whether_a_training_document_states_the_item(runs, name) -> No
             assert true.meta["seen"] is in_main_clause
         elif in_main_clause:
             assert true.meta["seen"] is True
+        if test_set.change == "paraphrase":
+            # a paraphrase item (stage d9a, WM.189) restates a sentence of its document in the
+            # other frame, so its true item is always seen; it is counted apart
+            assert true.meta["seen"] is True
+            continue
+        if test_set.change == "paraphrase_unseen":
+            # an unseen paraphrase item (the stage d9a follow-up, WM.192) states a pair that
+            # its document did not state, in either frame, so its true item is never seen
+            assert true.meta["seen"] is False
+            continue
         seen[(test_set.level, true.meta["seen"])] += 1
     for test_set in corpus.test_sets:
         stats = test_set.stats(corpus.planner.world)
@@ -1035,6 +1067,7 @@ def test_seen_says_whether_a_training_document_states_the_item(runs, name) -> No
             assert seen[(level, False)] > 0, seen
     assert seen[(EVENT, True)] > 0
     # a state or able_now item is about the scene's final time point, which no document states
+    # (the paraphrase items, which restate a document's sentence, are left out above)
     for level in (STATE, ABLE_NOW):
         assert seen[(level, True)] == 0 and seen[(level, False)] > 0, seen
     if name in ("tiny", "default"):

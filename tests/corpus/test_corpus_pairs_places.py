@@ -1127,8 +1127,11 @@ def test_places_are_described(cases, runs, name) -> None:
     predicate's feature is no modifier of the subject; and none with the rate at 0."""
     case = cases(name)
     # the default world describes a place in about 2 of 100 documents at the default rate:
-    # its long run, with every mentioned place described, so that both kinds are seen
+    # its long run, with every mentioned place described, so that both kinds are seen; the
+    # neighbor statements of stage d9a, which test_corpus_stage_d9a.py tests, are off here, so
+    # that the descriptions of stage c4c are drawn as they were
     settings = LONG_SETTINGS if name == "default" else MANY
+    settings = {**settings, "propositions": {"neighbor_statements": False}}
     corpus = runs(name, LONG_RUN if name == "default" else None, **settings)
     oracle = case.oracle(**settings)
     world = case.world
@@ -1140,9 +1143,16 @@ def test_places_are_described(cases, runs, name) -> None:
             proposition = sentence.proposition
             assert proposition.level == INSTANCE and world.is_place(proposition.subject)
             kind, label = proposition.predicate.kind, proposition.predicate.label
-            assert kind in (IS, HAS, MEMBER, COMPARISON)
+            # since stage d9a a place is also described as a neighbor of another place
+            assert kind in (IS, HAS, MEMBER, COMPARISON, "place_relation")
             assert label.startswith(
-                ("PLACEPROPERTY.", "PLACEPART.", "PLACECATEGORY.", "PLACESCALARDIM.")
+                (
+                    "PLACEPROPERTY.",
+                    "PLACEPART.",
+                    "PLACECATEGORY.",
+                    "PLACESCALARDIM.",
+                    "PLACERELATION.",
+                )
             )
             assert oracle.truth(sentence.logical_form) is True
             assert corpus.planner.truth.is_true(proposition)
@@ -1169,10 +1179,14 @@ def test_places_are_compared(cases, runs, name) -> None:
     ``documents.comparative_rate``, by a comparison of the two places on a place scalar
     (``WORLD_PHASE_C.md``, "Comparative descriptions"): the new place is the subject, the other
     was mentioned before, both are places, the comparative is true by the oracle, and none is
-    made with the rate at 0."""
+    made with the rate at 0. The rate is 1 here, so that every second place introduced is
+    compared when a comparison is possible, whatever the other draws of the documents, and the
+    tiny run has 300 documents, since the tiny world's scenes mention a second place in about
+    one document in nine at these settings (14 comparisons in 300 documents at stage d9a)."""
     case = cases(name)
-    corpus = runs(name, **MANY)
-    oracle = case.oracle(**MANY)
+    settings = {**MANY, "documents": {**MANY["documents"], "comparative_rate": 1.0}}
+    corpus = runs(name, 300 if name == "tiny" else None, **settings)
+    oracle = case.oracle(**settings)
     world = case.world
     found = 0
     for document in corpus.documents:
@@ -1300,11 +1314,12 @@ def test_the_test_sets_hold_pair_location_same_and_place_event_items(cases, runs
                     assert world.is_location_fluent(world.pair_fluent_of(other)) == (
                         kind == "location"
                     )
-                elif test_set.change in ("role", "frame"):
+                elif test_set.change in ("role", "frame", "paraphrase", "paraphrase_unseen"):
                     assert kind == "pair" and not world.pair_fluent_info[label].symmetric
                     assert (b.subject, b.predicate.patient) == (a.predicate.patient, a.subject)
-                    if test_set.change == "frame":
-                        # the backward word with the forward fact's arguments (stage d8b)
+                    if test_set.change in ("frame", "paraphrase_unseen"):
+                        # the backward word with the forward fact's arguments (stage d8b, and
+                        # the unseen paraphrase items of the stage d9a follow-up)
                         assert true.meta["frame"] == false.meta["frame"] == "backward"
                 elif test_set.change == "object":
                     assert b.subject == a.subject and b.predicate.label == label

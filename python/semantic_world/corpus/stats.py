@@ -79,6 +79,7 @@ import polars as pl
 
 from semantic_world.corpus.config import DOCUMENT_TYPES
 from semantic_world.corpus.grammar import BACKWARD, INSTANCE_NP
+from semantic_world.corpus.histories import time_index
 from semantic_world.corpus.planner import (
     BLOCKED,
     CAUSAL,
@@ -100,11 +101,13 @@ from semantic_world.corpus.planner import (
 from semantic_world.corpus.propositions import (
     ABLE_NOW,
     ALL_PROFILE_FORMS,
+    BLOCKING_REASONS,
     CAN,
     CHANGE,
     CLASS,
     COMPARATIVE,
     COMPARISON,
+    COMPUTED_STATE,
     EFFECT,
     EVENT,
     HAS,
@@ -116,6 +119,7 @@ from semantic_world.corpus.propositions import (
     NEC_QUANTIFIERS,
     PAIR_STATE,
     PLACE_EVENT,
+    PLACE_RELATION,
     PRECONDITION,
     PROGRESSIVE,
     PROJECTION,
@@ -485,6 +489,38 @@ def _states(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
     blocked_moves = sum(
         world.place_event_kind(s.proposition.predicate.label) == "move" for s in blocked_place
     )
+    # stage d9a: the computed states and changes, the descriptions of places as neighbors, the
+    # result sentences about pair changes by the cause the history records (the event's own
+    # effect, a carried change, or an automatic ending of a scope or a link), and the blocked
+    # moves by the precondition literals that fail (adjacency, a carrier, a link, the compiled
+    # move literal, a profile's literal, another pair literal, or a fluent)
+    truth = planner.truth
+    computed = [s for s in sentences if s.proposition.predicate.kind == COMPUTED_STATE]
+    neighbors = sum(s.proposition.predicate.kind == PLACE_RELATION for s in sentences)
+    causes: Counter[str] = Counter()
+    for s in sentences:
+        p = s.proposition
+        if s.section != RESULT or p.level != CHANGE or p.predicate.kind != PAIR_STATE:
+            continue
+        assert isinstance(p.subject, str) and isinstance(p.predicate.patient, str)
+        assert p.scene is not None and p.time is not None
+        cause = truth.pair_change_cause(
+            p.scene, time_index(p.time), p.predicate.label, p.subject, p.predicate.patient
+        )
+        causes[cause or "unrecorded"] += 1
+    reasons: Counter[str] = Counter()
+    blocked_move_negatives = 0
+    for s in blocked_place:
+        p = s.proposition
+        if world.place_event_kind(p.predicate.label) != "move" or p.polarity:
+            continue
+        assert isinstance(p.subject, str) and isinstance(p.predicate.patient, str)
+        assert p.scene is not None and p.time is not None
+        blocked_move_negatives += 1
+        for reason in truth.blocking_reasons(
+            p.scene, time_index(p.time), p.predicate.label, p.subject, p.predicate.patient
+        ):
+            reasons[reason] += 1
     return {
         "initial_state_sentences": sections[INITIAL_STATE],
         "result_sentences": sections[RESULT],
@@ -511,6 +547,14 @@ def _states(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
         "backward_pair_state_sentences": sum(s.frame == BACKWARD for s in pairs),
         "framed_pair_state_sentences": sum(s.frame is not None for s in pairs),
         "frames": {key: planner.frames[key] for key in sorted(planner.frames)},
+        "computed_state_sentences": sum(s.proposition.level == STATE for s in computed),
+        "computed_change_sentences": sum(s.proposition.level == CHANGE for s in computed),
+        "neighbor_sentences": neighbors,
+        "result_pair_changes_by_cause": {
+            cause: causes[cause] for cause in ("own", "carried", "scope", "link", "unrecorded")
+        },
+        "blocked_move_negative_sentences": blocked_move_negatives,
+        "blocked_moves_by_reason": {reason: reasons[reason] for reason in BLOCKING_REASONS},
     }
 
 

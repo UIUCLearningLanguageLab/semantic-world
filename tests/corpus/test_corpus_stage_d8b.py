@@ -188,11 +188,14 @@ def test_a_sentence_about_a_pair_fluent_with_a_backward_word_notes_its_frame(
     pair's second argument in the subject and the first after the backward word, and its
     logical form is the forward fact, true by the independent oracle. At the instance level the
     frame follows the topic, then the order of first mention; only where neither decides is it
-    drawn. The statistics count how the frames were chosen."""
+    drawn. The statistics count how the frames were chosen. The default world states a framed
+    pair state in about 1 document in 90 (114 in the shipped run of 10,000 documents at stage
+    d9a), so its run is the long one."""
     case = cases(name)
-    corpus = runs(name, **MANY)
+    settings = LONG_SETTINGS if name == "default" else MANY
+    corpus = runs(name, LONG_RUN if name == "default" else None, **settings)
     planner, facts, world = corpus.planner, corpus.planner.facts, case.world
-    oracle = case.oracle(**MANY)
+    oracle = case.oracle(**settings)
     scenes = scenes_json(corpus)
     seen: Counter = Counter()
     for document in corpus.documents:
@@ -280,9 +283,11 @@ def test_backward_sentences_in_the_six_clause_orders(cases, runs, name) -> None:
     """Every backward sentence of a run, at the instance level and at the class level, realizes
     with the backward word in all six clause orders with the adposition before and after its
     noun phrase, and ``interpret(tree)`` recovers its plan, backward frame included, and its
-    proposition; a class-level statement's rendering parses back."""
+    proposition; a class-level statement's rendering parses back. The default world's run is
+    the long one, since it states a backward sentence in about 1 document in 180."""
     case = cases(name)
-    corpus = runs(name, **MANY)
+    settings = LONG_SETTINGS if name == "default" else MANY
+    corpus = runs(name, LONG_RUN if name == "default" else None, **settings)
     config = corpus.config
     plans = {}
     for document in corpus.documents:

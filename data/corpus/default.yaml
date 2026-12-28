@@ -38,6 +38,7 @@ documents:
   blocked_rate: 0.1              # the probability that an event sentence is followed by a sentence saying what a participant could not (or could) do at that time point
   comparative_rate: 0.1          # the probability that an event sentence of a two-place event is followed by a comparative description of its two participants ("the owl is bigger than the mouse"), on a scalar where their values differ, or on a numeric fluent at the event's time point ("the owl was hungrier than the mouse"); since stage c4c also the probability that a sentence that introduces a second place of the scene is followed by a comparison of the two places on a place scalar
   place_description_rate: 0.1    # the probability that an event sentence that mentions a place is followed by a description of the place by its static place features ("the place is dry"; stage c4c, WM.73)
+  carried_result_rate: 0         # the probability that the sentence reporting a move whose record holds a carried change or an automatic ending is followed by a result stating one of those, in place of the ordinary result draw (the stage d9a follow-up, WM.191); 0: they are stated only when the ordinary draw lands on them
   comparison_partners: siblings  # which categories a category document compares its topic with: its siblings with a word (siblings), as many thematic partners, the other categories of its level most related to the topic (thematic), or both
 
 propositions:
@@ -46,6 +47,9 @@ propositions:
   causal_statement_rate: 0.5     # share of sentences of a feature document about an event type or a fluent that are causal statements
   rule_statements: {max_literals: null, places: true}   # a number skips the rule terms with more literals; null: no cap; places: the rules of the determined place features stated with the generic noun for places (stage d8a, WM.78)
   vacuous: skip                  # skip | state: whether a sentence or a test item whose truth follows from the world's reachability analysis alone is left out (stage d8a, WM.92)
+  computed_states: true          # the states and changes of the computed facts with a preposition ("the owl was next to the desert", "the owl became below the cliff"; stage d9a); false: the corpus says nothing about them
+  neighbor_statements: true      # a place described as a neighbor of another place of the scene ("the desert was next to the meadow"; stage d9a); false: the descriptions of places are those of stage c4c
+  computed_state_weight: 1       # the weight of each computed fact in the initial-state and result draws, relative to a fluent's weight of 1 (the stage d9a follow-up, WM.197); 1: each computed fact is one candidate beside each fluent, pole, and pair fluent; 0: no computed state or change is drawn
   restriction_rate: 0.1          # the probability that a class-level subject takes a restriction ("red penguins")
   events: {tense: past}          # the tense of every event (past or present)
 
@@ -107,5 +111,5 @@ renderings:
 
 test_sets:
   size: 500                      # true items per set; each gets one matched false item
-  changes: [predicate, subject, quantifier, polarity, event, role, condition, object, form, frame, number]   # polarity and event apply to the causal sets, condition to the conditional effect statements, object (stage c4c, WM.56) to the pair, location, and SAME items of the state sets and to the event items of place event types, form (stage c5b) to the profile sets, frame (stage d8b, WM.80) to the pair states on a pair fluent with a backward word, and number (stage d8b, WM.90) to the one-partner profile statements
+  changes: [predicate, subject, quantifier, polarity, event, role, condition, object, form, frame, number, paraphrase, paraphrase_unseen]   # polarity and event apply to the causal sets, condition to the conditional effect statements, object (stage c4c, WM.56) to the pair, location, SAME, and computed items of the state sets and to the event items of place event types, form (stage c5b) to the profile sets, frame (stage d8b, WM.80) to the pair states on a pair fluent with a backward word, number (stage d8b, WM.90) to the one-partner profile statements, and paraphrase (stage d9a, WM.189) to the pair states a document stated on a pair fluent with a backward word, restated in the other frame, and paraphrase_unseen (the stage d9a follow-up, WM.192) to the pair states on a pair fluent with a backward word that hold at the scene's final time point and that the document did not state, said in the backward frame
   seen: {descriptions: true}     # whether a description counts as stated, for the seen mark

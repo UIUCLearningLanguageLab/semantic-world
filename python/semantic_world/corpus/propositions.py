@@ -153,6 +153,7 @@ from typing import Any
 import numpy as np
 
 from semantic_world.corpus.config import VACUOUS, Config
+from semantic_world.corpus.errors import CorpusError
 from semantic_world.corpus.histories import (
     SceneEvent,
     event_of,
@@ -180,6 +181,14 @@ from semantic_world.corpus.world import (
     World,
 )
 from semantic_world.taxonomy.rules import CONE_ENUMERATION_LIMIT
+from semantic_world.world.computed import (
+    CHAIN_PREFIX,
+    PARTNER_RELATED_TO,
+    PARTNERS_PREFIX,
+    PARTNERS_RELATED,
+    VIA_PREFIX,
+    VIAOF_PREFIX,
+)
 from semantic_world.world.errors import WorldError
 from semantic_world.world.history import History, replay
 from semantic_world.world.runtime import (
@@ -193,6 +202,8 @@ from semantic_world.world.runtime import (
     greater,
     legal,
     legal_bindings,
+    precondition_literal_values,
+    relation_matrix,
 )
 from semantic_world.world.sorts import PLACE_SORT
 
@@ -272,6 +283,19 @@ level"): a pair state between two entities, or from an entity to a place, at a t
 scene, with the pair fluent as its ``label`` and the second argument as its ``patient``, as the
 timed comparative carries its patient: ``HOLDS(SCENE.8, TIME.2, PAST, PAIRFL.2(REF.1, REF.2))``;
 with ``become`` a change, ``BECOME(SCENE.8, TIME.2, PAST, NOT PAIRFL.5(REF.1, REF.3))``."""
+COMPUTED_STATE = "computed_state"
+"""The kind of a computed fact's predicate (stage d9a, ``docs/specs/WORLD_PHASE_D.md``, "Instance
+level"): a state or a change of a computed fact with a preposition, of form 1 or 3
+(``PARTNERS.PAIRFL.k.R``, ``VIA.PAIRFL.k.R``, ``VIAOF.PAIRFL.k.R``), from an entity to an entity
+or a place, at a time point of a scene, judged from the replayed state as a pair state is:
+``HOLDS(SCENE.8, TIME.2, PAST, VIA.PAIRFL.5.PLACERELATION.ADJACENT(REF.1, REF.3))``, "the owl
+was next to the desert"; with ``become`` a change. ``SAME`` stays a ``pair_state`` (stage c4c),
+and the chain facts (form 4) wait for stage d11."""
+PLACE_RELATION = "place_relation"
+"""The kind of the adjacency relation's predicate (stage d9a): a static relation between two
+places, ``PLACERELATION.ADJACENT(PLACE.1.2, PLACE.2.1)``, "the desert was next to the meadow",
+at the instance level with a place as its subject and another place as its patient. The class
+level ("most deserts are next to meadows") waits for stage d9b."""
 PLACE_EVENT = "place_event_type"
 """The kind of a place event type's predicate (stage c4b): an event of a move or an act at a
 place, a transitive verb whose patient is a place, ``EVENT(SCENE.8.EVENTINSTANCE.4, PAST,
@@ -349,7 +373,19 @@ KINDS = (
     PAIR_STATE,
     PLACE_EVENT,
     PROFILE,
+    COMPUTED_STATE,
+    PLACE_RELATION,
 )
+PREPOSITIONAL_STATE_KINDS = (PAIR_STATE, COMPUTED_STATE)
+BLOCKING_REASONS = ("adjacency", "carrier", "move", "profile", "pair", "fluent")
+"""What can block a move (stage d9a, :meth:`Truth.blocking_reasons`), by the origin of the
+failing precondition literal: a move's literal to a neighbor or up or down, the carry literal,
+the compiled move literal, a profile's or the acyclic literal, another pair literal, or a literal
+on a fluent. A link's or a scope's literal is not among them (the stage d9a follow-up, WM.198):
+the links compile their literals onto the adds of pair fluents between entities, and a move adds
+a location, so no move carries one."""
+"""The kinds of a prepositional predicate about a time point (stage d9a): a pair state and a
+computed state, which the planner, the test sets, and the grammar treat alike."""
 FEATURE_KINDS = (IS, HAS, CAN)
 """The kinds whose predicate is a feature of the world's feature table: a PROPERTY feature, a
 PART feature, or a one-place event type (the capacity to be its agent)."""
@@ -458,6 +494,22 @@ def is_some_label(label: str) -> bool:
 def is_someof_label(label: str) -> bool:
     """Whether a label is a ``SOMEOF`` literal's (``SOMEOF.PAIRFL.2``, stage d8b)."""
     return label.startswith(SOMEOF_PREFIX)
+
+
+COMPUTED_PAIR_PREFIXES = (PARTNERS_PREFIX, VIA_PREFIX, VIAOF_PREFIX, CHAIN_PREFIX)
+PLACE_RELATION_PREFIX = "PLACERELATION."
+
+
+def is_computed_pair_label(label: str) -> bool:
+    """Whether a label is a two-argument computed fact's other than ``SAME`` (stage d9a):
+    ``PARTNERS.PAIRFL.k.R``, ``VIA.PAIRFL.k.R``, ``VIAOF.PAIRFL.k.R``, or ``CHAIN.PAIRFL.k``, the
+    concepts of the computed prepositions."""
+    return label.startswith(COMPUTED_PAIR_PREFIXES)
+
+
+def is_place_relation_label(label: str) -> bool:
+    """Whether a label is the adjacency relation's (``PLACERELATION.ADJACENT``, stage d9a)."""
+    return label.startswith(PLACE_RELATION_PREFIX)
 
 
 def is_pair_literal_label(label: str) -> bool:
@@ -1761,7 +1813,8 @@ class Truth:
             ):
                 return VACUOUS_EVENT_TYPE
             return None
-        if predicate.kind == PAIR_STATE:
+        if predicate.kind in PREPOSITIONAL_STATE_KINDS:
+            # a pair state, or (stage d9a) a computed state, about a fact that can never hold
             label = predicate.label
             if label in reachability and not reachability.can_true(label):
                 return VACUOUS_PAIR
@@ -1836,7 +1889,7 @@ class Truth:
         never = self.never_for_individual
         if not never or level not in (STATE, CHANGE):
             return None
-        if predicate.kind == PAIR_STATE:
+        if predicate.kind in PREPOSITIONAL_STATE_KINDS:
             key = (predicate.label, f"{subject}, {predicate.patient}")
             return VACUOUS_PAIR if True in never.get(key, ()) else None
         if predicate.kind == STATE_KIND and not predicate.numeric:
@@ -2024,6 +2077,21 @@ class Truth:
                 return f"unknown pair fluent {label!r}: a pair fluent, or SAME on a functional one"
             if predicate.patient is None:
                 return "a pair state has a patient: the second argument of the pair"
+        elif kind == COMPUTED_STATE:
+            # a computed state (stage d9a): a two-argument computed fact other than SAME, of
+            # form 1 or 3, with the second argument as its patient; the chain facts wait
+            if not world.is_computed_pair(label):
+                return (
+                    f"unknown computed fact {label!r}: a computed state is about a fact of form "
+                    "1 or 3 (PARTNERS, VIA, or VIAOF) with two arguments"
+                )
+            if predicate.patient is None:
+                return "a computed state has a patient: the second argument of the fact"
+        elif kind == PLACE_RELATION:
+            if label != world.place_relation:
+                return f"{label!r} is not the adjacency relation between places"
+            if predicate.patient is None:
+                return "a place relation has a patient: the other place"
         elif kind == PLACE_EVENT:
             if not world.is_place_event_type(label):
                 return f"unknown place event type {label!r}"
@@ -2113,12 +2181,12 @@ class Truth:
             return "only a predicate about a numeric fluent has a direction"
         if (kind == PROFILE) != (predicate.form is not None):
             return "a profile statement, and only one, has a form"
-        if (kind in (VERB, COMPARATIVE, PAIR_STATE, PLACE_EVENT)) != (
-            predicate.patient is not None
-        ):
+        if (
+            kind in (VERB, COMPARATIVE, PAIR_STATE, PLACE_EVENT, COMPUTED_STATE, PLACE_RELATION)
+        ) != (predicate.patient is not None):
             return (
-                "a two-place event type, a comparative, a pair state, or a place event type, "
-                "and only one, has a patient"
+                "a two-place event type, a comparative, a pair state, a computed state, a place "
+                "relation, or a place event type, and only one, has a patient"
             )
         if kind != COMPARISON and predicate.comparison is not None:
             return "only a comparison (a scalar pole) has a comparison class"
@@ -2463,15 +2531,28 @@ class Truth:
         problem = self._predicate_problem(predicate)
         if problem:
             return _invalid(problem)
-        if predicate.kind not in (IS, HAS, MEMBER, COMPARISON, COMPARATIVE):
-            return _invalid("a place has features, categories, and scalars, and nothing else")
+        if predicate.kind not in (IS, HAS, MEMBER, COMPARISON, COMPARATIVE, PLACE_RELATION):
+            return _invalid(
+                "a place has features, categories, scalars, and neighbors, and nothing else"
+            )
         if not self._about_a_place(predicate):
             return _invalid(f"{predicate.label} is said of an entity, and {subject} is a place")
         index = world.place_index[subject]
         kind, label = predicate.kind, predicate.label
         path = world.place_path(subject)
         grounding: dict[str, Any]
-        if kind in (IS, HAS):
+        if kind == PLACE_RELATION:
+            # a neighbor (stage d9a): the adjacency relation between two places of the world,
+            # from the places' coordinates and the world's distance, as the runtime reads it
+            patient = predicate.patient
+            if not isinstance(patient, str) or not world.is_place(patient):
+                return _invalid(f"{patient!r} is not a place: a place is next to a place")
+            if patient == subject:
+                return _invalid("a place is never next to itself")
+            other = world.place_index[patient]
+            value = bool(relation_matrix(world.definition, label)[index, other])
+            grounding = {"value": int(value), "test": DEFINITION}
+        elif kind in (IS, HAS):
             value = bool(world.place_column(label)[index])
             grounding = {"value": int(value), "test": VALUE}
         elif kind == MEMBER:
@@ -2679,6 +2760,13 @@ class Truth:
         }
         felicitous = true and self.statable(proposition)
         return Evaluation(True, true, felicitous, grounding)
+
+    def can_ever_hold(self, label: str) -> bool:
+        """Whether a fact of a pair symbol, a pair fluent or a computed fact, can ever be true
+        by the reachability analysis (stage d9a): true for a symbol the analysis does not
+        cover."""
+        reachability = self.world.reachability
+        return label not in reachability or reachability.can_true(label)
 
     def can_hold(self, pair_fluent: str) -> bool:
         """Whether a pair of a pair fluent can ever hold, by the world's reachability analysis
@@ -3080,8 +3168,9 @@ class Truth:
                 state=self.states_of(scene)[time - 1],
                 threshold=self.cut(predicate.label),
             )
-        if predicate.kind == PAIR_STATE:
-            # a pair state (stage c4c): the pair, or SAME, from the entity to the patient
+        if predicate.kind in PREPOSITIONAL_STATE_KINDS:
+            # a pair state (stage c4c): the pair, or SAME, from the entity to the patient; or
+            # (stage d9a) a computed state
             assert isinstance(predicate.patient, str)
             return self.pair_holds_at(scene, time, predicate.label, entity, predicate.patient)
         return self.fluent_value(scene, time, entity, predicate.label)
@@ -3156,13 +3245,146 @@ class Truth:
         """Whether a pair state's label holds between two arguments at ``TIME.<time>`` (stage
         c4c): the pair of a pair fluent (:meth:`pair_value`), or ``SAME`` on a functional pair
         fluent, true when the two entities have the same partner (the same place, on a location
-        fluent), from the replayed pairs."""
+        fluent), from the replayed pairs; or (stage d9a) a computed fact of form 1 or 3
+        (:meth:`computed_holds_at`)."""
+        if self.world.is_computed_pair(label):
+            return self.computed_holds_at(scene, time, label, first, second)
         fluent = self.world.is_same_literal(label)
         if fluent is None:
             return self.pair_value(scene, time, label, first, second)
         matrix = self.states_of(scene)[time - 1].pairs[self.world.definition.pair_index(fluent)]
         rows = self.instance_index
         return bool((matrix[rows[first]] & matrix[rows[second]]).any())
+
+    def computed_holds_at(self, scene: str, time: int, label: str, first: str, second: str) -> bool:
+        """Whether a computed fact of form 1 or 3 holds between two arguments at ``TIME.<time>``
+        (stage d9a), evaluated over the replayed pairs as the runtime evaluates a computed
+        literal (``computed_literal_holds``): ``VIA.PAIRFL.k.R(x, y)`` when some partner in the
+        row of ``x`` on the pair fluent stands in ``R`` to ``y`` (``VIAOF``: in its column);
+        ``PARTNERS.PAIRFL.k.R(x, y)`` when some partner of ``x`` stands in ``R`` to some partner
+        of ``y``, both read forward. ``R`` is a static relation of the world: ``LOWER`` or
+        ``HIGHER`` on a scalar, or the adjacency between places."""
+        definition = self.world.definition
+        if not self.world.is_computed_pair(label):
+            raise CorpusError(
+                f"unknown computed fact {label!r}: a computed state is about a fact of form 1 "
+                "or 3 (PARTNERS, VIA, or VIAOF) with two arguments, said of an entity"
+            )
+        fact = definition.computed_fact(label)
+        assert fact.relation is not None
+        state = self.states_of(scene)[time - 1]
+        matrix = np.asarray(state.pairs[definition.pair_index(fact.pair_fluent)], dtype=bool)
+        read = matrix.T if fact.direction == "backward" else matrix
+        row = read[self.instance_index[first]]
+        j = self._pair_target(label, second)
+        relation = np.asarray(relation_matrix(definition, fact.relation), dtype=bool)
+        if fact.form == PARTNER_RELATED_TO:
+            return bool((row & relation[:, j]).any())
+        assert fact.form == PARTNERS_RELATED
+        related = row.astype(np.int64) @ relation.astype(np.int64) > 0
+        return bool((related & matrix[j]).any())
+
+    def computed_caused_by(
+        self, scene: str, time: int, label: str, first: str, second: str
+    ) -> str | None:
+        """The event of step ``time`` that changed a computed fact between two arguments from
+        ``TIME.<time>`` to the next time point (stage d9a): the event of the step that records a
+        pair change on the fact's pair fluent whose first argument is ``first`` (``VIA``), or
+        ``first`` or ``second`` (``PARTNERS``, which reads both rows), a carried change or an
+        automatic ending included, since the move records them. None when no event of the
+        step records one."""
+        definition = self.world.definition
+        fact = definition.computed_fact(label)
+        history = self.scenes[scene]
+        step = next((s for s in history.steps if s.step == time), None)
+        if step is None:
+            return None
+        firsts = {first} if fact.form == PARTNER_RELATED_TO else {first, second}
+        for event in step.events:
+            for change in event.changes:
+                if (
+                    change.pair
+                    and change.pair_fluent == fact.pair_fluent
+                    and change.first in firsts
+                ):
+                    return event.label
+        return None
+
+    def pair_change_cause(
+        self, scene: str, time: int, fluent: str, first: str, second: str
+    ) -> str | None:
+        """The cause the history records for a pair change from ``TIME.<time>`` to the next
+        time point (stage d9a, for the statistics): ``own`` for a change of the event's own
+        effect, ``carried`` for a carried change (stage d3b), ``scope`` or ``link`` for an
+        automatic ending (stage d3a); None when no event of the step records the change."""
+        history = self.scenes[scene]
+        step = next((s for s in history.steps if s.step == time), None)
+        if step is None:
+            return None
+        symmetric = self.world.symmetric(fluent)
+        for event in step.events:
+            for change in event.changes:
+                if not change.pair or change.pair_fluent != fluent:
+                    continue
+                if (change.first, change.second) == (first, second) or (
+                    symmetric and (change.first, change.second) == (second, first)
+                ):
+                    return change.cause or "own"
+        return None
+
+    def carried_before(self, scene: str, time: int, entity: str) -> bool:
+        """Whether a participant was carried at some step before ``TIME.<time>`` of a scene
+        (stage d9a): some event of an earlier step records a pair change of the participant
+        with the cause ``carried``."""
+        history = self.scenes[scene]
+        return any(
+            change.pair and change.first == entity and change.cause == "carried"
+            for step in history.steps
+            if step.step < time
+            for event in step.events
+            for change in event.changes
+        )
+
+    def blocking_reasons(
+        self, scene: str, time: int, label: str, agent: str, patient: str | None
+    ) -> tuple[str, ...]:
+        """What blocked a binding of an event type at ``TIME.<time>`` of a scene (stage d9a, for
+        the statistics): the origins of the precondition literals that fail for the binding in
+        the replayed state, sorted and without repeats: ``adjacency`` for a move's literal to a
+        neighbor or up or down (origins ``adjacent`` and ``vertical``), ``carrier`` for the
+        carry literal, ``move`` for the compiled move literal, ``profile`` for a profile's or
+        the acyclic literal, ``pair`` for another pair literal, and ``fluent`` for a literal on
+        a fluent; ``link`` for a link's or a scope's literal, which an add on a pair fluent
+        between entities can carry and a move never does (WM.198). Empty when the binding is
+        legal, or its requirement fails."""
+        world = self.world
+        definition = world.definition
+        state = self.states_of(scene)[time - 1]
+        binding = self._binding(label, agent, patient)
+        found: set[str] = set()
+        for event_type in world.event_types_below(label):
+            record = definition.event_type(event_type)
+            values = precondition_literal_values(
+                definition, state, record, np.asarray([binding], dtype=np.intp)
+            )
+            for lit, held in zip(record.precondition, values, strict=True):
+                if held[0]:
+                    continue
+                if not lit.pair:
+                    found.add("fluent")
+                elif lit.origin in ("adjacent", "vertical"):
+                    found.add("adjacency")
+                elif lit.origin == "carry":
+                    found.add("carrier")
+                elif lit.origin in ("link", "scope"):
+                    found.add("link")
+                elif lit.origin == "move":
+                    found.add("move")
+                elif lit.origin in ("profile", "acyclic"):
+                    found.add("profile")
+                else:
+                    found.add("pair")
+        return tuple(sorted(found))
 
     def place_at(self, scene: str, time: int, entity: str, fluent: str) -> str:
         """The place of a participant on a location fluent at ``TIME.<time>`` (stage c4c)."""
@@ -3176,8 +3398,10 @@ class Truth:
         blocked sentence never says that the agent could not go where it is."""
         return self.place_at(scene, time, agent, self.world.move_location(move)) == place
 
-    def _pair_target(self, fluent: str, second: str) -> int:
-        if self.world.is_location_fluent(fluent):
+    def _pair_target(self, label: str, second: str) -> int:
+        """The index of a pair state's second argument: a place's for a location fluent or a
+        computed fact toward places (by the signature, stage d1), an entity's otherwise."""
+        if self.world.signature(label)[1] == PLACE_SORT:
             return self.world.place_index[second]
         return self.instance_index[second]
 
@@ -3312,8 +3536,9 @@ class Truth:
                 )
             if predicate.kind in (VERB, PLACE_EVENT) and not isinstance(patient, str):
                 return _invalid("the patient of an able_now proposition is an instance or a place")
-        elif predicate.kind == PAIR_STATE:
-            # a pair state or a pair change (stage c4b), or a SAME state (stage c4c, WM.73)
+        elif predicate.kind in PREPOSITIONAL_STATE_KINDS:
+            # a pair state or a pair change (stage c4b), a SAME state (stage c4c, WM.73), or
+            # (stage d9a) a computed state or change
             if not isinstance(patient, str):
                 return _invalid("the second argument of a pair state is an instance or a place")
             if level == CHANGE and predicate.numeric:
@@ -3343,7 +3568,8 @@ class Truth:
         if subject not in scene.participants:
             return _invalid(f"{subject!r} takes no part in the scene {scene.label}")
         toward_place = predicate.kind == PLACE_EVENT or (
-            predicate.kind == PAIR_STATE and self.world.is_location_fluent(predicate.label)
+            predicate.kind in PREPOSITIONAL_STATE_KINDS
+            and self.world.signature(predicate.label)[1] == PLACE_SORT
         )
         if patient is not None and toward_place:
             # the second argument of a location, or the patient of a move or an act (stage
@@ -3361,7 +3587,7 @@ class Truth:
             legal_now = self.legal_at(scene.label, time, predicate.label, subject, patient)
             grounding.update({"able": able, "legal": legal_now, "test": HISTORY})
             return Evaluation(True, legal_now == proposition.polarity, True, grounding)
-        if predicate.kind == PAIR_STATE:
+        if predicate.kind in PREPOSITIONAL_STATE_KINDS:
             return self._evaluate_pair_state(proposition, scene, time, grounding)
         fluent = predicate.label
         if predicate.kind in COMPARISON_KINDS:
@@ -3417,10 +3643,17 @@ class Truth:
         (``BECOME``) at a time point of a scene (stage c4b), judged on the replayed pairs as a
         Boolean fluent is judged on the replayed values: a state holds when the pair holds at
         the time point; a change when the pair lacks the stated value at the time point and has
-        it at the next, its grounding naming the event of the step that recorded the change."""
+        it at the next, its grounding naming the event of the step that recorded the change. A
+        computed state or change (stage d9a) is judged the same way on the computed fact,
+        evaluated over the replayed pairs (:meth:`computed_holds_at`); its change's grounding
+        names the event of the step that changed a pair of the fact's pair fluent at one of the
+        two arguments (:meth:`computed_caused_by`)."""
         subject, predicate = proposition.subject, proposition.predicate
         assert isinstance(subject, str) and isinstance(predicate.patient, str)
         fluent, patient = predicate.label, predicate.patient
+        caused_by = (
+            self.computed_caused_by if predicate.kind == COMPUTED_STATE else self.pair_caused_by
+        )
         value = self.pair_holds_at(scene.label, time, fluent, subject, patient)
         if proposition.level == STATE:
             initial = self.pair_holds_at(scene.label, 1, fluent, subject, patient)
@@ -3439,7 +3672,7 @@ class Truth:
             {
                 "from": int(value),
                 "to": int(after),
-                "caused_by": self.pair_caused_by(scene.label, time, fluent, subject, patient)
+                "caused_by": caused_by(scene.label, time, fluent, subject, patient)
                 if value != after
                 else None,
                 "test": HISTORY,

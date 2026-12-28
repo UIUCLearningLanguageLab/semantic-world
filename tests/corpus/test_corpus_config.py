@@ -168,6 +168,8 @@ def test_default_values() -> None:
         "form",  # stage c5b: the other form of a profile statement
         "frame",  # stage d8b: the backward word with the forward fact's arguments
         "number",  # stage d8b: another count in a one-partner profile statement
+        "paraphrase",  # stage d9a: a pair state of a document restated in the other frame
+        "paraphrase_unseen",  # the d9a follow-up: an unstated pair state, in the backward frame
     )
     assert config.test_sets.seen_descriptions is True
     assert config.documents.place_description_rate == 0.1  # stage c4c, Jon's ruling 3 of WM.73

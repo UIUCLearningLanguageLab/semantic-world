@@ -136,7 +136,9 @@ from semantic_world.corpus.propositions import (
     NEC_NO,
     NO,
     PAIR_STATE,
+    PLACE_RELATION,
     PRECONDITION,
+    PREPOSITIONAL_STATE_KINDS,
     PROFILE,
     STATE_KIND,
     Count,
@@ -579,10 +581,11 @@ class _Builder:
                 timed_marks = (PAST,)
         adverb: Tree | None = None
         head: Tree | None
-        if kind == PAIR_STATE:
+        if kind in PREPOSITIONAL_STATE_KINDS or kind == PLACE_RELATION:
             # a prepositional predicate (stage c4b): the copula, or become for a change, and
             # the preposition with its object as a PP, placed where an object stands; the
-            # verb phrase has no predicate word of its own
+            # verb phrase has no predicate word of its own; since stage d9a a computed fact's
+            # preposition, and the adjacency preposition between two places
             auxiliary = "become" if predication.become else ("are" if plural and agree else "is")
             negated = not polarity
             head = None

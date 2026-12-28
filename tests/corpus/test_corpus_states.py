@@ -43,6 +43,7 @@ from semantic_world.corpus.propositions import (
     CLASS,
     COMPARATIVE,
     COMPARISON,
+    COMPUTED_STATE,
     EVENT,
     INSTANCE,
     PAIR_STATE,
@@ -125,6 +126,13 @@ def test_state_and_change_sentences_are_true_of_their_history(cases, runs, name)
             assert proposition.level == STATE or predicate.label.startswith("PAIRFL.")
             assert form["predicate"]["kind"] == PAIR_STATE
             assert form["predicate"]["patient"]["instance"] == predicate.patient
+        elif predicate.kind == COMPUTED_STATE:
+            # a computed state or change (stage d9a): a computed fact of form 1 or 3 and its
+            # second argument, an entity or a place, as a mention
+            assert proposition.level in (STATE, CHANGE)
+            assert predicate.label.startswith(("PARTNERS.", "VIA.", "VIAOF."))
+            assert form["predicate"]["kind"] == COMPUTED_STATE
+            assert form["predicate"]["patient"]["instance"] == predicate.patient
         elif proposition.level in (STATE, CHANGE) and not predicate.numeric:
             assert form["predicate"] == {"kind": STATE_KIND, "label": predicate.label}
             assert predicate.label.startswith("BOOLFL.")
@@ -185,6 +193,19 @@ def test_result_sentences_state_a_change_the_events_own_effect_made(cases, runs,
             scene = scenes[event.scene]
             fluent, direction = proposition.predicate.label, proposition.predicate.direction
             subject = proposition.subject
+            if proposition.predicate.kind == COMPUTED_STATE:
+                # a computed change (stage d9a): the fact's value moved over the step, by the
+                # oracle, and the event recorded a pair change on the fact's pair fluent (its
+                # own, a carried one, or an automatic ending), which is its grounding
+                fact = corpus.planner.world.definition.computed_fact(fluent)
+                assert any(
+                    c.pair and c.pair_fluent == fact.pair_fluent
+                    for c in recorded[event.label].changes
+                )
+                assert oracle.change(sentence.logical_form, scene)
+                assert proposition.grounding["caused_by"] == event.label
+                results += 1
+                continue
             # a pair change (stage c4b) names its second argument, which the oracle reads
             second = (
                 proposition.predicate.patient if proposition.predicate.kind == PAIR_STATE else None
@@ -308,8 +329,10 @@ def test_changed_marks_agree_with_the_history(cases, runs, name) -> None:
                 form = item.input["logical_form"]
                 assert form["level"] == STATE and item.proposition.level == STATE
                 scene = scenes[form["scene"]]
-                # at the scene's final time point, of a participant of a situational narrative
-                assert form["time"] == scene["final"]
+                # at the scene's final time point, of a participant of a situational narrative;
+                # a paraphrase item (stage d9a) is about its document's sentence's time point
+                if test_set.change != "paraphrase":
+                    assert form["time"] == scene["final"]
                 document = next(d for d in corpus.documents if d.label == item.input["document"])
                 assert document.type == "situational"
                 assert item.proposition.subject in document.referents.values()

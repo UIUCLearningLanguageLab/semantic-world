@@ -97,6 +97,7 @@ from semantic_world.corpus.propositions import (
     CLASS,
     COMPARATIVE,
     COMPARISON,
+    COMPUTED_STATE,
     COUNT_FORMS,
     EFFECT,
     EFFECT_DIRECTIONS,
@@ -111,6 +112,7 @@ from semantic_world.corpus.propositions import (
     NO,
     PAIR_STATE,
     PLACE_EVENT,
+    PLACE_RELATION,
     POSITIVE_ORDER,
     PRECONDITION,
     PROFILE,
@@ -267,6 +269,26 @@ class Facts:
         initial pair and no add anywhere in the world, "the owl was not near the mouse" is
         always true and teaches nothing, so no initial-state sentence and no state item, true
         or false, names it. The pair fluent keeps its preposition and its causal statements."""
+        # Phase (d) (stage d9a): the computed facts with a preposition that a computed state
+        # can be about, and the adjacency relation between places
+        self.computed_prepositions = tuple(
+            f for f in of_type("computed") if world.is_computed_pair(f)
+        )
+        """The computed facts of form 1 or 3 with two arguments that have a preposition (stage
+        d9a): ``PARTNERS``, ``VIA``, and ``VIAOF`` facts, never ``SAME`` (a ``same`` concept)
+        and never a chain fact (stage d11)."""
+        self.state_computed_prepositions = tuple(
+            f
+            for f in self.computed_prepositions
+            if not self.truth.skips_vacuous or self.truth.can_ever_hold(f)
+        )
+        """The computed facts with a preposition that a computed state can be about: those that
+        can ever hold by the reachability analysis, under the rule against empty statements
+        (WM.92, as Jon's ruling 3 of WM.76 reads it for the pair fluents)."""
+        relations = of_type("place_relation")
+        self.place_relation: str | None = relations[0] if relations else None
+        """The adjacency relation between places, when it has a preposition (stage d9a): what a
+        description of a place as a neighbor is about."""
         self.place_verbs = of_type("place_event")
         """The place event types that have a word: the moves and the acts a narrative can
         report. Kept apart from ``verbs``, which the relation facts, the causal statements, the
@@ -463,10 +485,12 @@ class Facts:
 
     # Places, and pairs at a time point (stage c4c) ----------------------------------------------
 
-    def place_predicates(self, place: str) -> list[Predicate]:
+    def place_predicates(self, place: str, others: Sequence[str] = ()) -> list[Predicate]:
         """Every predicate that a description of a place could have (Jon's ruling 3 of WM.73):
         its place properties and parts, a place pole against every named category of places it
-        is below, and membership in a category of places."""
+        is below, and membership in a category of places; and (stage d9a) its adjacency to each
+        of ``others``, other places of the scene, when the adjacency relation has a
+        preposition."""
         predicates = [Predicate(IS, f) for f in self.place_features[IS]]
         predicates += [Predicate(HAS, f) for f in self.place_features[HAS]]
         path = [c for c in self.world.place_path(place) if c in self.named]
@@ -474,24 +498,50 @@ class Facts:
             Predicate(COMPARISON, p, comparison=c) for p in self.place_poles for c in path
         ]
         predicates += [Predicate(MEMBER, c) for c in self.place_categories]
+        if self.place_relation is not None:
+            predicates += [
+                Predicate(PLACE_RELATION, self.place_relation, other)
+                for other in others
+                if other != place
+            ]
         return predicates
 
-    def place_facts(self, place: str, negative: bool = False) -> tuple[Proposition, ...]:
+    def place_facts(
+        self, place: str, negative: bool = False, others: Sequence[str] = ()
+    ) -> tuple[Proposition, ...]:
         """Every true proposition about a place, in the order of :meth:`place_predicates`."""
         facts = [
             self.instance_fact(place, predicate, negative)
-            for predicate in self.place_predicates(place)
+            for predicate in self.place_predicates(place, others)
         ]
         return tuple(f for f in facts if f is not None)
 
-    def draw_place(self, rng: np.random.Generator, place: str) -> Proposition | None:
+    def draw_place(
+        self, rng: np.random.Generator, place: str, others: Sequence[str] = ()
+    ) -> Proposition | None:
         """One true instance-level proposition about a place, negative at the instance-level
-        negation rate, as :meth:`draw_instance` draws one about an entity."""
+        negation rate, as :meth:`draw_instance` draws one about an entity. With ``others``
+        (stage d9a, ``propositions.neighbor_statements``), the place's adjacency to each of them
+        is in the pool, true for a neighbor and false for another place."""
         negative = rng.random() < self.config.propositions.negation_rate[INSTANCE]
-        pool = self.place_facts(place, negative) or self.place_facts(place, not negative)
+        pool = self.place_facts(place, negative, others) or self.place_facts(
+            place, not negative, others
+        )
         if not pool:
             return None
         return pool[int(rng.integers(len(pool)))]
+
+    def computed_predicates(self, others: Sequence[str], places: Sequence[str]) -> list[Predicate]:
+        """The computed-state predicates a sentence about a participant could have (stage d9a):
+        each computed fact with a preposition (:attr:`state_computed_prepositions`) toward each
+        of ``others`` when its second argument is an entity, or toward each of ``places`` when
+        it is a place, by the signature."""
+        world = self.world
+        predicates: list[Predicate] = []
+        for label in self.state_computed_prepositions:
+            targets = places if world.signature(label)[1] == PLACE_SORT else others
+            predicates += [Predicate(COMPUTED_STATE, label, target) for target in targets]
+        return predicates
 
     def pair_predicates(self, others: Sequence[str], places: Sequence[str]) -> list[Predicate]:
         """The pair-state predicates a sentence about a participant could have (stage c4c): a

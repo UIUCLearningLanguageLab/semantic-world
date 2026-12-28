@@ -90,6 +90,7 @@ from semantic_world.corpus.propositions import (
     CAUSAL_KINDS,
     COMPARATIVE,
     COMPARISON,
+    COMPUTED_STATE,
     COUNT_MARK,
     EFFECT,
     EVENT_VARIABLE,
@@ -102,6 +103,7 @@ from semantic_world.corpus.propositions import (
     NO,
     PAIR_STATE,
     PLACE_EVENT,
+    PLACE_RELATION,
     PRECONDITION,
     PRESENT,
     PROFILE,
@@ -110,6 +112,8 @@ from semantic_world.corpus.propositions import (
     VERB,
     Count,
     Literal,
+    is_computed_pair_label,
+    is_place_relation_label,
 )
 from semantic_world.corpus.realize import COMPARATIVE as COMPARATIVE_MARK
 from semantic_world.corpus.realize import NP_LABELS, Tree, preorder, token_parts
@@ -442,9 +446,21 @@ class _Reader:
         nominal = self.child(node, "NP-PRD")
         if preposition is not None and verb is None and adjective is None and nominal is None:
             # a prepositional predicate (stage c4b): a pair state at the time point the record
-            # gives, with the copula, or a pair change with become
+            # gives, with the copula, or a pair change with become; since stage d9a a computed
+            # state the same way, and the adjacency between two places, static, with the copula
             if subject_kind == CLASS_NP:
                 return self.class_preposition(node, preposition, auxiliary, polarity, target, gap)
+            if target is None:
+                raise GrammarError(f"the preposition {preposition} has no object")
+            if is_place_relation_label(preposition):
+                if auxiliary not in ("is", "are"):
+                    raise GrammarError("the adjacency between places is stated with the copula")
+                if self.event[id(node)] is not None:
+                    raise GrammarError("the adjacency between places is static: no time point")
+                return (
+                    Predication(PLACE_RELATION, preposition, polarity, self.noun_phrase(target)),
+                    auxiliary,
+                )
             report = self.event[id(node)]
             if report is None or not is_time_key(report[0]):
                 raise GrammarError(
@@ -453,14 +469,12 @@ class _Reader:
                 )
             if auxiliary not in ("is", "are", "become"):
                 raise GrammarError("a pair is stated with the copula or with become")
-            if target is None:
-                raise GrammarError(f"the preposition {preposition} has no object")
             time, tense, _ = report
             patient = self.noun_phrase(target)
             label, frame = self.frame_of(preposition)
             return (
                 Predication(
-                    PAIR_STATE,
+                    COMPUTED_STATE if is_computed_pair_label(label) else PAIR_STATE,
                     label,
                     polarity,
                     patient,
