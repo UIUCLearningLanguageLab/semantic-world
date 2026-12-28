@@ -30,7 +30,6 @@ from semantic_world.corpus.grammar import (
     term_of,
 )
 from semantic_world.corpus.interpret import interpret
-from semantic_world.corpus.lexicon import PHASE_D_TYPES
 from semantic_world.corpus.propositions import (
     ALL,
     CAN,
@@ -1043,16 +1042,11 @@ def test_adjective_order(cases) -> None:
     adjectives = ("PROPERTY.3", "PROPERTY.17", "SCALARDIM.1.HIGH", "PROPERTY.30", "SCALARDIM.2.LOW")
     realizer = case.realizer()
     rank = realizer.adjective_rank
-    # one ordering of every adjective concept, drawn once per language: a permutation of the
-    # adjectives of the kinds of before, and (stage d8a) a rank of its own, keyed to its label,
-    # among them for each part property adjective
+    # one ordering of every adjective concept, drawn once per language: since stage d8b (Jon's
+    # ruling WM.184) a rank of its own for each adjective, keyed to its label
     lexicon = case.lexicon()
     assert sorted(rank) == sorted(c.label for c in lexicon.concepts if c.pos == "adjective")
-    before = [
-        c.label for c in lexicon.concepts if c.pos == "adjective" and c.type not in PHASE_D_TYPES
-    ]
-    assert sorted(rank[a] for a in before) == list(range(len(before)))
-    assert all(0 <= rank[a] < len(before) for a in rank if a not in before)
+    assert all(0 <= rank[a] < 1 for a in rank)
     assert case.realizer().adjective_rank == rank
     assert case.realizer(seed=2).adjective_rank != rank
     rng = np.random.default_rng(0)

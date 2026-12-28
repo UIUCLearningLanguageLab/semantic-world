@@ -161,15 +161,25 @@ def test_result_sentences_state_a_change_the_events_own_effect_made(cases, runs,
     results = derived = 0
     for document in corpus.documents:
         events = {e.label: e for scene in document.scenes for e in scene_events(scene)}
+        recorded = {
+            e.label: e for scene in document.scenes for step in scene.steps for e in step.events
+        }
         for index, sentence in enumerate(document.sentences):
             if sentence.section != RESULT:
                 continue
             proposition = sentence.proposition
             assert proposition.level == CHANGE
             event = events[preceding_event(document, index).proposition.event]
-            # the change is at the event's step, about a participant of the event
+            # the change is at the event's step, about a participant of the event, or (stage
+            # d3b, WM.85) about an entity the mover carried, whose change of place the move
+            # recorded with the cause ``carried``
             assert proposition.scene == event.scene and proposition.time == f"TIME.{event.step}"
-            assert event.involves(proposition.subject)
+            carried = any(
+                getattr(c, "cause", None) == "carried"
+                and getattr(c, "first", None) == proposition.subject
+                for c in recorded[event.label].changes
+            )
+            assert event.involves(proposition.subject) or carried
             # and the event's own effect made it: by the history alone (for a numeric change,
             # the event's own recorded change has the direction, stage b3b)
             scene = scenes[event.scene]

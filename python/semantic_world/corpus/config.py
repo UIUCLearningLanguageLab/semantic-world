@@ -98,6 +98,8 @@ VACUOUS = ("skip", "state")
 """``propositions.vacuous`` (stage d8a, WM.92): ``skip`` makes no sentence and no test item whose
 truth follows from the world's reachability analysis alone; ``state`` lets a study state them."""
 CAN_WORDS = ("shared", "distinct")
+NUMBER_EXPRESSES = ("exact", "at_least")
+"""``quantifiers.numbers.expresses`` (stage d8b, WM.90): what a bare number word means."""
 """``lexicon.can_words``: with ``shared``, "can" expresses both ``ABLE`` and ``ABLE_NOW``; with
 ``distinct``, ``ABLE_NOW`` gets a function word of its own (``can_now``)."""
 UNIVERSAL_WORDS = ("nec", "extensional", "either")
@@ -149,10 +151,15 @@ TEST_CHANGES = (
     "condition",
     "object",
     "form",
+    "frame",
+    "number",
 )
 """The changes of the test sets, in the order of ``test_sets.changes``: ``object`` (stage c4c,
 WM.56) swaps the second argument of a pair, location, or ``SAME`` item, or the place of an event
-of a place event type; ``form`` (stage c5b) gives the other form of a profile statement."""
+of a place event type; ``form`` (stage c5b) gives the other form of a profile statement;
+``frame`` (stage d8b, WM.80) restates a pair fact of a document in the other frame against the
+backward word with the forward fact's arguments; ``number`` (stage d8b, WM.90) gives another
+count to a one-partner profile statement."""
 """The changes a false test item can be made by. ``predicate``, ``subject``, ``quantifier``, and
 ``role`` are those of ``CORPUS_GENERATOR.md``; ``polarity`` and ``event`` are the changes of the
 causal sets (``WORLD_AND_LANGUAGE.md``, "Test sets"), beside ``predicate`` and ``role``;
@@ -219,6 +226,11 @@ class LexiconConfig:
     can_words: str
     """``shared``: "can" expresses ``ABLE`` and ``ABLE_NOW`` alike. ``distinct``: ``ABLE_NOW``
     has a function word of its own."""
+    backward_rate: float
+    """How often a sentence about a pair fluent with a backward word takes the backward frame
+    when neither argument is the document's topic or was mentioned before the other
+    (``lexicon.backward_rate``, stage d8b, WM.80; default 0.25). 0 leaves the frames to the
+    topic alone."""
 
     def resolved(self) -> dict[str, Any]:
         return {
@@ -227,6 +239,7 @@ class LexiconConfig:
             "homonym_rate": self.homonym_rate,
             "homonym_same_pos": self.homonym_same_pos,
             "can_words": self.can_words,
+            "backward_rate": self.backward_rate,
         }
 
 
@@ -362,6 +375,11 @@ class QuantifiersConfig:
     d8a, WM.90): ``ONE`` to the largest typical count of the world's parts, ``AT_LEAST``,
     ``AT_MOST``, and ``ONLY``, appended at the end of the function words. Stage d8b gives them
     their grammar."""
+    numbers_expresses: str
+    """What a bare number word means (``quantifiers.numbers.expresses``, stage d8b, WM.90):
+    ``exact`` (the default) or ``at_least``. The logical form always records the operator; the
+    setting decides which count a bare number word says, and so which counts need the words
+    ``at least`` and ``at most``."""
     weights: dict[str, float]
     """How often a document states the facts of each quantifier, by quantifier. A fact is still
     stated with its strongest true quantifier. The weights change only which facts a document
@@ -380,7 +398,7 @@ class QuantifiersConfig:
             "some": {"exclude_all": self.some_exclude_all},
             "bare_plural": {"expresses": list(self.bare_plural_expresses)},
             "generic_rate": self.generic_rate,
-            "numbers": {"enabled": self.numbers_enabled},
+            "numbers": {"enabled": self.numbers_enabled, "expresses": self.numbers_expresses},
             "weights": {key: self.weights[q] for key, q in QUANTIFIER_WEIGHTS.items()},
         }
 
@@ -757,6 +775,7 @@ def _read_lexicon(node: _Node) -> LexiconConfig:
         homonym_rate=node.probability("homonym_rate", 0.0),
         homonym_same_pos=node.probability("homonym_same_pos", 0.5),
         can_words=node.choice("can_words", "shared", CAN_WORDS),
+        backward_rate=node.probability("backward_rate", 0.25),
     )
     node.finish()
     return config
@@ -883,6 +902,7 @@ def _read_quantifiers(node: _Node) -> QuantifiersConfig:
     bare.finish()
     numbers = node.mapping("numbers")
     numbers_enabled = numbers.bool("enabled", True)
+    numbers_expresses = numbers.choice("expresses", "exact", NUMBER_EXPRESSES)
     numbers.finish()
     weights_node = node.mapping("weights")
     for key in weights_node.data:
@@ -906,6 +926,7 @@ def _read_quantifiers(node: _Node) -> QuantifiersConfig:
         bare_plural_expresses=tuple(expresses),
         generic_rate=node.probability("generic_rate", 0.5),
         numbers_enabled=numbers_enabled,
+        numbers_expresses=numbers_expresses,
         weights=weights,
     )
     node.finish()

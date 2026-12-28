@@ -23,11 +23,13 @@ STREAM_NAMES = (
     "grammar",
     "tests",
     "comparatives",
+    "frames",
 )
 """The short names of the generator's streams. The full name is ``corpus:<short name>``.
 ``comparatives`` (stage b3a) draws the comparative descriptions of the narratives, a part per
 document, so that the other draws of a document are unchanged when ``documents.comparative_rate``
-is 0."""
+is 0. ``frames`` (stage d8b, WM.80) draws the backward frames at ``lexicon.backward_rate``, a
+part per document, so that the other draws are unchanged when the rate is 0."""
 
 
 class Streams:

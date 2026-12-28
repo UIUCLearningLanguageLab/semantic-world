@@ -19,6 +19,7 @@ def test_stream_names_match_the_spec() -> None:
         "grammar",
         "tests",
         "comparatives",
+        "frames",
     )
     assert list(Streams(1).seeds()) == [f"corpus:{n}" for n in STREAM_NAMES]
 

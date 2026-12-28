@@ -72,7 +72,17 @@ it, whatever the grammar settings. It is made from the JSON logical form alone
   NOT SOME.PAIRFL.2(VAR.1))`` for "are near no things before";
 - a profile statement (stage c5a) quantifies over the pairs of a pair fluent:
   ``NEC(ALL(PAIRFL.2(VAR.2, VAR.1), PAIRFL.2(VAR.1, VAR.2)))`` for "things that things are near
-  are near them", and with ``NOT`` in the scope for the asymmetric form.
+  are near them", and with ``NOT`` in the scope for the asymmetric form;
+- a count (stage d8b, Jon's ruling WM.101) is ``EXACTLY``, ``ATLEAST``, or ``ATMOST`` with the
+  number, what is counted, and the argument: ``ATLEAST(2, PART.4, VAR.1)`` counts a kind of part
+  ("with at least two wings"), and ``ATMOST(1, PAIRFL.3, VAR.1)`` the argument's partners in a
+  pair fluent, as its first argument; ``ATMOST(1, PAIRFL.3, VAR.1, SECOND)`` counts them with the
+  argument second ("are held by at most one thing"). A count over a pair fluent always writes
+  the argument's side, ``FIRST`` or ``SECOND`` (Jon's ruling WM.186), and a count of a kind of
+  part never does. A one-partner profile statement is ``NEC(ALL(THING(VAR.1), ATMOST(1, PAIRFL.3,
+  VAR.1, FIRST)))``. The operator is the count's meaning, whatever words say it (WM.90);
+- ``SOMEOF.PAIRFL.2(VAR.1)`` (stage d8b, WM.80) is an atom of the role alone, as ``SOME`` is: the
+  role stands second in some pair, which the backward word says ("are below some things before").
 
 A sentence about instances is a conjunction. Each noun phrase gives its noun and its modifiers,
 then the propositions of its relative clause, and the proposition of the main clause comes last.
@@ -104,14 +114,20 @@ from semantic_world.corpus.propositions import (
     AGENT,
     ALL,
     ASYMMETRIC,
+    AT_LEAST,
+    AT_MOST,
+    BACKWARD_PARTNERS,
     CAN,
     CHANGE,
     CLASS,
     COMPARATIVE,
     COMPARISON,
+    COUNT_FORMS,
+    COUNT_MARK,
     DECREASE,
     EFFECT,
     EVENT,
+    EXACT,
     GREATER,
     HAS,
     HIGH,
@@ -128,6 +144,7 @@ from semantic_world.corpus.propositions import (
     NO,
     OPERATORS,
     PAIR_STATE,
+    PARTNERS,
     PATIENT,
     PLACE_EVENT,
     PRECONDITION,
@@ -143,6 +160,7 @@ from semantic_world.corpus.propositions import (
     CategoryTerm,
     Clause,
     Condition,
+    Count,
     EventTerm,
     Literal,
     PairTerm,
@@ -156,6 +174,7 @@ from semantic_world.corpus.propositions import (
     is_same_label,
     is_scalar_pole,
     is_some_label,
+    is_someof_label,
     low_word,
     other_role,
     pole_dimension,
@@ -291,6 +310,47 @@ class Comparison:
     @property
     def pole(self) -> str:
         return pole_of(self.operator, self.dimension)
+
+
+COUNT_OPERATOR_NAMES = {EXACT: "EXACTLY", AT_LEAST: "ATLEAST", AT_MOST: "ATMOST"}
+"""The operators of a count (stage d8b, WM.101), by the count's meaning."""
+_COUNT_OPERATORS = {name: operator for operator, name in COUNT_OPERATOR_NAMES.items()}
+FIRST_ARGUMENT = "FIRST"
+SECOND_ARGUMENT = "SECOND"
+SIDES = (FIRST_ARGUMENT, SECOND_ARGUMENT)
+"""The side of a count over a pair fluent (Jon's ruling WM.186, the stage d8b follow-up): the
+argument stands first or second in the pairs counted. Always written for a pair fluent, never
+for a kind of part."""
+
+
+@dataclass(frozen=True)
+class Counted:
+    """A count (stage d8b, WM.101): ``EXACTLY(2, PART.4, REF.1)``, the number of parts of a
+    kind that an individual has, with no side; ``ATMOST(1, PAIRFL.3, VAR.1, FIRST)``, the
+    number of an argument's partners in a pair fluent, with the argument first, or second:
+    ``ATMOST(1, PAIRFL.3, VAR.1, SECOND)``. The side is always written for a pair fluent (Jon's
+    ruling WM.186)."""
+
+    operator: str
+    number: int
+    label: str
+    argument: str
+    side: str | None = None
+
+    def __str__(self) -> str:
+        parts = [str(self.number), self.label, self.argument]
+        if self.side is not None:
+            parts.append(self.side)
+        return f"{COUNT_OPERATOR_NAMES[self.operator]}({', '.join(parts)})"
+
+    @property
+    def second(self) -> bool:
+        """Whether the argument stands second in the pairs counted."""
+        return self.side == SECOND_ARGUMENT
+
+    @property
+    def count(self) -> Count:
+        return Count(self.operator, self.number)
 
 
 @dataclass(frozen=True)
@@ -438,6 +498,9 @@ def _literal(text: str, argument: str, comparison: str | None, z: float | None) 
     literal = Literal.parse(text)
     if literal.pole:
         return _pole(literal.feature, argument, comparison, z)
+    if literal.count is not None:
+        # a counted part noun (stage d8b): the count of the kind of part
+        return Counted(literal.count.operator, literal.count.number, literal.part, argument)
     atom = Atom(literal.feature, (argument,))
     return atom if literal.positive else Not(atom)
 
@@ -633,9 +696,24 @@ def _causal(form: dict[str, Any]) -> Formula:
 def _profile(form: dict[str, Any]) -> Formula:
     """The formula of a profile statement (stage c5a): ``NEC(ALL(PAIRFL.2(VAR.2, VAR.1),
     PAIRFL.2(VAR.1, VAR.2)))`` for the symmetric form, and with ``NOT`` in the scope for the
-    asymmetric form. ``VAR.1`` is the subject, the second argument of the restrictor's pair."""
+    asymmetric form. ``VAR.1`` is the subject, the second argument of the restrictor's pair. A
+    one-partner statement (stage d8b, WM.90) quantifies over every thing and counts its
+    partners: ``NEC(ALL(THING(VAR.1), ATMOST(1, PAIRFL.3, VAR.1, FIRST)))``, with ``SECOND`` for
+    the backward functional profile (the side always written, WM.186)."""
     predicate = form["predicate"]
     label = predicate[LABEL_KEY]
+    if predicate.get("form") in COUNT_FORMS:
+        if form["subject"].get("category") != THING or form["subject"].get("restriction"):
+            raise RenderingError("a one-partner profile statement is about every thing")
+        count = Count.from_json(predicate["count"])
+        scope = Counted(
+            count.operator,
+            count.number,
+            label,
+            "VAR.1",
+            SECOND_ARGUMENT if predicate["form"] == BACKWARD_PARTNERS else FIRST_ARGUMENT,
+        )
+        return (Quantified(form["quantifier"], (Atom(THING, ("VAR.1",)),), scope),)
     if form["subject"].get("pair") != label:
         raise RenderingError("a profile statement is about one pair fluent")
     if predicate.get("form") not in (SYMMETRIC, ASYMMETRIC):
@@ -824,6 +902,29 @@ class _Parser:
             if not isinstance(body, Atom):
                 raise RenderingError(f"ABLE wraps an atom in {self.text!r}")
             return Able(body)
+        if word in _COUNT_OPERATORS:
+            # a count (stage d8b, WM.101): the number, what is counted, the argument, and,
+            # over a pair fluent, the argument's side, FIRST or SECOND (WM.186)
+            text = self.take()
+            if not text.isdigit():
+                raise RenderingError(f"{word} counts a number in {self.text!r}, not {text!r}")
+            self.take(",")
+            label = self.take()
+            self.take(",")
+            argument = self.take()
+            side = None
+            if self.peek() == ",":
+                self.take()
+                side = self.take()
+                if side not in SIDES:
+                    raise RenderingError(f"{word} takes FIRST or SECOND as its fourth argument")
+            if is_pair_label(label) != (side is not None):
+                raise RenderingError(
+                    f"{word} over a pair fluent names the argument's side, and over a kind of "
+                    f"part none, in {self.text!r}"
+                )
+            self.take(")")
+            return Counted(_COUNT_OPERATORS[word], int(text), label, argument, side)
         if word == "EVENT" and is_event_variable(self.peek()):
             variable = self.take()
             self.take(",")
@@ -981,6 +1082,11 @@ def _read_term(world: World, variable: str, parts: tuple[Any, ...]) -> CategoryT
             if part.operator == GREATER:
                 raise RenderingError("a restriction holds poles, not comparatives")
             literals.append(Literal(part.pole))
+        elif isinstance(part, Counted):
+            # a counted part noun (stage d8b): the count of a kind of part
+            if not part.label.startswith(PART_PREFIX) or part.side is not None:
+                raise RenderingError("a restriction counts the parts of a kind")
+            literals.append(Literal(f"{COUNT_MARK}{part.label}", True, part.count))
         else:
             positive = not isinstance(part, Not)
             atom = part if positive else part.body
@@ -995,6 +1101,8 @@ def _mentions(part: Any, variable: str) -> bool:
     """Whether a part of a restrictor is about a variable."""
     if isinstance(part, Exists):
         return variable in part.body[-1].body.arguments
+    if isinstance(part, Counted):
+        return part.argument == variable
     while isinstance(part, Not | Able):
         part = part.body
     return part.arguments[0] == variable
@@ -1085,7 +1193,9 @@ def _causal_proposition(main: Quantified) -> Proposition:
         )
     if two and role_of(atom.arguments[1]) == role:
         raise RenderingError(f"{atom.label} relates the two participants of the event")
-    if is_some_label(atom.label) and scope.operator != CAUSAL_OPERATORS[PRECONDITION]:
+    if (is_some_label(atom.label) or is_someof_label(atom.label)) and scope.operator != (
+        CAUSAL_OPERATORS[PRECONDITION]
+    ):
         raise RenderingError(f"{atom.label} is a precondition: no effect sets it")
     if scope.operator in _DIRECTION_OF_EFFECT_OPERATOR:
         predicate = Predicate(
@@ -1108,6 +1218,30 @@ def _is_profile(main: Quantified) -> bool:
         and isinstance(restrictor[0], Atom)
         and is_pair_label(restrictor[0].label)
         and len(restrictor[0].arguments) == 2
+    )
+
+
+def _counted_profile_proposition(main: Quantified) -> Proposition:
+    """The one-partner profile statement (stage d8b, WM.90) that a quantified formula over
+    every thing with a count of partners in its scope says."""
+    scope = main.scope
+    assert isinstance(scope, Counted)
+    if (
+        main.restrictor != (Atom(THING, (scope.argument,)),)
+        or not is_pair_label(scope.label)
+        or scope.side is None
+    ):
+        raise RenderingError(
+            "a one-partner profile statement counts the partners of every thing in a pair "
+            "fluent, on one side"
+        )
+    form = BACKWARD_PARTNERS if scope.second else PARTNERS
+    return Proposition(
+        CLASS,
+        CategoryTerm(THING),
+        Predicate(PROFILE, scope.label, form=form, count=scope.count),
+        True,
+        main.quantifier,
     )
 
 
@@ -1149,6 +1283,8 @@ def proposition_of(
         return _causal_proposition(main)
     if isinstance(main, Quantified) and _is_profile(main):
         return _profile_proposition(main)
+    if isinstance(main, Quantified) and isinstance(main.scope, Counted):
+        return _counted_profile_proposition(main)
     if isinstance(main, Quantified):
         scope = main.scope
         polarity = not isinstance(scope, Not)

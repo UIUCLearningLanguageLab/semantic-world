@@ -369,6 +369,8 @@ def test_relation_files_load_with_the_expected_columns(
             "roles.csv",
             # stage d2 follow-up (WM.111): the depth by individual, a measurement
             "reachability_individual.csv",
+            # stage d8b follow-up (WM.187): the individuals that can never perform an event type
+            "never_able.csv",
             # stage d4: the adjacency relation of the places in space
             "adjacency.csv",
         }

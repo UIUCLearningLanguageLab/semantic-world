@@ -87,15 +87,17 @@ import numpy as np
 from semantic_world.corpus.config import Config
 from semantic_world.corpus.grammar import realizable_condition
 from semantic_world.corpus.histories import SceneEvent
-from semantic_world.corpus.lexicon import Lexicon, world_concepts
+from semantic_world.corpus.lexicon import Lexicon, function_word_glosses, world_concepts
 from semantic_world.corpus.propositions import (
     AGENT,
     ALL,
+    BACKWARD_PARTNERS,
     CAN,
     CAUSAL_KINDS,
     CLASS,
     COMPARATIVE,
     COMPARISON,
+    COUNT_FORMS,
     EFFECT,
     EFFECT_DIRECTIONS,
     EVENT,
@@ -116,6 +118,7 @@ from semantic_world.corpus.propositions import (
     PROJECTION,
     SIMPLE,
     SOME_PREFIX,
+    SOMEOF_PREFIX,
     STATE,
     STATE_KIND,
     VERB,
@@ -128,9 +131,11 @@ from semantic_world.corpus.propositions import (
     Predicate,
     Proposition,
     Truth,
+    backward_concept,
     effect_states,
     is_pair_literal_label,
     is_some_label,
+    is_someof_label,
     pair_fluent_of_label,
     pole_dimension,
 )
@@ -191,7 +196,12 @@ class Facts:
         concepts = world_concepts(world)
         if lexicon is not None:
             concepts = tuple(c for c in concepts if lexicon.is_named(c.label))
-        self.named = frozenset(c.label for c in concepts)
+        # the function words' concepts (stage d8b): a counted statement needs its number and
+        # count words, which ``quantifiers.numbers.enabled`` gives or withholds
+        function_words = tuple(g.upper() for g in function_word_glosses(config, world))
+        if lexicon is not None:
+            function_words = tuple(g for g in function_words if lexicon.is_named(g))
+        self.named = frozenset(c.label for c in concepts) | frozenset(function_words)
 
         def of_type(*types: str) -> tuple[str, ...]:
             return tuple(c.label for c in concepts if c.type in types)
@@ -242,6 +252,11 @@ class Facts:
         self.entity_pair_prepositions = tuple(
             f for f in self.pair_prepositions if not world.is_location_fluent(f)
         )
+        self.backward_prepositions = tuple(
+            f for f in self.entity_pair_prepositions if backward_concept(f) in self.named
+        )
+        """The pair fluents between entities that have a backward word (stage d8b, WM.80): a
+        sentence about one has a frame, and ``SOMEOF`` of one can be said."""
         self.state_pair_prepositions = tuple(
             f
             for f in self.entity_pair_prepositions
@@ -947,6 +962,12 @@ class Facts:
             entries += [
                 (PRECONDITION, f"{SOME_PREFIX}{fluent}", value, None) for value in (True, False)
             ]
+        # SOMEOF of each pair fluent between entities with a backward word, each value, a
+        # precondition (stage d8b, WM.80): "things that drink are below some things before"
+        for fluent in self.backward_prepositions:
+            entries += [
+                (PRECONDITION, f"{SOMEOF_PREFIX}{fluent}", value, None) for value in (True, False)
+            ]
         return entries
 
     def _build_causal_statements(self) -> tuple[Proposition, ...]:
@@ -998,8 +1019,10 @@ class Facts:
         said about the patient. The symmetric meaning already carries it, so the statement is
         made in one direction only, with the agent as its subject; the mirror stays true by the
         truth test, and is not enumerated or stated."""
-        if role == AGENT or not is_pair_literal_label(label) or is_some_label(label):
+        if role == AGENT or not is_pair_literal_label(label):
             return False
+        if is_some_label(label) or is_someof_label(label):
+            return False  # about one role's partners: no mirror
         return self.truth.symmetric(label)  # the declared symmetry, SAME's included (stage d1)
 
     def _stated_role(self, role: str, label: str) -> str:
@@ -1060,7 +1083,9 @@ class Facts:
         """The pair entries of the event types that have events (stage c5a): their pair
         effects and pair precondition literals, compiled literals included, and how many make
         a statement about their own event type, with the others by reason: ``someof`` (a
-        ``SOMEOF`` literal, WM.55), ``pair_condition`` (an effect under a pair condition,
+        ``SOMEOF`` literal on a pair fluent without a backward word, WM.55 and WM.80),
+        ``computed`` (a computed literal, stage d2, stated from stage d9),
+        ``pair_condition`` (an effect under a pair condition,
         WM.59), ``numeric_condition`` and ``patient_relative`` (as for any conditional effect),
         and ``no_word`` (the pair fluent has no preposition, or the event type no verb)."""
         definition = self.world.definition
@@ -1072,13 +1097,19 @@ class Facts:
         }  # fmt: skip
         reasons = {
             "someof": 0,
+            "computed": 0,
             "pair_condition": 0,
             "numeric_condition": 0,
             "patient_relative": 0,
             "no_word": 0,
         }
         effects = literals = made = 0
-        prefix = {"pair": "", "pair_same": "SAME.", "pair_some": SOME_PREFIX}
+        prefix = {
+            "pair": "",
+            "pair_same": "SAME.",
+            "pair_some": SOME_PREFIX,
+            "pair_someof": SOMEOF_PREFIX,
+        }
         for label in self._event_types_with_events():
             record = definition.event_type(label)
             for literal in record.precondition:
@@ -1086,7 +1117,13 @@ class Facts:
                     continue
                 literals += 1
                 if literal.kind not in prefix:
-                    reasons["someof"] += 1
+                    # a computed literal (stage d2) is no statement's until stage d9 (until
+                    # stage d8b it was counted under ``someof``)
+                    reasons["computed"] += 1
+                    continue
+                backward = literal.pair_fluent in self.backward_prepositions
+                if literal.kind == "pair_someof" and not backward:
+                    reasons["someof"] += 1  # only a backward word says it (stage d8b, WM.80)
                     continue
                 name = f"{prefix[literal.kind]}{literal.pair_fluent}"
                 key = (
@@ -1145,25 +1182,50 @@ class Facts:
         fluent make no statement."""
         if self._profiles is None:
             statements: list[Proposition] = []
-            for fluent in self.entity_pair_prepositions:
-                symmetry = self.world.pair_fluent_info[fluent].symmetry
-                if symmetry not in PROFILE_FORMS:
-                    continue
+
+            def add(candidate: Proposition) -> None:
                 # a pair fluent that can never hold makes its statement true of no pair: it
                 # teaches nothing, and is left out (Jon's ruling 2 of WM.75) by the general
                 # rule against empty statements (stage d8a, WM.92), in ``Truth.grounded``
-                candidate = Proposition(
-                    CLASS,
-                    PairTerm(fluent),
-                    Predicate(PROFILE, fluent, form=symmetry),
-                    True,
-                    NEC_ALL,
-                )
                 if not self.expressible(candidate):
-                    continue
+                    return
                 grounded = self.truth.grounded(candidate)
                 if grounded is not None:
                     statements.append(grounded)
+
+            for fluent in self.pair_prepositions:
+                location = self.world.is_location_fluent(fluent)
+                symmetry = self.world.pair_fluent_info[fluent].symmetry
+                if symmetry in PROFILE_FORMS and not location:
+                    add(
+                        Proposition(
+                            CLASS,
+                            PairTerm(fluent),
+                            Predicate(PROFILE, fluent, form=symmetry),
+                            True,
+                            NEC_ALL,
+                        )
+                    )
+                # the one-partner statements (stage d8b, WM.90): what the functional, total,
+                # and backward functional profiles guarantee, as the first argument's partners
+                # ("things hold at most one thing", "things are at only one place") and, with
+                # the backward word, as the second argument's ("things are held by at most one
+                # thing"); a symmetric pair fluent's partners are the same both ways
+                for form in COUNT_FORMS:
+                    if form == BACKWARD_PARTNERS and (location or self.world.symmetric(fluent)):
+                        continue
+                    bound = self.truth.partner_bound(fluent, form)
+                    if bound is None:
+                        continue
+                    add(
+                        Proposition(
+                            CLASS,
+                            CategoryTerm(THING),
+                            Predicate(PROFILE, fluent, form=form, count=bound),
+                            True,
+                            NEC_ALL,
+                        )
+                    )
             self._profiles = tuple(statements)
         if pair_fluent is None:
             return self._profiles

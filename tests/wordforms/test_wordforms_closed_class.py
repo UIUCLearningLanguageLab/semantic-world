@@ -24,6 +24,7 @@ from semantic_world.wordforms.__main__ import main
 from semantic_world.wordforms.closed_class import (
     ENGLISH_AFFIXES,
     SCHWA,
+    SHORT_SHARE,
     Affix,
     add_closed_class,
     affix_candidates,
@@ -1060,3 +1061,36 @@ def test_an_affix_is_never_another_affix_with_the_schwa():
             and all(s.split(".AFFIX.")[0] == group[0].split(".AFFIX.")[0] for s in group)
             for group in run.lexicon.closed_class["identical_forms"]
         )
+
+
+def test_the_frequent_half_is_counted_over_the_words_the_corpus_uses(tmp_path):
+    """Jon's ruling WF.59 (stage d8b): the frequent half of the function words, which uses its
+    short forms, is counted over the words whose frequency in the corpus is above zero, which
+    the request gives as ``function_words_used``; the words come in order of frequency, so the
+    used ones come first. Without the key every word counts, as before. The resolved
+    configuration keeps the count, and a count beyond the words is an error."""
+    glosses = ["the", "a", "is", "not", "can", "two", "only"]
+
+    def request_with(**more):
+        path = tmp_path / "request.yaml"
+        data = {"function_words": glosses, "affixes": [], "inflect": [], **more}
+        path.write_text(yaml.safe_dump(data))
+        return config_with({}, request=str(path))
+
+    def used_forms(config) -> list[str]:
+        report = run_forms(config).lexicon.closed_class["function_words"]
+        return [report["pairs"][gloss]["used"] for gloss in glosses]
+
+    config = request_with(function_words_used=3)
+    assert config.closed_class.used == 3 and config.closed_class.glosses == tuple(glosses)
+    short = math.ceil(SHORT_SHARE * 3)
+    assert used_forms(config) == ["short"] * short + ["long"] * (len(glosses) - short)
+    plain = request_with()
+    assert plain.closed_class.used == len(glosses)
+    short = math.ceil(SHORT_SHARE * len(glosses))
+    assert used_forms(plain) == ["short"] * short + ["long"] * (len(glosses) - short)
+    resolved = config.resolved()
+    assert resolved["closed_class"]["function_words"]["used"] == 3
+    assert parse_config(resolved, "again").closed_class == config.closed_class
+    with pytest.raises(ConfigError, match="function_words_used"):
+        request_with(function_words_used=len(glosses) + 1)

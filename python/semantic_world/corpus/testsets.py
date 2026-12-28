@@ -119,6 +119,8 @@ import numpy as np
 from semantic_world.corpus.errors import CorpusError
 from semantic_world.corpus.facts import Facts
 from semantic_world.corpus.grammar import (
+    BACKWARD,
+    FORWARD,
     NounPhrase,
     Predication,
     SentencePlan,
@@ -153,12 +155,16 @@ from semantic_world.corpus.propositions import (
     ABLE_NOW,
     AGENT,
     ASYMMETRIC,
+    AT_LEAST,
+    AT_MOST,
+    BACKWARD_PARTNERS,
     CAN,
     CLASS,
     COMPARATIVE,
     COMPARISON,
     EFFECT,
     EVENT,
+    EXACT,
     FEATURE_KINDS,
     HAS,
     HIGH,
@@ -174,6 +180,7 @@ from semantic_world.corpus.propositions import (
     PATIENT,
     PLACE_EVENT,
     PRECONDITION,
+    PROFILE,
     PROGRESSIVE,
     PROJECTION,
     QUANTIFIERS,
@@ -181,20 +188,24 @@ from semantic_world.corpus.propositions import (
     SIMPLE,
     SOME,
     SOME_PREFIX,
+    SOMEOF_PREFIX,
     STATE,
     STATE_KIND,
     SYMMETRIC,
     TIMED_LEVELS,
     VERB,
     CategoryTerm,
+    Count,
     EventTerm,
     PairTerm,
     Predicate,
     Proposition,
     Truth,
+    count_word_concepts,
     is_property_feature,
     is_same_label,
     is_some_label,
+    is_someof_label,
 )
 from semantic_world.corpus.readings import readings
 from semantic_world.corpus.realize import as_json
@@ -222,7 +233,28 @@ of the second argument."""
 FORM = "form"
 """The change of the profile sets alone (stage c5b): the other form of a profile statement, the
 asymmetric statement for a symmetric pair fluent, and the reverse."""
-CHANGES = (PREDICATE, SUBJECT, QUANTIFIER, POLARITY, EVENT_SWAP, ROLE, CONDITION, OBJECT, FORM)
+FRAME = "frame"
+"""The frame change of the state sets (stage d8b, WM.80): a pair state on a pair fluent between
+entities with a backward word, restated in the backward frame, against the backward word with
+the forward fact's arguments ("the owl was below the mouse" after "the owl was above the
+mouse"), which is the role swap said backward. Both items of a pair are said in the backward
+frame; the role change tests the forward frame."""
+NUMBER = "number"
+"""The number change of the profile sets (stage d8b, WM.90): another count on a one-partner
+profile statement ("things hold at most two things" for "at most one")."""
+CHANGES = (
+    PREDICATE,
+    SUBJECT,
+    QUANTIFIER,
+    POLARITY,
+    EVENT_SWAP,
+    ROLE,
+    CONDITION,
+    OBJECT,
+    FORM,
+    FRAME,
+    NUMBER,
+)
 
 LAWLIKE = "lawlike"
 POSSIBLE = "possible"
@@ -299,12 +331,12 @@ LEVEL_CHANGES = {
     INSTANCE: (PREDICATE, SUBJECT, ROLE),
     INSTANCE_COMPARISON: (PREDICATE, ROLE),
     EVENT: (PREDICATE, SUBJECT, ROLE, OBJECT),
-    STATE: (PREDICATE, SUBJECT, ROLE, OBJECT),
+    STATE: (PREDICATE, SUBJECT, ROLE, OBJECT, FRAME),
     STATE_COMPARISON: (ROLE,),
     ABLE_NOW: (PREDICATE, SUBJECT),
     CAUSAL_EFFECT: (PREDICATE, POLARITY, EVENT_SWAP, ROLE, CONDITION),
     CAUSAL_PRECONDITION: (PREDICATE, POLARITY, EVENT_SWAP, ROLE),
-    PROFILE_LEVEL: (PREDICATE, FORM),
+    PROFILE_LEVEL: (PREDICATE, FORM, NUMBER),
 }
 """The changes that can apply at each level: only a class-level proposition has a quantifier,
 the ``able_now`` sets take a predicate swap and a subject swap, the state sets those and (stage
@@ -313,7 +345,20 @@ the object swap of a pair, location, or ``SAME`` state, the event sets the role 
 two-place event type and (stage c4c) the object swap of a place event type, the instance
 comparison sets a predicate swap (the scalar) and a role swap (the arguments), the state
 comparison set a role swap, and the causal sets the predicate, polarity, event, and role swaps,
-with the condition change for the effect statements."""
+with the condition change for the effect statements. Stage d8b adds the frame change of the
+state sets (WM.80) and the number change of the profile sets (WM.90)."""
+
+SAYABLE_COUNTS = (
+    Count(EXACT, 1),
+    Count(AT_MOST, 1),
+    Count(AT_LEAST, 1),
+    Count(EXACT, 2),
+    Count(AT_MOST, 2),
+    Count(AT_LEAST, 2),
+)
+"""The counts that a one-partner profile statement, true or false, can carry (stage d8b): the
+bounds the profiles guarantee, and the neighbors that the number change swaps in, as far as the
+language's number words reach."""
 
 INPUT_FIELDS = (
     "document",
@@ -368,7 +413,7 @@ def candidates(
 
     if isinstance(subject, EventTerm):
         return _causal_candidates(facts, proposition, change)
-    if isinstance(subject, PairTerm):
+    if isinstance(subject, PairTerm) or predicate.kind == PROFILE:
         return _profile_candidates(facts, proposition, change)
     world = facts.world
 
@@ -488,7 +533,13 @@ def candidates(
             if quantifier != proposition.quantifier
         ]
 
-    if predicate.kind == PAIR_STATE:
+    if change == FRAME:
+        # the backward word with the forward fact's arguments (stage d8b, WM.80): the role
+        # swap, said in the backward frame, of a pair state on a pair fluent with a backward
+        # word; a location, SAME, and a symmetric pair fluent have no frame
+        if predicate.kind != PAIR_STATE or not _frame_swappable(facts, predicate):
+            return []
+    elif predicate.kind == PAIR_STATE:
         # the arguments of a pair state exchanged (stage c4c): a pair fluent between entities
         # that is not symmetric; never SAME or a location, whose second argument is a place
         if not _role_swappable(facts, predicate):
@@ -497,6 +548,12 @@ def candidates(
         return []
     swapped = dataclasses.replace(predicate, patient=subject)
     return [dataclasses.replace(proposition, subject=predicate.patient, predicate=swapped)]
+
+
+def _frame_swappable(facts: Facts, predicate: Predicate) -> bool:
+    """Whether a pair state has a frame (stage d8b, WM.80): its pair fluent is between entities,
+    is not symmetric, and has a backward word."""
+    return _role_swappable(facts, predicate) and predicate.label in facts.backward_prepositions
 
 
 def _role_swappable(facts: Facts, predicate: Predicate) -> bool:
@@ -523,12 +580,16 @@ def _causal_candidates(facts: Facts, proposition: Proposition, change: str) -> l
     if change == PREDICATE:
         if predicate.pair_literal:
             # a pair literal keeps its kind (stage c5b): another pair fluent with a
-            # preposition, another SAME preposition, or SOME of another pair fluent between
-            # entities; the truth tests drop a pair fluent the event type cannot have
+            # preposition, another SAME preposition, SOME of another pair fluent between
+            # entities, or SOMEOF of another with a backward word; the truth tests drop a pair
+            # fluent the event type cannot have
             if is_same_label(predicate.label):
                 fluents: Sequence[str] = facts.same_prepositions
             elif is_some_label(predicate.label):
                 fluents = tuple(f"{SOME_PREFIX}{f}" for f in facts.entity_pair_prepositions)
+            elif is_someof_label(predicate.label):
+                # SOMEOF of another pair fluent with a backward word (stage d8b, WM.80)
+                fluents = tuple(f"{SOMEOF_PREFIX}{f}" for f in facts.backward_prepositions)
             else:
                 fluents = facts.pair_prepositions
         else:
@@ -586,8 +647,37 @@ def _causal_candidates(facts: Facts, proposition: Proposition, change: str) -> l
 def _profile_candidates(facts: Facts, proposition: Proposition, change: str) -> list[Proposition]:
     """The candidates of a profile statement (stage c5b): the same form about another pair
     fluent between entities with a preposition (``predicate``), or the other form about the
-    same pair fluent (``form``)."""
+    same pair fluent (``form``). A one-partner statement (stage d8b, WM.90) takes the same count
+    about another pair fluent of the same kind, a location fluent's partners among the
+    location fluents and an entity pair fluent's among the entity pair fluents with a backward
+    word for the backward form (``predicate``), or another count that the language can say
+    about the same pair fluent (``number``); its form has no other."""
     predicate = proposition.predicate
+    if predicate.counted_profile:
+        if change == PREDICATE:
+            if facts.world.is_location_fluent(predicate.label):
+                fluents: Sequence[str] = facts.location_prepositions
+            elif predicate.form == BACKWARD_PARTNERS:
+                fluents = tuple(
+                    f for f in facts.backward_prepositions if not facts.world.symmetric(f)
+                )
+            else:
+                fluents = facts.entity_pair_prepositions
+            return [
+                dataclasses.replace(proposition, predicate=dataclasses.replace(predicate, label=f))
+                for f in fluents
+                if f != predicate.label
+            ]
+        if change == NUMBER:
+            return [
+                dataclasses.replace(proposition, predicate=dataclasses.replace(predicate, count=c))
+                for c in SAYABLE_COUNTS
+                if c != predicate.count
+                and all(label in facts.named for label in count_word_concepts(c))
+            ]
+        return []
+    if change == NUMBER:
+        return []
     if change == PREDICATE:
         return [
             dataclasses.replace(
@@ -1387,13 +1477,16 @@ class TestSetBuilder:
         instance = referents[int(rng.integers(len(referents)))]
         final = time_index(scene.final)
         predicates: list[Predicate] = []
-        if change not in (ROLE, OBJECT):
+        if change not in (ROLE, OBJECT, FRAME):
             predicates += [Predicate(STATE_KIND, f) for f in self.facts.fluents]
             predicates += self.facts.numeric_pole_predicates()
         others = tuple(r for r in referents if r != instance and r in scene.participants)
         pairs = self.facts.pair_predicates(others, self.places_of(document))
         if change == ROLE:
             pairs = [p for p in pairs if _role_swappable(self.facts, p)]
+        if change == FRAME:
+            # a pair state with a frame (stage d8b): a backward word, and no symmetry
+            pairs = [p for p in pairs if _frame_swappable(self.facts, p)]
         predicates += pairs
         if not predicates:
             return None
@@ -1495,6 +1588,9 @@ class TestSetBuilder:
         items = []
         changed_item = None
         low = False
+        # the frame change says both items in the backward frame (stage d8b, WM.80); every
+        # other state item is forward, and a pair item with a backward word notes its frame
+        frame = BACKWARD if change == FRAME else FORWARD
         if true.predicate.kind == COMPARATIVE:
             # the word of a comparative item, "bigger" or "smaller", drawn half and half from
             # the pair's part of the tests stream, the same for both items (Jon's ruling 3 on
@@ -1515,7 +1611,7 @@ class TestSetBuilder:
                 is_bare = not sayable or (bare and self.truth.bare_plural_expresses(proposition))
             else:
                 is_bare = proposition.level == CLASS
-            record = self._input(name, number, document, proposition, is_bare, low)
+            record = self._input(name, number, document, proposition, is_bare, low, frame)
             if record is None:
                 return None
             assert proposition.grounding is not None
@@ -1550,6 +1646,11 @@ class TestSetBuilder:
             elif level == STATE:
                 meta["changed"] = proposition.grounding["changed"]
                 meta["changed_item"] = changed_item
+                if (
+                    proposition.predicate.kind == PAIR_STATE
+                    and proposition.predicate.label in self.facts.backward_prepositions
+                ):
+                    meta["frame"] = frame
             meta["grounding"] = proposition.grounding
             items.append(Item(record, meta, proposition))
         if level == PROFILE_LEVEL:
@@ -1594,10 +1695,12 @@ class TestSetBuilder:
         proposition: Proposition,
         bare: bool = False,
         low: bool = False,
+        frame: str = FORWARD,
     ) -> dict[str, Any] | None:
         """The model-facing fields of an item: its sentence, said as a continuation of its
-        document. ``low`` says a comparative with the low pole's word. None when a referent has
-        no noun."""
+        document. ``low`` says a comparative with the low pole's word, and ``frame`` (stage
+        d8b) ``backward`` says a pair state with the backward word, its second argument as the
+        sentence's subject. None when a referent has no noun."""
         planner = self.planner
         predicate = proposition.predicate
         referents: dict[str, str] = {}
@@ -1669,6 +1772,11 @@ class TestSetBuilder:
                     tense=proposition.tense if time else None,
                     time=time,
                 )
+            elif proposition.timed and frame == BACKWARD:
+                if predicate.kind != PAIR_STATE or target is None:
+                    raise CorpusError(f"a test item of {name} has no backward frame")
+                said = dataclasses.replace(timed_predication(proposition, subject), frame=BACKWARD)
+                subject = target
             elif proposition.timed:
                 said = timed_predication(proposition, target)
             else:

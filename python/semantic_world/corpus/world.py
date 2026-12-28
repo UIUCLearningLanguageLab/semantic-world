@@ -831,6 +831,22 @@ class World:
         parts = self._taxonomy.config.parts
         return max(parts.counts) if parts.on and parts.counts else 0
 
+    @property
+    def count_labels(self) -> tuple[str, ...]:
+        """The counts of the rich kinds of part (``COUNT.PART.<n>``, stage d5a), in symbol
+        order; empty without rich kinds."""
+        return tuple(self._taxonomy.features.count_labels)
+
+    def is_count(self, label: str) -> bool:
+        """Whether a label is a count of a kind of part (stage d8b): what a counting determiner
+        on a part noun counts."""
+        return label in self.count_labels
+
+    def count_column(self, label: str) -> np.ndarray:
+        """Every entity's count of one rich kind of part (stage d8b, WM.90), in instance
+        order."""
+        return self._taxonomy.instances.counts[:, self.count_labels.index(label)]
+
     # Places (stage c4b) ----------------------------------------------------------------------
 
     def is_place(self, label: str) -> bool:

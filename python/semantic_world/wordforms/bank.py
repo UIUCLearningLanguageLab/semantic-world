@@ -147,6 +147,7 @@ def shape_settings(config: Config) -> ClosedClassConfig:
     return ClosedClassConfig(
         glosses=(),
         gloss_order=(),
+        used=0,
         function_source="pseudo",
         function_shapes=dict(DEFAULT_FUNCTION_SHAPES),
         min_distance=2,

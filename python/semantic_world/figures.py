@@ -776,6 +776,10 @@ def corpus_figures(folder: str | Path) -> dict[str, Any]:
                     "blocked_place_sentences",
                     "blocked_move_sentences",
                     "place_description_sentences",
+                    # stage d8b: the sentences about pair fluents with a backward word, and
+                    # the backward ones among them
+                    "framed_pair_state_sentences",
+                    "backward_pair_state_sentences",
                 )
             },
             "place_comparative_sentences": stats["comparisons"].get("place_comparative_sentences"),
@@ -911,7 +915,8 @@ CORPUS_OFF_SETTINGS: dict[str, Any] = {
             "place_relation": 0,
             "part_property": 0,
             "arrangement": 0,
-        }
+        },
+        "backward_rate": 0,
     },
     "quantifiers": {"numbers": {"enabled": False}},
     "propositions": {"rule_statements": {"places": False}},
@@ -919,7 +924,7 @@ CORPUS_OFF_SETTINGS: dict[str, Any] = {
 
 
 def corpus_config_off(name: str) -> dict[str, Any]:
-    """The corpus configuration of ``name`` with the corpus settings of stage d8a off, as a
+    """The corpus configuration of ``name`` with the corpus settings of stages d8a and d8b off, as a
     mapping: the settings of :data:`CORPUS_OFF_SETTINGS` merged into the file's."""
     data = yaml.safe_load((REPO / CORPUS_CONFIGS[name]).read_text(encoding="utf-8"))
     for key, value in CORPUS_OFF_SETTINGS.items():
@@ -934,8 +939,8 @@ def corpus_config_off(name: str) -> dict[str, Any]:
 
 
 def corpus_hash_settings_off(name: str, folder: str | Path) -> str:
-    """The hash of ``documents.jsonl`` of the corpus ``name`` with the corpus settings of stage
-    d8a off, generated into ``folder``."""
+    """The hash of ``documents.jsonl`` of the corpus ``name`` with the corpus settings of stages
+    d8a and d8b off, generated into ``folder``."""
     from semantic_world.corpus import config_from_mapping, generate
 
     corpus = generate(config_from_mapping(corpus_config_off(name)))

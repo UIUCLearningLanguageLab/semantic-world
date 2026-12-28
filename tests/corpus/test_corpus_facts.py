@@ -547,8 +547,11 @@ def test_long_terms_are_stated_unless_a_cap_is_set(cases) -> None:
         }
         over = sum(count for length, count in lengths.items() if length > cap)
         skipped = capped.rule_report["skipped"]
-        # a term that is skipped for another reason is not counted against the cap
-        assert skipped[SKIP_MAX_LITERALS] >= over
+        # a term that is skipped for another reason is not counted against the cap; the terms
+        # of the place taxonomy's rules (stage d8a, WM.78) are among the statements, and the
+        # report counts their skips apart
+        places_skipped = capped.rule_report["places"]["skipped"]
+        assert skipped[SKIP_MAX_LITERALS] + places_skipped[SKIP_MAX_LITERALS] >= over
         assert capped.rule_report["stated"] + sum(skipped.values()) == uncapped.rule_report["terms"]
 
 

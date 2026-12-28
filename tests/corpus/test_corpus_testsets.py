@@ -142,7 +142,10 @@ def test_every_false_item_fails_and_differs_by_exactly_one_change(cases, name) -
     # the object change (stage c4c) applies to pair, location, and SAME states and to events of
     # place event types, all about a time point: test_corpus_pairs_places.py tests it
     assert made[OBJECT] == 0
-    assert all(count > 10 for change, count in made.items() if change != OBJECT), made
+    # the frame and number changes (stage d8b) apply to pair states with a backward word and
+    # to one-partner profile statements: test_corpus_stage_d8b.py tests them
+    skipped = (OBJECT, "frame", "number")
+    assert all(count > 10 for change, count in made.items() if change not in skipped), made
 
 
 def test_changes_that_can_apply(cases) -> None:

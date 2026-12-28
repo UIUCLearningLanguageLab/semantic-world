@@ -23,3 +23,6 @@ instances:
 
 scalars:
   count: 1
+
+rules:
+  input_type_weights: {property: 1, part: 1, scalar: 0.1}   # the place scalars read rarely by the place rules (Jon's ruling WM.182, stage d8b): at 0.1 a place rule reads a scalar about as often as an entity rule does, measured over seeds 1 to 20

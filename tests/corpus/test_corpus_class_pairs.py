@@ -68,12 +68,14 @@ from semantic_world.corpus.propositions import (
     CAUSAL_KINDS,
     CLASS,
     COMPARATIVE,
+    COUNT_FORMS,
     EFFECT,
     NEC_ALL,
     PAIR_STATE,
     PATIENT,
     PRECONDITION,
     PROFILE,
+    PROFILE_FORMS,
     SYMMETRIC,
     EventTerm,
     PairTerm,
@@ -231,8 +233,8 @@ def _record_pair_entries(record: dict, leaf: str) -> set[tuple]:
     ``(kind, role, label, value)``: an unconditional pair effect and a pair literal about the
     role of the first argument; on a symmetric pair fluent, and for ``SAME``, about the agent
     alone, in whichever direction the definition writes the entry (Jon's ruling 4 of WM.75: no
-    mirror statements); ``SOME`` about its role. ``SOMEOF``, and an effect under a condition,
-    give none here (the conditional statements are judged by the oracle alone)."""
+    mirror statements); ``SOME`` and ``SOMEOF`` about their role. An effect under a condition
+    gives none here (the conditional statements are judged by the oracle alone)."""
     symmetric = {s["label"] for s in record["symbols"] if s.get("symmetry") == "symmetric"}
     entry = next(e for e in record["event_types"] if e["label"] == leaf)
     found: set[tuple] = set()
@@ -252,6 +254,9 @@ def _record_pair_entries(record: dict, leaf: str) -> set[tuple]:
             found.add((PRECONDITION, AGENT, f"SAME.{literal['pair_fluent']}", value))
         elif kind == "pair_some":
             found.add((PRECONDITION, literal["role"], f"SOME.{literal['pair_fluent']}", value))
+        elif kind == "pair_someof":
+            # stated with the pair fluent's backward word (stage d8b, WM.80)
+            found.add((PRECONDITION, literal["role"], f"SOMEOF.{literal['pair_fluent']}", value))
     return found
 
 
@@ -276,7 +281,12 @@ def test_statements_with_pair_literals_are_the_definitions_entries(worlds, name)
             entries = _record_pair_entries(record, leaf)
             shared = entries if shared is None else shared & entries
         for kind, role, fluent, value in shared or ():
-            word = fluent.removeprefix("SOME.")  # SOME is said with the pair fluent's preposition
+            if fluent.startswith("SOMEOF."):
+                # SOMEOF needs the pair fluent's backward word (stage d8b, WM.80)
+                word = fluent.removeprefix("SOMEOF.") + ".BACKWARD"
+            else:
+                # SOME is said with the pair fluent's preposition
+                word = fluent.removeprefix("SOME.")
             if word not in facts.named:
                 continue
             if entry["kind"] == "place_event_type" and role != AGENT:
@@ -321,8 +331,12 @@ def test_statements_with_pair_literals_are_the_definitions_entries(worlds, name)
             )
             assert facts.truth.evaluate(flipped).true is False
             assert oracle.causal(flipped.to_json()) is False
-    # no statement is made for SOMEOF (WM.55): no label of a statement names it
-    assert not any("SOMEOF" in p.predicate.label for p in facts.causal_statements())
+    # a statement for SOMEOF needs the pair fluent's backward word (stage d8b, WM.80)
+    assert all(
+        p.predicate.label.removeprefix("SOMEOF.") in facts.backward_prepositions
+        for p in facts.causal_statements()
+        if "SOMEOF" in p.predicate.label
+    )
     # the report counts every pair entry once, stated or not
     report = facts.causal_report["pair_entries"]
     assert report["stated"] + sum(report["unstated"].values()) == (
@@ -378,13 +392,25 @@ def test_profile_statements_are_the_symmetries_of_the_definition(worlds, name) -
         assert evaluation.grounding["can_hold"] is False
         assert all(p.predicate.label != label for p in facts.profile_statements())
     statements = facts.profile_statements()
-    assert {(p.predicate.label, p.predicate.form) for p in statements} == expected
+    # the one-partner statements (stage d8b) are test_corpus_stage_d8b.py's
+    assert {
+        (p.predicate.label, p.predicate.form)
+        for p in statements
+        if p.predicate.form in PROFILE_FORMS
+    } == expected
     for statement in statements:
+        if statement.predicate.form not in PROFILE_FORMS:
+            continue  # a one-partner statement (stage d8b)
         assert isinstance(statement.subject, PairTerm)
         assert statement.quantifier == NEC_ALL and statement.polarity
         assert statement.predicate.kind == PROFILE
         assert facts.truth.is_true(statement)
-        assert facts.profile_statements(statement.predicate.label) == (statement,)
+        # the statements of one pair fluent: its symmetry and, since stage d8b, its one-partner
+        # statement when it has one
+        of_label = facts.profile_statements(statement.predicate.label)
+        assert statement in of_label
+        label = statement.predicate.label
+        assert of_label == tuple(p for p in statements if p.predicate.label == label)
         grounding = statement.grounding
         assert grounding["symmetry"] == statement.predicate.form
         assert grounding["test"] == "definition" and isinstance(grounding["can_hold"], bool)
@@ -437,7 +463,7 @@ def test_the_hand_worlds_hold_every_kind_of_statement(worlds, name) -> None:
             kinds[(p.predicate.kind, what, p.predicate.value)] += 1
         if p.subject.place_event(facts.world):
             kinds["place"] += 1
-    forms = {p.predicate.form for p in facts.profile_statements()}
+    forms = {p.predicate.form for p in facts.profile_statements()} - set(COUNT_FORMS)
     if name == "tiny_pairs":
         assert kinds[(EFFECT, "pair", True)] and kinds[(EFFECT, "pair", False)]
         assert kinds[(PRECONDITION, "pair", True)] and kinds[(PRECONDITION, "pair", False)]
@@ -473,6 +499,8 @@ def test_profile_statements_hold_in_the_replayed_scenes(worlds, name) -> None:
         assert seen > 0, "the scenes hold pairs of the pair fluent"
         assert statement.grounding["can_hold"] is True
         assert oracle.profile_held(form, scenes)
+        if statement.predicate.form in COUNT_FORMS:
+            continue  # the one-partner statements' false items: test_corpus_stage_d8b.py
         other = SYMMETRIC if statement.predicate.form == ASYMMETRIC else ASYMMETRIC
         form["predicate"]["form"] = other
         assert not oracle.profile_held(form, scenes)
@@ -601,7 +629,12 @@ def _check_tree(sentence, plan: SentencePlan, word_order: dict[str, str]) -> Non
         if predication.object.bound_pronoun:
             assert [c[0] for c in target[1:]] == ["Pro"]
         else:
-            assert {c[0] for c in target[1:]} == {"Det", "N"}
+            tags = {c[0] for c in target[1:]}
+            if predication.object.counted:
+                # a counted object (stage d8b): "at most one thing"
+                assert "Num" in tags and tags <= {"Det", "Num", "N"}
+            else:
+                assert tags == {"Det", "N"}
             assert not _children(verb_phrase, "Neg")
         # the clause order of the subject, the verb (its auxiliary), and the object
         (auxiliary,) = _children(verb_phrase, "AUX")
@@ -616,8 +649,8 @@ def _check_tree(sentence, plan: SentencePlan, word_order: dict[str, str]) -> Non
         if adverbs:
             edge = verb_phrase[-1] if word_order["before"] == "after_predicate" else verb_phrase[1]
             assert edge is adverbs[0]
-    if not plan.profile:
-        return
+    if not plan.profile or plan.subject.clause is None:
+        return  # a one-partner statement (stage d8b) has a plain subject, "things"
     # the relative clause of a profile statement's subject
     (relative,) = _children(subject, "RC")
     (inner_subject,) = _children(relative, "NP-SBJ")

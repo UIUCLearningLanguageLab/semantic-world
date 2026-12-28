@@ -145,6 +145,7 @@ proposition is true, and whether a document can state it (``felicitous``).
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -160,6 +161,7 @@ from semantic_world.corpus.histories import (
     time_index,
     time_label,
 )
+from semantic_world.corpus.lexicon import BACKWARD_SUFFIX, NUMBER_WORDS
 from semantic_world.corpus.world import (
     ENTITY,
     EVERYPLACE,
@@ -283,6 +285,25 @@ not above them", with ``NOT`` in the scope)."""
 SYMMETRIC = "symmetric"
 ASYMMETRIC = "asymmetric"
 PROFILE_FORMS = (SYMMETRIC, ASYMMETRIC)
+"""The forms of the symmetry statements (stage c5a)."""
+PARTNERS = "partners"
+"""The form of a one-partner profile statement (stage d8b, WM.90) about the partners of the
+subject as the first argument of its pair fluent: "things hold at most one thing" (a functional
+pair fluent, ``count`` at most 1), "things are at only one place" (a total one, exactly 1)."""
+BACKWARD_PARTNERS = "backward_partners"
+"""The form of a one-partner profile statement about the partners of the subject as the second
+argument, said with the backward word: "things are held by at most one thing" (a backward
+functional pair fluent, WM.82)."""
+COUNT_FORMS = (PARTNERS, BACKWARD_PARTNERS)
+ALL_PROFILE_FORMS = PROFILE_FORMS + COUNT_FORMS
+EXACT = "exact"
+AT_LEAST = "at_least"
+AT_MOST = "at_most"
+COUNT_OPERATORS = (EXACT, AT_LEAST, AT_MOST)
+"""The operators of a counting determiner (stage d8b, WM.90): a bare number word says ``exact``
+or ``at_least`` by ``quantifiers.numbers.expresses``, ``AT_LEAST`` and ``AT_MOST`` with a number
+say theirs, and ``ONLY`` with ``ONE`` says exactly one. The logical form always records the
+operator."""
 VACUOUS_SKIP, VACUOUS_STATE = VACUOUS
 VACUOUS_FIXED_FLUENT = "fixed_fluent"
 """A state or change about a Boolean fluent one of whose values can never hold, by the
@@ -295,7 +316,15 @@ VACUOUS_EVENT_TYPE = "never_performable"
 """An ``able_now`` negative, or a causal statement, about an event type that no binding can
 ever perform."""
 VACUOUS_KINDS = (VACUOUS_FIXED_FLUENT, VACUOUS_PAIR, VACUOUS_EVENT_TYPE)
+VACUOUS_INDIVIDUAL_KINDS = (VACUOUS_FIXED_FLUENT, VACUOUS_PAIR, VACUOUS_EVENT_TYPE)
+"""The kinds the rule by individual can find (Jon's rulings WM.183, stage d8b, and WM.187, its
+follow-up: an ``able_now`` negative about an individual that can never perform the event
+type)."""
 SOME_PREFIX = "SOME."
+SOMEOF_PREFIX = "SOMEOF."
+"""The prefix of the label of a ``SOMEOF`` literal in a causal statement (stage d8b, WM.80):
+``SOMEOF.PAIRFL.2(VAR.1)`` says that the role stands second in some pair, which only the backward
+word can say, "things that drink are below some things before"."""
 """The prefix of the label of a ``SOME`` literal in a causal statement (stage c5a, WM.55):
 ``SOME.PAIRFL.2`` in ``BEFORE(EVENTVAR.1, NOT SOME.PAIRFL.2(VAR.1))``, "are near no things
 before". The word is the pair fluent's preposition, with a quantified object."""
@@ -359,6 +388,9 @@ LABEL_KEY = "label"
 the state predicate's fluent included (Jon's ruling of October 9, 2026, on the stage a7a
 question 4: the specification's ``fluent`` key becomes ``label``, like every other kind)."""
 _JSON_KEY = dict.fromkeys(KINDS, LABEL_KEY)
+COUNT_MARK = "COUNT."
+"""The prefix of a count of a kind of part (``COUNT.PART.3``, stage d5a), as a count literal's
+``feature`` names it (stage d8b)."""
 HISTORY = "history"
 """A state, a change, or an ``able_now`` proposition: judged by replaying the scene."""
 AGENT = "agent"
@@ -423,16 +455,26 @@ def is_some_label(label: str) -> bool:
     return label.startswith(SOME_PREFIX)
 
 
+def is_someof_label(label: str) -> bool:
+    """Whether a label is a ``SOMEOF`` literal's (``SOMEOF.PAIRFL.2``, stage d8b)."""
+    return label.startswith(SOMEOF_PREFIX)
+
+
 def is_pair_literal_label(label: str) -> bool:
     """Whether a label is one a pair literal of a causal statement has (stage c5a): a pair
-    fluent, ``SAME`` on one, or ``SOME`` on one."""
-    return is_pair_label(label) or is_same_label(label) or is_some_label(label)
+    fluent, ``SAME`` on one, ``SOME`` on one, or (stage d8b) ``SOMEOF`` on one."""
+    return (
+        is_pair_label(label)
+        or is_same_label(label)
+        or is_some_label(label)
+        or is_someof_label(label)
+    )
 
 
 def pair_fluent_of_label(label: str) -> str:
     """The pair fluent that a pair literal's label reads: ``PAIRFL.2`` of ``PAIRFL.2``,
-    ``SAME.PAIRFL.2``, and ``SOME.PAIRFL.2``."""
-    for prefix in (SAME_PREFIX, SOME_PREFIX):
+    ``SAME.PAIRFL.2``, ``SOME.PAIRFL.2``, and ``SOMEOF.PAIRFL.2``."""
+    for prefix in (SAME_PREFIX, SOMEOF_PREFIX, SOME_PREFIX):
         if label.startswith(prefix):
             return label[len(prefix) :]
     return label
@@ -443,13 +485,84 @@ def other_role(role: str) -> str:
     return PATIENT if role == AGENT else AGENT
 
 
+def backward_concept(pair_fluent: str) -> str:
+    """The concept of a pair fluent's backward word, "below" for "above" (stage d8b, WM.80),
+    as the lexicon names it: ``PAIRFL.3.BACKWARD``."""
+    return f"{pair_fluent}{BACKWARD_SUFFIX}"
+
+
+def count_word_concepts(count: Count) -> list[str]:
+    """The function words that say a counting determiner (stage d8b, WM.90), as the lexicon's
+    concepts: the number word, and ``ONLY`` for exactly one, ``AT_LEAST``, or ``AT_MOST``. A
+    bare number word says exactly, or at least, by ``quantifiers.numbers.expresses``: an exact
+    count above one needs no count word, and the grammar refuses it when the setting says at
+    least."""
+    if count.number > len(NUMBER_WORDS):
+        raise ValueError(f"no number word says {count.number}")
+    labels = [NUMBER_WORDS[count.number - 1].upper()]
+    if count.operator == EXACT and count.number == 1:
+        labels.append("ONLY")
+    elif count.operator == AT_LEAST:
+        labels.append("AT_LEAST")
+    elif count.operator == AT_MOST:
+        labels.append("AT_MOST")
+    return labels
+
+
+@dataclass(frozen=True)
+class Count:
+    """A counting determiner's meaning (stage d8b, WM.90): an operator and a number, "at most
+    one", "at least two", "exactly three". In the JSON logical form it is ``{"operator":
+    "at_most", "number": 1}``."""
+
+    operator: str
+    number: int
+
+    def __post_init__(self) -> None:
+        if self.operator not in COUNT_OPERATORS:
+            raise ValueError(f"unknown count operator {self.operator!r}")
+        if self.number < 1:
+            raise ValueError("a count is of one or more")
+
+    def holds(self, n: int) -> bool:
+        """Whether a number of partners, or of parts, satisfies the count."""
+        if self.operator == EXACT:
+            return n == self.number
+        if self.operator == AT_LEAST:
+            return n >= self.number
+        return n <= self.number
+
+    @property
+    def symbol(self) -> str:
+        return {EXACT: "==", AT_LEAST: ">=", AT_MOST: "<="}[self.operator]
+
+    def to_json(self) -> dict[str, Any]:
+        return {"operator": self.operator, "number": self.number}
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> Count:
+        return cls(data["operator"], int(data["number"]))
+
+    @classmethod
+    def from_symbol(cls, symbol: str, number: int) -> Count:
+        operator = {"==": EXACT, ">=": AT_LEAST, "<=": AT_MOST}[symbol]
+        return cls(operator, number)
+
+
+_COUNT_LITERAL = re.compile(r"^(COUNT\.PART\.\d+) (==|>=|<=) (\d+)$")
+
+
 @dataclass(frozen=True)
 class Literal:
     """One literal of a restriction: a PROPERTY or PART feature, positive or negative, or a
-    scalar pole (``SCALARDIM.1.HIGH``), which is always positive."""
+    scalar pole (``SCALARDIM.1.HIGH``), which is always positive, or (stage d8b, WM.90) a count
+    of a kind of part with a counting determiner, "with at least two wings", whose ``feature`` is
+    the count (``COUNT.PART.3``) and whose ``count`` is the determiner's meaning; it is always
+    positive, and its string form is ``COUNT.PART.3 >= 2``."""
 
     feature: str
     positive: bool = True
+    count: Count | None = None
 
     @property
     def pole(self) -> bool:
@@ -458,19 +571,36 @@ class Literal:
 
     @property
     def sort_key(self) -> tuple:
-        prefix, _, rest = self.feature.partition(".")
+        feature = self.feature.removeprefix(COUNT_MARK)
+        prefix, _, rest = feature.partition(".")
         number, _, pole = rest.partition(".")
         return (
             _LITERAL_ORDER.get(prefix + ".", 3),
             int(number) if number.isdecimal() else 0,
             pole,
+            "" if self.count is None else str(self.count.to_json()),
         )
 
+    @property
+    def counted(self) -> bool:
+        """Whether the literal counts a kind of part (stage d8b)."""
+        return self.count is not None
+
+    @property
+    def part(self) -> str:
+        """The kind of part a count literal counts (``PART.3`` of ``COUNT.PART.3``)."""
+        return self.feature.removeprefix(COUNT_MARK)
+
     def __str__(self) -> str:
+        if self.count is not None:
+            return f"{self.feature} {self.count.symbol} {self.count.number}"
         return self.feature if self.positive else f"not {self.feature}"
 
     @classmethod
     def parse(cls, text: str) -> Literal:
+        match = _COUNT_LITERAL.match(text)
+        if match is not None:
+            return cls(match.group(1), True, Count.from_symbol(match.group(2), int(match.group(3))))
         if text.startswith("not "):
             return cls(text[4:], False)
         return cls(text)
@@ -541,7 +671,14 @@ class CategoryTerm:
 
     def concepts(self) -> list[str]:
         """The concepts that the term needs words for, its clauses' included."""
-        labels = [self.category] + [x.feature for x in self.restriction]
+        labels = [self.category]
+        for literal in self.restriction:
+            if literal.count is not None:
+                # a counted part noun (stage d8b): the part's noun and the count's words
+                labels.append(literal.part)
+                labels += count_word_concepts(literal.count)
+            else:
+                labels.append(literal.feature)
         for clause in self.clauses:
             labels.append(clause.label)
             if clause.other is not None:
@@ -794,11 +931,21 @@ class Predicate:
     ``state`` whose label is a numeric fluent, ``raises`` or ``lowers`` for an effect statement
     about one."""
     form: str | None = None
-    """Profile statements only (stage c5a): ``symmetric`` or ``asymmetric``."""
+    """Profile statements only (stage c5a): ``symmetric`` or ``asymmetric``, or (stage d8b)
+    ``partners`` or ``backward_partners`` for a one-partner profile statement, with a
+    ``count``."""
+    count: Count | None = None
+    """A one-partner profile statement (stage d8b, WM.90): the counting determiner of its
+    object, "at most one thing", "only one place"."""
 
     @property
     def causal(self) -> bool:
         return self.kind in CAUSAL_KINDS
+
+    @property
+    def counted_profile(self) -> bool:
+        """Whether the predicate is a one-partner profile statement's (stage d8b)."""
+        return self.kind == PROFILE and self.form in COUNT_FORMS
 
     @property
     def pair_literal(self) -> bool:
@@ -848,6 +995,8 @@ class Predicate:
             data["direction"] = self.direction
         if self.form is not None:
             data["form"] = self.form
+        if self.count is not None:
+            data["count"] = self.count.to_json()
         return data
 
     @classmethod
@@ -858,6 +1007,7 @@ class Predicate:
             patient = (
                 patient["instance"] if "instance" in patient else CategoryTerm.from_json(patient)
             )
+        count = data.get("count")
         return cls(
             kind,
             data[_JSON_KEY[kind]],
@@ -866,6 +1016,7 @@ class Predicate:
             data.get("value"),
             data.get("direction"),
             data.get("form"),
+            None if count is None else Count.from_json(count),
         )
 
 
@@ -916,8 +1067,10 @@ class Proposition:
 
     @property
     def profile(self) -> bool:
-        """Whether the proposition is a profile statement (stage c5a)."""
-        return isinstance(self.subject, PairTerm)
+        """Whether the proposition is a profile statement: a symmetry statement, whose subject
+        is a pair term (stage c5a), or a one-partner statement (stage d8b), whose subject is the
+        bare generic noun and whose predicate carries the count."""
+        return isinstance(self.subject, PairTerm) or self.predicate.kind == PROFILE
 
     def causal_record(self) -> dict[str, Any] | None:
         """The definition entry that a causal statement states (the ``causal`` record of
@@ -978,6 +1131,23 @@ class Proposition:
         elif is_some_label(predicate.label):
             # SOME is said with the pair fluent's preposition and a quantified object
             labels.append(pair_fluent_of_label(predicate.label))
+        elif is_someof_label(predicate.label):
+            # SOMEOF is said with the backward word and a quantified object (stage d8b, WM.80)
+            labels.append(backward_concept(pair_fluent_of_label(predicate.label)))
+        elif predicate.counted_profile:
+            # a one-partner profile statement (stage d8b): the preposition, or the backward
+            # word, and the generic noun of its object, a thing or a place
+            labels.append(
+                backward_concept(predicate.label)
+                if predicate.form == BACKWARD_PARTNERS
+                else predicate.label
+            )
+            if world is not None and world.signature(predicate.label)[1] == PLACE_SORT:
+                labels.append(SOMEPLACE)
+            else:
+                labels.append(THING)
+            assert predicate.count is not None
+            labels += count_word_concepts(predicate.count)
         else:
             labels.append(predicate.label)
         if predicate.comparison is not None and predicate.comparison not in (ENTITY, RANGE):
@@ -1194,8 +1364,10 @@ def literal_matches(
     either role, because the literal reads both directions of its pair; ``SAME.PAIRFL.k(x,
     y)`` of the statement about either role whose ``fluent`` is ``SAME.PAIRFL.k``, because two
     things share a partner both ways; ``SOME.PAIRFL.k(x)`` of the statement about ``x`` whose
-    ``fluent`` is ``SOME.PAIRFL.k``. A ``SOMEOF`` literal and a numeric threshold literal are
-    the entries of no statement (WM.55 and decision 23)."""
+    ``fluent`` is ``SOME.PAIRFL.k``; since stage d8b (WM.80) ``SOMEOF.PAIRFL.k(x)`` is the
+    entry of the statement about ``x`` whose ``fluent`` is ``SOMEOF.PAIRFL.k``, which the
+    backward word says. A numeric threshold literal is the entry of no statement (decision
+    23)."""
     if literal.numeric or value is None or bool(literal.value) != value:
         return False
     if not literal.pair:
@@ -1208,6 +1380,8 @@ def literal_matches(
         return False
     if is_some_label(fluent):
         return literal.kind == "pair_some" and literal.first == role
+    if is_someof_label(fluent):
+        return literal.kind == "pair_someof" and literal.first == role
     if is_same_label(fluent):
         return literal.kind == "pair_same"
     if not is_pair_label(fluent) or literal.kind != "pair":
@@ -1242,6 +1416,11 @@ class Truth:
         """``skip`` or ``state`` (stage d8a, WM.92): whether :meth:`grounded` and the test
         sets leave out a proposition whose truth follows from the reachability analysis."""
         self._vacuous_seen: dict[str, set[tuple[Any, ...]]] = {k: set() for k in VACUOUS_KINDS}
+        self._vacuous_seen_individual: dict[str, set[tuple[Any, ...]]] = {
+            k: set() for k in VACUOUS_INDIVIDUAL_KINDS
+        }
+        self._never_for_individual: dict[tuple[str, str], set[bool]] | None = None
+        self._never_able: dict[str, frozenset[str]] | None = None
         self.symmetric_pairs: frozenset[str] = frozenset(
             label for label in world.pair_fluents if world.symmetric(label)
         )
@@ -1349,7 +1528,12 @@ class Truth:
             below = world.below(term.category)
             keep = np.ones(len(below), dtype=bool)
             for literal in term.restriction:
-                if literal.pole:
+                if literal.count is not None:
+                    # a counted part noun (stage d8b, WM.90): the entities whose count of the
+                    # kind of part satisfies the determiner
+                    counts = world.count_column(literal.feature)[below]
+                    keep &= np.array([literal.count.holds(int(n)) for n in counts], dtype=bool)
+                elif literal.pole:
                     keep &= self.pole_mask(literal.feature, term.category)[0][below]
                 else:
                     keep &= world.column(literal.feature)[below] == int(literal.positive)
@@ -1533,7 +1717,22 @@ class Truth:
     def vacuous(self, proposition: Proposition) -> str | None:
         """The kind of emptiness of a proposition whose truth, or falsity, follows from the
         world's reachability analysis alone (``docs/specs/WORLD_PHASE_D.md``, "Empty truths",
-        Jon's ruling WM.92), or None. The analysis is by symbol: a state or a change about a
+        Jon's ruling WM.92), or None: by symbol (:meth:`vacuous_by_symbol`), and where the
+        world runs the analysis by individual, by individual too (:meth:`vacuous_by_individual`,
+        Jon's ruling WM.183, stage d8b)."""
+        found = self._vacuous(proposition)
+        return None if found is None else found[0]
+
+    def _vacuous(self, proposition: Proposition) -> tuple[str, bool] | None:
+        """The kind of emptiness, and whether the rule by individual found it."""
+        kind = self.vacuous_by_symbol(proposition)
+        if kind is not None:
+            return kind, False
+        kind = self.vacuous_by_individual(proposition)
+        return None if kind is None else (kind, True)
+
+    def vacuous_by_symbol(self, proposition: Proposition) -> str | None:
+        """The rule by symbol (stage d8a): a state or a change about a
         Boolean fluent is empty when the fluent's other value, or the value the change reaches,
         can never hold (``VACUOUS_FIXED_FLUENT``); a pair state or change, or a profile
         statement, when no pair of its pair fluent can ever hold (``VACUOUS_PAIR``, the rule of
@@ -1583,15 +1782,83 @@ class Truth:
                 return VACUOUS_FIXED_FLUENT
         return None
 
+    @property
+    def never_for_individual(self) -> dict[tuple[str, str], set[bool]]:
+        """With the analysis by individual (``analysis.reachability: individual``): the values
+        that a fact can never take for an individual, or for an ordered pair of individuals
+        (``"INSTANCE.1.1, INSTANCE.2.1"``, as the analysis writes it), from the analysis's
+        exceptions. Empty at the symbol level."""
+        if self._never_for_individual is None:
+            never: dict[tuple[str, str], set[bool]] = {}
+            reachability = self.world.reachability
+            if reachability.level == "individual":
+                for exception in reachability.exceptions:
+                    value = exception["value"]
+                    if isinstance(value, str):
+                        value = value.lower() == "true"
+                    key = (str(exception["fact"]), str(exception["individual"]))
+                    never.setdefault(key, set()).add(bool(value))
+            self._never_for_individual = never
+        return self._never_for_individual
+
+    @property
+    def never_able(self) -> dict[str, frozenset[str]]:
+        """With the analysis by individual: for each event type, the individuals its
+        requirement admits that can never perform it (Jon's ruling WM.187), as the analysis
+        records them. Empty at the symbol level."""
+        if self._never_able is None:
+            reachability = self.world.reachability
+            self._never_able = (
+                {label: frozenset(found) for label, found in reachability.never_able.items()}
+                if reachability.level == "individual"
+                else {}
+            )
+        return self._never_able
+
+    def vacuous_by_individual(self, proposition: Proposition) -> str | None:
+        """The rule by individual (Jon's ruling WM.183, stage d8b), where the world runs the
+        analysis by individual: a state about a Boolean fluent is empty when its subject could
+        never have had the other value (``VACUOUS_FIXED_FLUENT``), a change when its subject
+        can never have both values, and a pair state or change when its pair can never hold
+        (``VACUOUS_PAIR``); and, since the stage's follow-up (Jon's ruling WM.187), an
+        ``able_now`` negative when its subject can never perform the event type
+        (``VACUOUS_EVENT_TYPE``): "could not ... now" is said only where it could have been
+        otherwise for that individual. None at the symbol level."""
+        predicate, level = proposition.predicate, proposition.level
+        if not isinstance(proposition.subject, str):
+            return None
+        subject = proposition.subject
+        if level == ABLE_NOW:
+            if proposition.polarity:
+                return None
+            never_able = self.never_able.get(predicate.label)
+            return VACUOUS_EVENT_TYPE if never_able and subject in never_able else None
+        never = self.never_for_individual
+        if not never or level not in (STATE, CHANGE):
+            return None
+        if predicate.kind == PAIR_STATE:
+            key = (predicate.label, f"{subject}, {predicate.patient}")
+            return VACUOUS_PAIR if True in never.get(key, ()) else None
+        if predicate.kind == STATE_KIND and not predicate.numeric:
+            values = never.get((predicate.label, subject))
+            if not values:
+                return None
+            if level == STATE:
+                return VACUOUS_FIXED_FLUENT if (not proposition.polarity) in values else None
+            return VACUOUS_FIXED_FLUENT
+        return None
+
     def empty(self, proposition: Proposition) -> bool:
         """Whether the corpus leaves the proposition out as empty (WM.92): it is
         :meth:`vacuous`, and the setting skips such propositions. A skipped proposition is
-        counted once by kind for the statistics (:meth:`vacuous_report`)."""
+        counted once by kind for the statistics (:meth:`vacuous_report`), and those the rule
+        by individual found apart."""
         if not self.skips_vacuous:
             return False
-        kind = self.vacuous(proposition)
-        if kind is None:
+        found = self._vacuous(proposition)
+        if found is None:
             return False
+        kind, by_individual = found
         subject = proposition.subject
         key = (
             proposition.level,
@@ -1605,15 +1872,23 @@ class Truth:
             proposition.time,
         )
         self._vacuous_seen[kind].add(key)
+        if by_individual:
+            self._vacuous_seen_individual[kind].add(key)
         return True
 
     def vacuous_report(self) -> dict[str, Any]:
-        """The ``vacuous`` block of ``stats.yaml``: the setting, and the distinct propositions
-        left out as empty, by kind."""
-        return {
+        """The ``vacuous`` block of ``stats.yaml``: the setting, the distinct propositions left
+        out as empty, by kind, and, with the analysis by individual, those among them that the
+        rule by individual found (``by_individual``, WM.183 and WM.187)."""
+        report: dict[str, Any] = {
             "setting": self.vacuous_setting,
             "skipped": {kind: len(seen) for kind, seen in self._vacuous_seen.items()},
         }
+        if self.world.reachability.level == "individual":
+            report["by_individual"] = {
+                kind: len(seen) for kind, seen in self._vacuous_seen_individual.items()
+            }
+        return report
 
     def _term_problem(self, term: Any, what: str) -> str:
         world = self.world
@@ -1757,13 +2032,30 @@ class Truth:
             if predicate.patient is None:
                 return "an event of a place event type has a patient: the place"
         elif kind == PROFILE:
-            if not world.is_pair_fluent(label) or world.is_location_fluent(label):
+            if not world.is_pair_fluent(label):
+                return f"{label!r} is not a pair fluent: a profile statement is about one"
+            if predicate.form in COUNT_FORMS:
+                # a one-partner statement (stage d8b): a count, and the backward form on a pair
+                # fluent that is not symmetric and not a location fluent (a place is never a
+                # subject)
+                if predicate.count is None:
+                    return "a one-partner profile statement has a count"
+                if predicate.form == BACKWARD_PARTNERS and (
+                    world.symmetric(label) or world.is_location_fluent(label)
+                ):
+                    return (
+                        f"{label} has no backward one-partner statement: a symmetric pair "
+                        "fluent's partners are the same both ways, and a place is never a subject"
+                    )
+            elif world.is_location_fluent(label):
                 return (
-                    f"{label!r} is not a pair fluent between entities: a profile statement is "
+                    f"{label!r} is not a pair fluent between entities: a symmetry statement is "
                     "about one"
                 )
-            if predicate.form not in PROFILE_FORMS:
+            elif predicate.form not in PROFILE_FORMS:
                 return "a profile statement has a form, symmetric or asymmetric"
+            elif predicate.count is not None:
+                return "a symmetry statement has no count"
         elif kind in CAUSAL_KINDS and is_pair_literal_label(label):
             # a pair literal (stage c5a): a pair fluent, SAME on a functional one, or SOME of
             # the subject's role on a pair fluent between entities
@@ -1778,6 +2070,13 @@ class Truth:
             elif is_some_label(label):
                 if world.is_location_fluent(fluent):
                     return f"{label} is constant: every entity is at a place"
+                if kind == EFFECT:
+                    return f"{label} is read, never written: an effect adds or deletes a pair"
+            elif is_someof_label(label):
+                if world.is_location_fluent(fluent):
+                    return f"{label} is about a place, which is never a subject"
+                if world.symmetric(fluent):
+                    return f"{label} on a symmetric pair fluent is SOME: the statement says it"
                 if kind == EFFECT:
                     return f"{label} is read, never written: an effect adds or deletes a pair"
             if predicate.direction is not None:
@@ -2268,7 +2567,7 @@ class Truth:
         and writes its location fluent toward the place, and an event type between entities a
         pair fluent between entities, or ``SAME`` on any functional one."""
         label = predicate.label
-        if not predicate.pair_literal or is_some_label(label):
+        if not predicate.pair_literal or is_some_label(label) or is_someof_label(label):
             return ""
         if len(roles) < 2:
             return f"{subject.event_type} has one participant, and {label} relates two"
@@ -2396,8 +2695,6 @@ class Truth:
         whether a pair of the fluent can ever hold (``can_hold``): the statement about a pair
         fluent that never holds is true of no pair."""
         subject, predicate = proposition.subject, proposition.predicate
-        if not isinstance(subject, PairTerm):
-            return _invalid("the subject of a profile statement is a pair term")
         if predicate.kind != PROFILE:
             return _invalid("a profile statement states a profile")
         if proposition.quantifier != NEC_ALL:
@@ -2409,6 +2706,10 @@ class Truth:
             return _invalid(problem)
         if predicate.patient is not None:
             return _invalid("a profile statement has no patient: both arguments are in its form")
+        if predicate.counted_profile:
+            return self._evaluate_counted_profile(proposition)
+        if not isinstance(subject, PairTerm):
+            return _invalid("the subject of a symmetry statement is a pair term")
         if subject.pair_fluent != predicate.label:
             return _invalid("a profile statement is about one pair fluent")
         symmetry = self.world.symmetry(predicate.label)
@@ -2416,6 +2717,48 @@ class Truth:
         grounding = {
             "pair_fluent": predicate.label,
             "symmetry": symmetry,
+            "can_hold": self.can_hold(predicate.label),
+            "test": DEFINITION,
+        }
+        felicitous = true and self.statable(proposition)
+        return Evaluation(True, true, felicitous, grounding)
+
+    def partner_bound(self, pair_fluent: str, form: str) -> Count | None:
+        """What the declared profile of a pair fluent guarantees of the number of partners of
+        every entity (stage d8b, WM.90): as the first argument (``partners``), at most one on a
+        functional pair fluent and exactly one on a total one; as the second argument
+        (``backward_partners``), at most one on a backward functional pair fluent (WM.82), or
+        on a symmetric functional one, whose columns are its rows. None when the profile
+        guarantees nothing."""
+        info = self.world.pair_fluent_info[pair_fluent]
+        if form == PARTNERS:
+            if info.total:
+                return Count(EXACT, 1)
+            return Count(AT_MOST, 1) if info.functional else None
+        if info.backward_functional or (info.symmetric and info.functional):
+            return Count(AT_MOST, 1)
+        return None
+
+    def _evaluate_counted_profile(self, proposition: Proposition) -> Evaluation:
+        """A one-partner profile statement (stage d8b, WM.90): "things hold at most one thing"
+        is true exactly when the declared profile guarantees the count of every entity's
+        partners at every time point, as the runtime keeps it as an invariant: the bound of
+        :meth:`partner_bound` entails the statement's count (at most one entails at most two;
+        exactly one entails at least one and at most one). A count that no profile guarantees
+        is false as a law, whatever the scenes show."""
+        subject, predicate = proposition.subject, proposition.predicate
+        if subject != CategoryTerm(THING):
+            return _invalid(
+                "the subject of a one-partner profile statement is the bare generic noun"
+            )
+        assert predicate.count is not None
+        bound = self.partner_bound(predicate.label, predicate.form or PARTNERS)
+        true = bound is not None and all(
+            predicate.count.holds(n) for n in range(0, bound.number + 1) if bound.holds(n)
+        )
+        grounding = {
+            "pair_fluent": predicate.label,
+            "profile": None if bound is None else bound.to_json(),
             "can_hold": self.can_hold(predicate.label),
             "test": DEFINITION,
         }
@@ -2470,11 +2813,14 @@ class Truth:
         """Whether a causal statement's pair literal held at ``TIME.<time>`` of a scene (stage
         c5b), from the replayed pairs: ``PAIRFL.k`` or ``SAME.PAIRFL.k`` between the
         participant in the statement's role and the other participant (an entity, or the place
-        of a place event), or ``SOME.PAIRFL.k`` of the participant, true when its row holds a
-        pair."""
-        if is_some_label(label):
+        of a place event), ``SOME.PAIRFL.k`` of the participant, true when its row holds a
+        pair, or ``SOMEOF.PAIRFL.k`` (stage d8b), true when its column holds one."""
+        if is_some_label(label) or is_someof_label(label):
             fluent = pair_fluent_of_label(label)
             matrix = self.states_of(scene)[time - 1].pairs[self.world.definition.pair_index(fluent)]
+            if is_someof_label(label):
+                # SOMEOF (stage d8b): the participant is the second argument of some pair
+                return bool(matrix[:, self.instance_index[first]].any())
             return bool(matrix[self.instance_index[first]].any())
         if second is None:
             return False
@@ -2489,6 +2835,7 @@ class Truth:
         predicate = proposition.predicate
         k = self.world.definition.pair_index(predicate.label)
         symmetric = predicate.form == SYMMETRIC
+        count = predicate.count
         seen = False
         for scene in self.scenes if scenes is None else scenes:
             for state in self.states_of(scene):
@@ -2496,6 +2843,13 @@ class Truth:
                 if not matrix.any():
                     continue
                 seen = True
+                if count is not None:
+                    # a one-partner statement (stage d8b): the count of every entity's
+                    # partners, as the first argument (the rows) or the second (the columns)
+                    partners = matrix.sum(axis=1 if predicate.form == PARTNERS else 0)
+                    if not all(count.holds(int(n)) for n in partners):
+                        return False
+                    continue
                 mutual = matrix & matrix.T
                 if symmetric and not np.array_equal(mutual, matrix):
                     return False

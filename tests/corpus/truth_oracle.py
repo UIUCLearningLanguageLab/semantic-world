@@ -1152,7 +1152,12 @@ class Oracle:
         """The kind of pair literal that a causal statement's ``fluent`` names (stage c5a), and
         its pair fluent: ``PAIRFL.2`` is a ``pair``, ``SAME.PAIRFL.2`` a ``pair_same``, and
         ``SOME.PAIRFL.2`` a ``pair_some``. None for a Boolean or a numeric fluent."""
-        for prefix, kind in (("SAME.", "pair_same"), ("SOME.", "pair_some"), ("", "pair")):
+        for prefix, kind in (
+            ("SAME.", "pair_same"),
+            ("SOMEOF.", "pair_someof"),
+            ("SOME.", "pair_some"),
+            ("", "pair"),
+        ):
             if fluent.startswith(prefix + "PAIRFL."):
                 return kind, fluent[len(prefix) :]
         return None
@@ -1168,7 +1173,7 @@ class Oracle:
             return False
         if bool(entry["value"]) != value:
             return False
-        if kind == "pair_some":
+        if kind in ("pair_some", "pair_someof"):
             return entry["role"] == role
         # the declared symmetry (stage d1): the pair fluent's, or the SAME fact's own
         label = f"SAME.{pair_fluent}" if kind == "pair_same" else pair_fluent
@@ -1213,9 +1218,10 @@ class Oracle:
             if kind != "pair" and predicate["kind"] != "precondition":
                 return None
             location = pair_fluent in self.location_fluents
-            if kind == "pair_some" and location:
+            one_role = kind in ("pair_some", "pair_someof")
+            if one_role and location:
                 return None
-            if kind != "pair_some" and len(record["roles"]) < 2:
+            if not one_role and len(record["roles"]) < 2:
                 return None
             if kind == "pair" and place != location:
                 return None
@@ -1261,6 +1267,8 @@ class Oracle:
         label = predicate["label"]
         if form["quantifier"] != NEC_ALL or not form["polarity"]:
             return None
+        if predicate.get("form") in ("partners", "backward_partners"):
+            return self._counted_profile(form)
         if subject.get("pair") != label or predicate.get("form") not in (
             "symmetric",
             "asymmetric",
@@ -1271,12 +1279,73 @@ class Oracle:
         (symbol,) = [s for s in self.record["symbols"] if s["label"] == label]
         return symbol["symmetry"] == predicate["form"]
 
+    def partner_bound(self, label: str, form: str) -> tuple[str, int] | None:
+        """The bound on an individual's partners that a pair fluent's declared profile
+        guarantees (stage d8b, WM.90), as an operator and a number: as the first argument
+        (``partners``), exactly one for a total pair fluent and at most one for a functional
+        one; as the second (``backward_partners``), at most one for a backward functional pair
+        fluent, and for a symmetric functional one, whose pairs hold both ways. None when the
+        profile guarantees nothing."""
+        symbol = self.symbols[label]
+        if form == "partners":
+            if symbol.get("total"):
+                return "==", 1
+            if symbol.get("functional"):
+                return "<=", 1
+            return None
+        if symbol.get("backward_functional") or (
+            label in self.symmetric and symbol.get("functional")
+        ):
+            return "<=", 1
+        return None
+
+    @staticmethod
+    def count_holds(operator: str, number: int, n: int) -> bool:
+        return {"==": n == number, ">=": n >= number, "<=": n <= number}[operator]
+
+    def _counted_profile(self, form: dict[str, Any]) -> bool | None:
+        """Whether a one-partner profile statement (stage d8b, WM.90) is true: every count of
+        partners that the declared profile allows satisfies the statement's count. None for a
+        statement about anything but every thing's partners in one pair fluent."""
+        subject, predicate = form["subject"], form["predicate"]
+        label = predicate["label"]
+        if subject.get("category") != THING or subject.get("restriction") or subject.get("clauses"):
+            return None
+        if label not in self.pair_fluents or "count" not in predicate:
+            return None
+        if predicate["form"] == "backward_partners" and (
+            label in self.location_fluents or label in self.symmetric
+        ):
+            return None
+        bound = self.partner_bound(label, predicate["form"])
+        if bound is None:
+            return False
+        operator, number = predicate["count"]["operator"], int(predicate["count"]["number"])
+        said = {"exact": "==", "at_least": ">=", "at_most": "<="}[operator]
+        allowed = [n for n in range(0, bound[1] + 1) if self.count_holds(bound[0], bound[1], n)]
+        return all(self.count_holds(said, number, n) for n in allowed)
+
     def profile_held(self, form: dict[str, Any], scenes: list[dict[str, Any]]) -> bool:
         """Whether a profile statement held of every pair at every time point of the scenes,
         by the replayed pairs (stage c5a): for each pair ``(y, x)`` of the pair fluent, the
         pair ``(x, y)`` held too (the symmetric form) or did not (the asymmetric form)."""
         label = form["predicate"]["label"]
-        symmetric = form["predicate"]["form"] == "symmetric"
+        predicate = form["predicate"]
+        if "count" in predicate:
+            # a one-partner statement (stage d8b): every entity's partners, as the first or the
+            # second argument, satisfy the count at every time point
+            operator, number = predicate["count"]["operator"], int(predicate["count"]["number"])
+            said = {"exact": "==", "at_least": ">=", "at_most": "<="}[operator]
+            position = 1 if predicate["form"] == "backward_partners" else 0
+            for scene in scenes:
+                for pairs in self.pairs_at(scene):
+                    counts = {entity: 0 for entity in self.labels}
+                    for pair in pairs[label]:
+                        counts[pair[position]] = counts.get(pair[position], 0) + 1
+                    if not all(self.count_holds(said, number, n) for n in counts.values()):
+                        return False
+            return True
+        symmetric = predicate["form"] == "symmetric"
         for scene in scenes:
             for pairs in self.pairs_at(scene):
                 held = pairs[label]
@@ -1428,6 +1497,8 @@ class Oracle:
         held = self.pairs_at(scene, time)[fluent]
         if kind == "pair_some":
             return any(a == first for a, _ in held)
+        if kind == "pair_someof":
+            return any(b == first for _, b in held)  # the role stands second (stage d8b)
         if second is None:
             return False
         if kind == "pair_same":

@@ -116,6 +116,7 @@ from semantic_world.world.places import (
 )
 from semantic_world.world.planning_graph import (
     DEPENDENCIES_FILE,
+    NEVER_ABLE_FILE,
     REACHABILITY_FILE,
     REACHABILITY_INDIVIDUAL_FILE,
     Reachability,
@@ -236,6 +237,7 @@ class WorldResult:
             frames[REACHABILITY_FILE] = self.reachability.frame()
             if self.reachability.level == "individual":
                 frames[REACHABILITY_INDIVIDUAL_FILE] = self.reachability.individual_frame()
+                frames[NEVER_ABLE_FILE] = self.reachability.never_able_frame()
             frames[DEPENDENCIES_FILE] = self.reachability.dependencies_frame()
             frames[ROLES_FILE] = roles_frame(self.roles)
         return frames

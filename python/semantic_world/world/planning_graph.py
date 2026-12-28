@@ -21,6 +21,10 @@ from semantic_world.world.errors import WorldError
 
 REACHABILITY_FILE = "reachability.csv"
 REACHABILITY_INDIVIDUAL_FILE = "reachability_individual.csv"
+NEVER_ABLE_FILE = "never_able.csv"
+"""With reachability by individual (Jon's ruling WM.187, the stage d8b follow-up): the
+individuals the requirement of an event type admits in its first role that can never perform
+it, one row per ``event_type`` and ``individual``."""
 DEPENDENCIES_FILE = "dependencies.csv"
 LEVELS = ("symbol", "individual")
 
@@ -174,6 +178,12 @@ class Reachability:
     can first do the event type, among those that ever can), ``two_or_more`` (the individuals
     that need two rounds or more), ``never`` (the individuals that never can), and ``can``;
     and the totals ``two_or_more`` and ``event_types_with_two_or_more``."""
+    never_able: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    """With reachability by individual (Jon's ruling WM.187): for each performable event type,
+    the individuals its requirement admits in its first role that can never perform it, in
+    table order; the ``never`` count of ``individual_depths`` counts every individual, these
+    among them. The corpus's rule against empty statements reads it for ``able_now``
+    negatives."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "_by_label", {f.label: f for f in self.facts})
@@ -236,6 +246,22 @@ class Reachability:
                 "value": [e["value"] for e in self.exceptions],
             },
             schema={"fact": pl.Utf8, "individual": pl.Utf8, "value": pl.Boolean},
+        )
+
+    def never_able_frame(self) -> pl.DataFrame:
+        """``derived/never_able.csv``: the individuals that can never perform an event type
+        although its requirement admits them (empty at the symbol level)."""
+        rows = [
+            (label, individual)
+            for label, individuals in self.never_able.items()
+            for individual in individuals
+        ]
+        return pl.DataFrame(
+            {
+                "event_type": [label for label, _ in rows],
+                "individual": [individual for _, individual in rows],
+            },
+            schema={"event_type": pl.Utf8, "individual": pl.Utf8},
         )
 
     def dependencies_frame(self) -> pl.DataFrame:
@@ -313,7 +339,8 @@ class Reachability:
     def reachability_summary(self) -> dict[str, Any]:
         """The ``reachability`` block of ``world_stats.yaml``: the level, the facts by kind, the
         fact values that can never hold, and with reachability by individual the number of
-        exceptions."""
+        exceptions and of individuals that can never perform an event type whose requirement
+        admits them (``never_able``, WM.187)."""
         by_kind: dict[str, int] = {}
         for fact in self.facts:
             by_kind[fact.kind] = by_kind.get(fact.kind, 0) + 1
@@ -327,6 +354,7 @@ class Reachability:
         }
         if self.level == "individual":
             block["individual_exceptions"] = len(self.exceptions)
+            block["never_able"] = sum(len(found) for found in self.never_able.values())
         return block
 
 
@@ -511,6 +539,7 @@ __all__ = [
     "NUMERIC_FACT",
     "PAIR_FACT",
     "REACHABILITY_FILE",
+    "NEVER_ABLE_FILE",
     "REACHABILITY_INDIVIDUAL_FILE",
     "SOME_FACT",
     "SOMEOF_FACT",

@@ -55,14 +55,18 @@ import numpy as np
 from semantic_world.corpus.config import Config
 from semantic_world.corpus.facts import Facts
 from semantic_world.corpus.grammar import (
+    BACKWARD,
+    FORWARD,
     INSTANCE_NP,
     WORD_OF,
     NounPhrase,
     Predication,
     RelativeClause,
     SentencePlan,
+    partner_plan,
     phrase_of,
     quantified_things,
+    realizable_condition,
     them,
 )
 from semantic_world.corpus.histories import SceneEvent, event_of, scene_of, time_key
@@ -95,11 +99,14 @@ from semantic_world.corpus.propositions import (
     direction_pole,
     is_part_feature,
     is_property_feature,
+    is_same_label,
     is_some_label,
+    is_someof_label,
+    other_role,
     pair_fluent_of_label,
 )
 from semantic_world.corpus.streams import Streams
-from semantic_world.corpus.world import World
+from semantic_world.corpus.world import SOMEPLACE, THING, World
 from semantic_world.corpus.world import leaf_of as world_leaf_of
 from semantic_world.world.runtime import RANGE
 from semantic_world.world.sorts import PLACE_SORT
@@ -164,12 +171,16 @@ def plan_for(
     mentions: Mapping[str, NounPhrase] | None = None,
     bare: bool = False,
     low: bool = False,
+    frame: str = FORWARD,
 ) -> SentencePlan:
     """The sentence plan of a proposition. ``mentions`` gives the noun phrase of an instance;
     an instance without one is mentioned by the noun of its leaf, with ``the``. ``bare`` says a
     class-level subject with a bare plural in place of its quantifier word. ``low`` says a
     comparative with the low pole's word ("smaller than"), whose subject is the lesser
-    argument."""
+    argument. ``frame`` (stage d8b, WM.80) says the frame of a causal statement with a pair
+    literal: ``backward`` puts the pair's second argument, the other role, in the subject with
+    the backward word ("things that things approach become below them"); a ``SOMEOF``
+    statement is always backward, and a ``SOME`` or ``SAME`` statement always forward."""
     mentions = mentions or {}
     predicate = proposition.predicate
 
@@ -181,6 +192,19 @@ def plan_for(
         quantifier = proposition.quantifier
         determiner = None if bare or quantifier is None else WORD_OF[quantifier]
         subject = class_phrase(proposition.subject, determiner, facts.world)
+        if proposition.profile and predicate.counted_profile:
+            # a one-partner profile statement (stage d8b, WM.90): the bare generic noun, the
+            # preposition or the backward word, and the counted generic noun of the pair
+            # fluent's second argument ("things are at only one place")
+            assert predicate.form is not None and predicate.count is not None
+            place = facts.world.signature(predicate.label)[1] == PLACE_SORT
+            return partner_plan(
+                predicate.label,
+                predicate.form,
+                predicate.count,
+                SOMEPLACE if place else THING,
+                determiner,
+            )
         if proposition.profile:
             # a profile statement (stage c5a): the preposition with the bound pronoun, negated
             # for the asymmetric form ("are not above them")
@@ -192,21 +216,36 @@ def plan_for(
         if proposition.causal and predicate.pair_literal:
             # a pair literal (stage c5a): SOME with a quantified object, whose determiner
             # carries the value ("near no things"); a pair or SAME with the bound pronoun for
-            # the other participant, a thing or a place
-            assert isinstance(proposition.subject, EventTerm) and predicate.value is not None
-            if is_some_label(predicate.label):
+            # the other participant, a thing or a place; SOMEOF (stage d8b) with the backward
+            # word and a quantified object ("below no things before")
+            term = proposition.subject
+            assert isinstance(term, EventTerm) and predicate.value is not None
+            if is_some_label(predicate.label) or is_someof_label(predicate.label):
                 said = Predication(
                     predicate.kind,
                     pair_fluent_of_label(predicate.label),
                     True,
                     quantified_things(predicate.value),
+                    frame=BACKWARD if is_someof_label(predicate.label) else FORWARD,
                 )
             else:
+                if frame == BACKWARD and not is_same_label(predicate.label):
+                    # the backward frame: the other role is the subject, and the statement is
+                    # about the same pair, read from its second argument
+                    swapped = dataclasses.replace(term, role=other_role(term.role))
+                    if realizable_condition(swapped):
+                        term = swapped
+                        subject = class_phrase(term, determiner, facts.world)
+                    else:
+                        frame = FORWARD
+                else:
+                    frame = FORWARD
                 said = Predication(
                     predicate.kind,
                     predicate.label,
                     predicate.value,
-                    them(proposition.subject.other_noun(facts.world)),
+                    them(term.other_noun(facts.world)),
+                    frame=frame,
                 )
             return SentencePlan(subject, said, quantifier)
         if proposition.causal:
