@@ -75,6 +75,7 @@ WORLD_CONFIGS = {
     "tiny_carry": "data/world/tiny_carry.yaml",
     "tiny_assembly": "data/world/tiny_assembly.yaml",
     "tiny_link_ending": "data/world/tiny_link_ending.yaml",
+    "tiny_links": "data/world/tiny_links.yaml",
 }
 """The worlds of the snapshot. ``tiny`` and ``default`` carry the phase (c) settings since stage
 c4a (WM.63; until then they lived in ``tiny_full.yaml`` and ``default_full.yaml``, which stage
@@ -86,16 +87,18 @@ chain example's moves and acts, ``tiny_carry`` is stage d3b's world with the car
 two carrying pair fluents, ``tiny_assembly`` is stage d5b's world with the assembly example's
 attachment pair fluent and arrangement fact, and ``tiny_link_ending`` is the stage d9a
 follow-up's world (WM.198) with the link ending example's inclusion in a computed fact over the
-location fluent. The five example worlds write the phase (d) settings out at the values they had
-before stage d7b, and build on the tiny taxonomy, which carries the parts since then."""
+location fluent, and ``tiny_links`` is stage d9b's world with the links example's inclusion
+between two pair fluents with backward words and its scope on a pair fluent that does not carry.
+The six example worlds write the phase (d) settings out at the values they had before stage d7b,
+and build on the tiny taxonomy, which carries the parts since then."""
 CORPUS_CONFIGS = {"tiny": "data/corpus/tiny.yaml", "default": "data/corpus/default.yaml"}
 """The corpora of the snapshot, on the tiny and default worlds (with pair fluents and places
 since stage c4a)."""
 BASELINE_NAMES = ("tiny", "default")
 """The worlds whose off-setting baselines the snapshot holds: every world of the snapshot
 without an event file (``tiny_pairs``, ``tiny_place_chain``, ``tiny_carry``,
-``tiny_assembly``, and ``tiny_link_ending`` define pair fluents, place event types, carry modes,
-an attachment, or a link in a file, which the off settings would refuse)."""
+``tiny_assembly``, ``tiny_link_ending``, and ``tiny_links`` define pair fluents, place event
+types, carry modes, an attachment, or a link in a file, which the off settings would refuse)."""
 GUIDES = (
     "README.md",
     "docs/guides/README.md",
@@ -957,6 +960,21 @@ no draw is made when they are off."""
 CORPUS_STATEMENTS_OFF_SETTINGS: dict[str, Any] = {
     "propositions": {"computed_states": False, "neighbor_statements": False},
 }
+CORPUS_CLASS_OFF = "corpus_class_off"
+"""The baseline of the statement switches of stage d9b off: the hash of ``documents.jsonl`` of
+the tiny and default corpora with ``propositions.computed_causal_statements``,
+``ending_statements``, ``link_statements``, and ``adjacency_facts`` false
+(:data:`CORPUS_CLASS_OFF_SETTINGS`), which is the corpus of the stage d9a follow-up: the
+switches add statements to the pools the documents and the test sets draw from, and nothing is
+drawn when they are off."""
+CORPUS_CLASS_OFF_SETTINGS: dict[str, Any] = {
+    "propositions": {
+        "computed_causal_statements": False,
+        "ending_statements": False,
+        "link_statements": False,
+        "adjacency_facts": False,
+    },
+}
 
 
 def corpus_config_off(name: str, settings: dict[str, Any] = CORPUS_OFF_SETTINGS) -> dict[str, Any]:
@@ -1015,6 +1033,15 @@ def baselines(names: Sequence[str] = BASELINE_NAMES) -> dict[str, Any]:
         name: {
             "documents_sha256": corpus_hash_settings_off(
                 name, tempfile.mkdtemp(), CORPUS_STATEMENTS_OFF_SETTINGS
+            )
+        }
+        for name in names
+        if name in CORPUS_CONFIGS
+    }
+    found[CORPUS_CLASS_OFF] = {
+        name: {
+            "documents_sha256": corpus_hash_settings_off(
+                name, tempfile.mkdtemp(), CORPUS_CLASS_OFF_SETTINGS
             )
         }
         for name in names
@@ -1440,8 +1467,8 @@ def write_snapshot(
     changed = moves(old, new)
     header = (
         "# The figures of the default and tiny runs (and of the tiny_pairs, tiny_place_chain,\n"
-        "# tiny_carry, tiny_assembly, and tiny_link_ending worlds), and the baselines of the off\n"
-        "# settings.\n"
+        "# tiny_carry, tiny_assembly, tiny_link_ending, and tiny_links worlds), and the baselines\n"
+        "# of the off settings.\n"
         "# Written by `python -m semantic_world.figures snapshot` from the runs in runs/;\n"
         "# compared by tests/figures/test_figures.py against runs regenerated in memory. Never\n"
         "# edited by hand: rewrite it on purpose after a change that alters a run, and say what\n"

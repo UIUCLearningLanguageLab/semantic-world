@@ -146,7 +146,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -191,6 +191,9 @@ from semantic_world.world.computed import (
 )
 from semantic_world.world.errors import WorldError
 from semantic_world.world.history import History, replay
+from semantic_world.world.links import EXCLUSION as EXCLUSION_LINK
+from semantic_world.world.links import INCLUSION as INCLUSION_LINK
+from semantic_world.world.links import SCOPE as SCOPE_LINK
 from semantic_world.world.runtime import (
     RANGE,
     Mean,
@@ -205,7 +208,7 @@ from semantic_world.world.runtime import (
     precondition_literal_values,
     relation_matrix,
 )
-from semantic_world.world.sorts import PLACE_SORT
+from semantic_world.world.sorts import ENTITY_SORT, PLACE_SORT
 
 CLASS = "class"
 INSTANCE = "instance"
@@ -294,8 +297,10 @@ and the chain facts (form 4) wait for stage d11."""
 PLACE_RELATION = "place_relation"
 """The kind of the adjacency relation's predicate (stage d9a): a static relation between two
 places, ``PLACERELATION.ADJACENT(PLACE.1.2, PLACE.2.1)``, "the desert was next to the meadow",
-at the instance level with a place as its subject and another place as its patient. The class
-level ("most deserts are next to meadows") waits for stage d9b."""
+at the instance level with a place as its subject and another place as its patient, and since
+stage d9b at the class level with a category of places as its subject and another as its
+patient ("most deserts are next to meadows", ``MOST(PLACECATEGORY.1.2(VAR.1),
+PLACERELATION.ADJACENT(VAR.1, PLACECATEGORY.1.3))``), with the extensional quantifiers alone."""
 PLACE_EVENT = "place_event_type"
 """The kind of a place event type's predicate (stage c4b): an event of a move or an act at a
 place, a transitive verb whose patient is a place, ``EVENT(SCENE.8.EVENTINSTANCE.4, PAST,
@@ -306,6 +311,14 @@ level", ruling 5b): what a pair fluent's symmetry guarantees of every pair, at e
 Its ``form`` is ``symmetric`` ("things that things are near are near them", ``NEC(ALL(PAIRFL.2(
 VAR.2, VAR.1), PAIRFL.2(VAR.1, VAR.2)))``) or ``asymmetric`` ("things that things are above are
 not above them", with ``NOT`` in the scope)."""
+LINK = "link"
+"""The kind of the predicate of a link statement (stage d9b, ``WORLD_PHASE_D.md``, "Class
+level", WM.82): what a link between two pair fluents guarantees of every pair of the first, at
+every time point. The subject is a pair term over the first pair fluent's first argument ("things
+that are near things"), and the predicate the second symbol's preposition with the bound pronoun:
+an inclusion or a scope is positive ("are at the same place as them", ``NEC(ALL(PAIRFL.2(VAR.1,
+VAR.2), SAME.PAIRFL.5(VAR.1, VAR.2)))``), and an exclusion negative ("do not chase them", with
+``NOT`` in the scope)."""
 SYMMETRIC = "symmetric"
 ASYMMETRIC = "asymmetric"
 PROFILE_FORMS = (SYMMETRIC, ASYMMETRIC)
@@ -375,6 +388,7 @@ KINDS = (
     PROFILE,
     COMPUTED_STATE,
     PLACE_RELATION,
+    LINK,
 )
 PREPOSITIONAL_STATE_KINDS = (PAIR_STATE, COMPUTED_STATE)
 BLOCKING_REASONS = ("adjacency", "carrier", "move", "profile", "pair", "fluent")
@@ -514,12 +528,15 @@ def is_place_relation_label(label: str) -> bool:
 
 def is_pair_literal_label(label: str) -> bool:
     """Whether a label is one a pair literal of a causal statement has (stage c5a): a pair
-    fluent, ``SAME`` on one, ``SOME`` on one, or (stage d8b) ``SOMEOF`` on one."""
+    fluent, ``SAME`` on one, ``SOME`` on one, (stage d8b) ``SOMEOF`` on one, or (stage d9b) a
+    two-argument computed fact other than ``SAME`` (``PARTNERS``, ``VIA``, ``VIAOF``, or a chain
+    fact), read by a computed literal."""
     return (
         is_pair_label(label)
         or is_same_label(label)
         or is_some_label(label)
         or is_someof_label(label)
+        or is_computed_pair_label(label)
     )
 
 
@@ -877,20 +894,40 @@ class EventTerm:
         )
 
 
+FIRST_ARGUMENT = "first"
+SECOND_ARGUMENT = "second"
+PAIR_ROLES = (FIRST_ARGUMENT, SECOND_ARGUMENT)
+"""The role of a pair term (stage d9b): the pairs' first arguments (a link statement's subject)
+or their second arguments (a profile statement's)."""
+
+
 @dataclass(frozen=True)
 class PairTerm:
     """The subject of a profile statement (stage c5a): the things that stand second in a pair
     of a pair fluent, "things that things are near". The head is the generic noun, and its
     relative clause has the generic noun as its subject and the pair fluent's preposition as
     its predicate, with the head as the preposition's object. In the JSON logical form it is
-    ``{"head": "THING", "pair": "PAIRFL.2", "role": "second"}``."""
+    ``{"head": "THING", "pair": "PAIRFL.2", "role": "second"}``. Since stage d9b the subject of
+    a link statement too: the things that stand first in a pair of the pair fluent, "things that
+    are near things" (``"role": "first"``), whose relative clause has the head as its subject
+    and the bare generic noun as the preposition's object."""
 
     pair_fluent: str
+    role: str = SECOND_ARGUMENT
+
+    def __post_init__(self) -> None:
+        if self.role not in PAIR_ROLES:
+            raise ValueError(f"a pair term's role is first or second, not {self.role!r}")
 
     @property
     def category(self) -> str:
         """The head noun's category: the generic noun."""
         return THING
+
+    @property
+    def first(self) -> bool:
+        """Whether the term ranges over the pairs' first arguments (a link statement's)."""
+        return self.role == FIRST_ARGUMENT
 
     def concepts(self) -> list[str]:
         """The concepts that the term needs words for: the generic noun and the pair fluent's
@@ -898,11 +935,11 @@ class PairTerm:
         return [THING, self.pair_fluent]
 
     def to_json(self) -> dict[str, Any]:
-        return {"head": THING, "pair": self.pair_fluent, "role": "second"}
+        return {"head": THING, "pair": self.pair_fluent, "role": self.role}
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> PairTerm:
-        return cls(data["pair"])
+        return cls(data["pair"], data.get("role", SECOND_ARGUMENT))
 
 
 def is_event_variable(label: str | None) -> bool:
@@ -1121,15 +1158,24 @@ class Proposition:
     def profile(self) -> bool:
         """Whether the proposition is a profile statement: a symmetry statement, whose subject
         is a pair term (stage c5a), or a one-partner statement (stage d8b), whose subject is the
-        bare generic noun and whose predicate carries the count."""
-        return isinstance(self.subject, PairTerm) or self.predicate.kind == PROFILE
+        bare generic noun and whose predicate carries the count. A link statement (stage d9b)
+        has a pair term too, and is not one."""
+        return (
+            isinstance(self.subject, PairTerm) and self.predicate.kind != LINK
+        ) or self.predicate.kind == PROFILE
+
+    @property
+    def link(self) -> bool:
+        """Whether the proposition is a link statement (stage d9b): a pair term over the first
+        arguments of a pair fluent, and the predicate kind ``link``."""
+        return self.predicate.kind == LINK
 
     def causal_record(self) -> dict[str, Any] | None:
         """The definition entry that a causal statement states (the ``causal`` record of
         "Causal statements"): the event type, the role, the fluent, and the value. A pair
         literal (stage c5a) names the pair fluent, ``SAME`` on it, or ``SOME`` on it as its
-        ``fluent``, and, for a literal over two roles, the role of its second argument under
-        ``second``. None for any other proposition."""
+        ``fluent``, and, for a literal over two roles (a computed fact's included, stage d9b),
+        the role of its second argument under ``second``. None for any other proposition."""
         if not isinstance(self.subject, EventTerm):
             return None
         record: dict[str, Any] = {
@@ -1137,7 +1183,11 @@ class Proposition:
             "role": self.subject.role,
             "fluent": self.predicate.label,
         }
-        if is_pair_label(self.predicate.label) or is_same_label(self.predicate.label):
+        if (
+            is_pair_label(self.predicate.label)
+            or is_same_label(self.predicate.label)
+            or is_computed_pair_label(self.predicate.label)
+        ):
             record["second"] = other_role(self.subject.role)
         if self.predicate.direction is not None:
             record["direction"] = self.predicate.direction
@@ -1360,6 +1410,7 @@ def effect_states(
     value: bool | None,
     direction: str | None,
     symmetric: frozenset[str] = frozenset(),
+    included: Mapping[str, Sequence[str]] | None = None,
 ) -> bool:
     """Whether an effect record of the world, its condition apart, is what an effect statement
     says: the same role and fluent, and the value (a Boolean effect) or the sign (a numeric
@@ -1367,7 +1418,19 @@ def effect_states(
     c5a) is the entry of a statement whose ``fluent`` is its pair fluent, about the role of
     its first argument, with the value true for an add and false for a delete; on a symmetric
     pair fluent (``symmetric``) the effect writes both directions, so it is the entry of the
-    statement about either role."""
+    statement about either role. An automatic ending (stage d9b, WM.82) is the entry of the
+    statement ``NOT SOME.PAIRFL.k(role)`` ("become near no things") and, read from the column,
+    ``NOT SOMEOF.PAIRFL.k(role)``: it ends every pair of the role's entity on the pair fluent,
+    and on every pair fluent included in it, directly or through other inclusions (WM.115;
+    ``included`` maps a pair fluent to those); whether the ending guarantees it, when the move
+    carries entities along, is :meth:`Truth.ending_guaranteed`'s question."""
+    if effect.ending:
+        if direction is not None or value is not False or effect.role != role:
+            return False
+        if not (is_some_label(fluent) or is_someof_label(fluent)):
+            return False
+        target = pair_fluent_of_label(fluent)
+        return target == effect.fluent or target in (included or {}).get(effect.fluent, ())
     if effect.pair:
         if effect.fluent != fluent or direction is not None or value is None:
             return False
@@ -1390,6 +1453,7 @@ def effect_matches(
     condition: tuple[Condition, ...],
     cut_points: CutPoints | None = None,
     symmetric: frozenset[str] = frozenset(),
+    included: Mapping[str, Sequence[str]] | None = None,
 ) -> bool:
     """Whether an effect record of the world is the entry of an effect statement
     (:func:`effect_states`) under the same condition (none for an unconditional statement; a
@@ -1397,7 +1461,7 @@ def effect_matches(
     under any other numeric threshold condition is no entry of any statement, and neither is
     an effect under a pair condition (WM.59): it makes no conditional statement, and its
     unconditional form is never true."""
-    if not effect_states(effect, role, fluent, value, direction, symmetric):
+    if not effect_states(effect, role, fluent, value, direction, symmetric, included):
         return False
     return condition_of(effect, cut_points) == condition
 
@@ -1419,7 +1483,10 @@ def literal_matches(
     ``fluent`` is ``SOME.PAIRFL.k``; since stage d8b (WM.80) ``SOMEOF.PAIRFL.k(x)`` is the
     entry of the statement about ``x`` whose ``fluent`` is ``SOMEOF.PAIRFL.k``, which the
     backward word says. A numeric threshold literal is the entry of no statement (decision
-    23)."""
+    23). Since stage d9b a computed literal over two roles (``PARTNERS.PAIRFL.k.R(x, y)``,
+    ``VIA.PAIRFL.k.R(x, y)``) is the entry of the statement about the role of its first argument
+    whose ``fluent`` is the fact's label, and of the statement about either role when the fact
+    is declared symmetric (``symmetric`` holds the fact's label then)."""
     if literal.numeric or value is None or bool(literal.value) != value:
         return False
     if not literal.pair:
@@ -1428,6 +1495,12 @@ def literal_matches(
             and literal.role == role
             and (literal.fluent == fluent)
         )
+    if is_computed_pair_label(fluent):
+        if literal.fact != fluent or literal.second is None:
+            return False
+        return literal.first == role or fluent in symmetric
+    if literal.fact is not None:
+        return False  # a computed literal is the entry of a statement about its fact alone
     if literal.pair_fluent != pair_fluent_of_label(fluent):
         return False
     if is_some_label(fluent):
@@ -1473,11 +1546,18 @@ class Truth:
         }
         self._never_for_individual: dict[tuple[str, str], set[bool]] | None = None
         self._never_able: dict[str, frozenset[str]] | None = None
+        self._link_closure: dict[tuple[str, str], tuple[str, tuple[str, ...]]] | None = None
         self.symmetric_pairs: frozenset[str] = frozenset(
             label for label in world.pair_fluents if world.symmetric(label)
         )
         """The symmetric pair fluents (stage c5a): a pair effect or a pair literal on one
         holds in both directions, so it is the entry of the statement about either role."""
+        self.included_pairs: dict[str, tuple[str, ...]] = {
+            label: tuple(world.definition.links.included_in(label)) for label in world.pair_fluents
+        }
+        """The pair fluents included in each pair fluent, directly or through other inclusions
+        (stage d9b): an automatic ending on a pair fluent ends the pairs of those too (WM.115),
+        as the runtime's cascade does."""
         self._masks: dict[tuple[str, str], tuple[np.ndarray, float, float]] = {}
         self.count = world.count
         self.instance_index = world.instance_index
@@ -1731,6 +1811,8 @@ class Truth:
     def evaluate(self, proposition: Proposition) -> Evaluation:
         """Judge a logical form against the world."""
         if proposition.level == CLASS:
+            if proposition.link:
+                return self._evaluate_link(proposition)
             if proposition.profile or proposition.predicate.kind == PROFILE:
                 return self._evaluate_profile(proposition)
             if proposition.causal or proposition.predicate.causal:
@@ -1798,6 +1880,16 @@ class Truth:
         if level == CLASS:
             if proposition.profile:
                 return None if self.can_hold(predicate.label) else VACUOUS_PAIR
+            if proposition.link:
+                # a link statement (stage d9b) about a pair fluent that never holds is true
+                # of no pair, as a profile statement about one is; and a negative one whose
+                # predicate's symbol never holds follows from the analysis alone
+                assert isinstance(proposition.subject, PairTerm)
+                if not self.can_hold(proposition.subject.pair_fluent):
+                    return VACUOUS_PAIR
+                if not proposition.polarity and not self.symbol_can_hold(predicate.label):
+                    return VACUOUS_PAIR
+                return None
             if proposition.causal:
                 assert isinstance(proposition.subject, EventTerm)
                 event_type = proposition.subject.event_type
@@ -2124,6 +2216,29 @@ class Truth:
                 return "a profile statement has a form, symmetric or asymmetric"
             elif predicate.count is not None:
                 return "a symmetry statement has no count"
+        elif kind == LINK:
+            # a link statement (stage d9b): the second symbol of a link, a pair fluent between
+            # entities, SAME on a location fluent (a scope), or a computed fact between
+            # entities (an inclusion in one); the first is in the subject
+            problem = self._link_symbol_problem(label)
+            if problem:
+                return problem
+            if predicate.value is not None or predicate.form is not None:
+                return "a link statement's polarity says the kind of link: no value, no form"
+        elif kind in CAUSAL_KINDS and is_computed_pair_label(label):
+            # a computed literal (stage d9b): a declared computed fact of form 1 or 3 with two
+            # arguments, said of an entity, read by a precondition and written by no effect
+            if not world.is_computed_pair(label):
+                return (
+                    f"{label!r} is not a computed fact with two arguments said of an entity: a "
+                    "causal statement reads PARTNERS, VIA, or VIAOF between the participants"
+                )
+            if kind == EFFECT:
+                return f"{label} is computed from the pairs, never written: no effect sets it"
+            if predicate.direction is not None:
+                return f"the computed literal {label} has a value, not a direction"
+            if not isinstance(predicate.value, bool):
+                return f"an {kind} statement has a value, true or false"
         elif kind in CAUSAL_KINDS and is_pair_literal_label(label):
             # a pair literal (stage c5a): a pair fluent, SAME on a functional one, or SOME of
             # the subject's role on a pair fluent between entities
@@ -2138,15 +2253,17 @@ class Truth:
             elif is_some_label(label):
                 if world.is_location_fluent(fluent):
                     return f"{label} is constant: every entity is at a place"
-                if kind == EFFECT:
-                    return f"{label} is read, never written: an effect adds or deletes a pair"
+                if kind == EFFECT and predicate.value is not False:
+                    # the automatic ending (stage d9b) is the one effect on SOME: a move ends
+                    # every pair of the mover, so "become near no things"
+                    return f"an effect on {label} is an automatic ending, whose value is false"
             elif is_someof_label(label):
                 if world.is_location_fluent(fluent):
                     return f"{label} is about a place, which is never a subject"
                 if world.symmetric(fluent):
                     return f"{label} on a symmetric pair fluent is SOME: the statement says it"
-                if kind == EFFECT:
-                    return f"{label} is read, never written: an effect adds or deletes a pair"
+                if kind == EFFECT and predicate.value is not False:
+                    return f"an effect on {label} is an automatic ending, whose value is false"
             if predicate.direction is not None:
                 return f"the pair literal {label} has a value, not a direction"
             if not isinstance(predicate.value, bool):
@@ -2188,6 +2305,8 @@ class Truth:
                 "a two-place event type, a comparative, a pair state, a computed state, a place "
                 "relation, or a place event type, and only one, has a patient"
             )
+        if kind == LINK and predicate.comparison is not None:
+            return "a link statement has no comparison class"
         if kind != COMPARISON and predicate.comparison is not None:
             return "only a comparison (a scalar pole) has a comparison class"
         return ""
@@ -2248,24 +2367,29 @@ class Truth:
         grounding: dict[str, Any]
         fixed_value: int | None = None
         fixed_test = EXACT
-        if kind in (VERB, PLACE_EVENT):
+        if kind in (VERB, PLACE_EVENT, PLACE_RELATION):
             # a relation fact: a two-place event type with a patient category, or (stage c5b)
             # a place event type with a category of places as its patient, over the bindings
-            # of an entity and a place
+            # of an entity and a place; or (stage d9b, WM.83) the adjacency of two categories
+            # of places, over the pairs of distinct places, from the relation's matrix
             patient = predicate.patient
             problem = self._term_problem(patient, "patient")
             if problem:
                 return _invalid(problem)
             assert isinstance(patient, CategoryTerm)
-            if kind == PLACE_EVENT and patient.category == SOMEPLACE:
+            if kind != VERB and patient.category == SOMEPLACE:
                 return _invalid("a relation fact is about a category of places")
             patients = self.members(patient)
             pairs = len(members) * len(patients)
-            if kind == VERB:
+            if kind != PLACE_EVENT:
                 pairs -= len(np.intersect1d(members, patients))
             if pairs == 0:
                 return _invalid("there is no pair of distinct instances")
-            count = int(self.matrix(predicate.label)[np.ix_(members, patients)].sum())
+            if kind == PLACE_RELATION:
+                relation = relation_matrix(self.world.definition, predicate.label)
+                count = int(relation[np.ix_(members, patients)].sum())
+            else:
+                count = int(self.matrix(predicate.label)[np.ix_(members, patients)].sum())
             total = pairs
             grounding = {"proportion": _number(count / total), "pairs": total, "test": OBSERVED}
         else:
@@ -2509,6 +2633,15 @@ class Truth:
             if signature[1] != PLACE_SORT and patient_is_place:
                 return f"the patient of {label} is a category of entities, not of places"
             return ""
+        if kind == PLACE_RELATION:
+            # the adjacency of two categories of places (stage d9b)
+            if not place:
+                return (
+                    f"{label} relates two places, and {subject.category} is a category of entities"
+                )
+            if not self.is_place_term(predicate.patient):
+                return f"the patient of {label} is a category of places"
+            return ""
         if place != self._about_a_place(predicate):
             said_of, subject_is = ("a place", "entities") if not place else ("an entity", "places")
             return (
@@ -2610,9 +2743,11 @@ class Truth:
         for a conditional effect statement, the effect under exactly that ``condition`` (a
         numeric threshold literal at the language's cut being its numeric pole, WM.35); for a
         pair literal (stage c5a), the pair effect or the pair literal (:func:`effect_states`,
-        :func:`literal_matches`), compiled literals included. A category of event types has it
-        when every event type below it does. An unconditional statement needs an unconditional
-        effect (stage b1): an effect with a condition guarantees nothing after every event."""
+        :func:`literal_matches`), compiled literals included; for an automatic ending (stage
+        d9b), the ending that guarantees the statement (:meth:`ending_guaranteed`). A category
+        of event types has it when every event type below it does. An unconditional statement
+        needs an unconditional effect (stage b1): an effect with a condition guarantees nothing
+        after every event."""
         definition = self.world.definition
         symmetric = self.symmetric_pairs
         for label in self.world.event_types_below(event_type):
@@ -2620,8 +2755,17 @@ class Truth:
             if kind == EFFECT:
                 found = any(
                     effect_matches(
-                        e, role, fluent, value, direction, condition, self.cut_points, symmetric
+                        e,
+                        role,
+                        fluent,
+                        value,
+                        direction,
+                        condition,
+                        self.cut_points,
+                        symmetric,
+                        self.included_pairs,
                     )
+                    and (not e.ending or self.ending_guaranteed(record, e, fluent))
                     for e in record.effects
                 )
             else:
@@ -2632,6 +2776,36 @@ class Truth:
             if not found:
                 return False
         return True
+
+    def ending_guaranteed(self, record: Any, effect: Any, fluent: str) -> bool:
+        """Whether a move's automatic ending guarantees the statement ``NOT SOME.PAIRFL.k(agent)``
+        (``fluent`` ``SOME.PAIRFL.k``, the mover's row) or ``NOT SOMEOF.PAIRFL.k(agent)`` (its
+        column) after every event of the move (stage d9b). The ending ends every pair of the
+        mover on a scoped pair fluent whose link no longer holds after the step's named
+        effects: a scope is an inclusion in ``SAME`` on the location fluent, the mover's place
+        changed and no partner's did, so every pair ends, unless the move carries the partner
+        along (stage d3b): the pairs between the mover and the members of its carry group are
+        kept, on every pair fluent. So the statement is guaranteed when the move has no carry
+        effect; and when it has, only on the carrying pair fluent itself, on the side opposite
+        the carrier (the row when the second argument carries, the column when the first does),
+        because a partner there would be a carrier of the mover, and the mover's own carried
+        entity, which the acyclic profile of every carrying pair fluent rules out (stage d6).
+        The statement's pair fluent is the ending's or one included in it (WM.115). An ending
+        by a link other than a scope (an inclusion in a computed fact over the location fluent)
+        ends only the pairs whose fact fails after the move, and guarantees nothing."""
+        definition = self.world.definition
+        link = definition.link(effect.link) if effect.link is not None else None
+        if link is None or link.kind != SCOPE_LINK:
+            return False
+        carried = [e for e in record.effects if e.carry]
+        if not carried:
+            return True
+        target = pair_fluent_of_label(fluent)
+        if len(carried) > 1 or carried[0].fluent != target:
+            return False
+        info = self.world.pair_fluent_info[target]
+        carrier_second = info.carrier == SECOND_ARGUMENT
+        return carrier_second if is_some_label(fluent) else not carrier_second
 
     def roles_of(self, event_type: str) -> tuple[str, ...]:
         """The roles of an event type: the agent, and the patient of a two-place event type, a
@@ -2652,15 +2826,28 @@ class Truth:
             return ""
         if len(roles) < 2:
             return f"{subject.event_type} has one participant, and {label} relates two"
-        # the signatures must agree (stage d1): the pair symbol's (SAME's own, or the pair
-        # fluent's) and the event type's
+        # the signatures must agree (stage d1): the pair symbol's (SAME's own, a computed
+        # fact's since stage d9b, or the pair fluent's) and the event type's
         event_sorts = self.world.signature(subject.event_type)
-        pair_label = label if is_same_label(label) else pair_fluent_of_label(label)
+        computed = is_computed_pair_label(label)
+        pair_label = label if is_same_label(label) or computed else pair_fluent_of_label(label)
         pair_sorts = self.world.signature(pair_label)
         place = event_sorts[1] == PLACE_SORT
         location = pair_sorts[1] == PLACE_SORT
         if is_same_label(label):
             return "SAME relates two entities, never an entity and a place" if place else ""
+        if computed:
+            # the statement's role is the fact's first argument, an entity, and the other
+            # participant its second, an entity or a place by the fact's signature
+            if subject.role == PATIENT and place:
+                return f"{label} is said of an entity, and the patient of a move is a place"
+            if event_sorts != pair_sorts:
+                return (
+                    f"{label} relates {'an entity and a place' if location else 'two entities'}, "
+                    f"and the participants of {subject.event_type} are "
+                    f"{'an entity and a place' if place else 'two entities'}"
+                )
+            return ""
         if event_sorts != pair_sorts:
             return (
                 f"{label} relates {'two entities' if not location else 'an entity and a place'}, "
@@ -2774,6 +2961,142 @@ class Truth:
         location fluent, whose pairs are the habitats), or one some possible event adds a
         pair of. Rulings 2 of WM.75 and 3 of WM.76 read it."""
         return self.world.reachability.can_true(pair_fluent)
+
+    def symbol_can_hold(self, label: str) -> bool:
+        """Whether a symbol a link relates (stage d9b) can ever hold: a pair fluent by
+        :meth:`can_hold`, ``SAME`` on a location fluent always (two entities can share a
+        place), and a computed fact by :meth:`can_ever_hold`."""
+        if self.world.is_pair_fluent(label):
+            return self.can_hold(label)
+        if self.world.is_same_literal(label) is not None:
+            return True
+        return self.can_ever_hold(label)
+
+    def _link_symbol_problem(self, label: str) -> str:
+        """Why a label cannot be a symbol of a link statement (stage d9b), or an empty string:
+        the symbols a link relates are pair fluents between entities, ``SAME`` on a location
+        fluent (the second symbol of a scope), and computed facts with two arguments between
+        entities (the second symbol of an inclusion in one)."""
+        world = self.world
+        if world.is_pair_fluent(label):
+            if world.is_location_fluent(label):
+                return f"{label} is a location fluent: a link relates pair fluents between entities"
+            return ""
+        if world.is_same_literal(label) is not None:
+            if not world.is_location_fluent(world.is_same_literal(label) or ""):
+                return f"{label} is not SAME on a location fluent: a scope is an inclusion in one"
+            return ""
+        if (
+            world.is_computed_pair(label)
+            and world.signature(label) == (ENTITY_SORT, ENTITY_SORT)
+            and world.definition.computed_fact(label).relation is not None
+        ):
+            # a computed fact of form 1 or 3 between entities; the chain facts (form 4) wait
+            # for stage d11
+            return ""
+        return (
+            f"{label!r} is no symbol a link relates: a pair fluent between entities, SAME on a "
+            "location fluent, or a computed fact of form 1 or 3 between entities"
+        )
+
+    def link_between(self, first: str, second: str) -> tuple[str, tuple[str, ...]] | None:
+        """The link that a link statement about ``first`` (the subject's pair fluent) and
+        ``second`` (the predicate's symbol) re-reads from the definition (stage d9b, WM.82), as
+        its kind and the labels of the declared links it follows from, or None. A declared
+        inclusion or scope from the first symbol to the second, or an exclusion between the two,
+        either way round, because the exclusion's literal stands on both sides (WM.116); or a
+        link the declared ones entail, which the runtime keeps as it keeps them: an inclusion
+        through other inclusions (``A ⊆ B`` and ``B ⊆ C`` give ``A ⊆ C``; a pair fluent included
+        in a scoped one is scoped, WM.115), and an exclusion of anything included in an excluded
+        pair fluent (``A ⊆ B`` and ``B`` excluded from ``C`` give ``A`` excluded from ``C``)."""
+        return self.link_closure.get((first, second))
+
+    @property
+    def link_closure(self) -> dict[tuple[str, str], tuple[str, tuple[str, ...]]]:
+        """Every link statement the definition's links make true (:meth:`link_between`), keyed by
+        its two symbols: the declared links and the ones they entail."""
+        if self._link_closure is None:
+            found: dict[tuple[str, str], tuple[str, tuple[str, ...]]] = {}
+            positive: dict[str, dict[str, tuple[str, ...]]] = {}  # first -> second -> labels
+            for link in self.world.definition.links:
+                if link.kind != EXCLUSION_LINK:
+                    positive.setdefault(link.first, {})[link.second] = (link.label,)
+            # the inclusions through other inclusions, to a fixed point
+            changed = True
+            while changed:
+                changed = False
+                for first, seconds in list(positive.items()):
+                    for second, labels in list(seconds.items()):
+                        for third, more in positive.get(second, {}).items():
+                            if third != first and third not in seconds:
+                                seconds[third] = labels + more
+                                changed = True
+            for first, seconds in positive.items():
+                for second, labels in seconds.items():
+                    kind = SCOPE_LINK if self.world.is_same_literal(second) else INCLUSION_LINK
+                    found[first, second] = (kind, labels)
+            below = {b: [a for a, s in positive.items() if b in s] for b in self.world.pair_fluents}
+            for link in self.world.definition.links:
+                if link.kind != EXCLUSION_LINK:
+                    continue
+                sides = []
+                for side in (link.first, link.second):
+                    sides.append(
+                        [(side, (link.label,))]
+                        + [(a, (link.label,) + positive[a][side]) for a in below.get(side, [])]
+                    )
+                for a, labels_a in sides[0]:
+                    for b, labels_b in sides[1]:
+                        labels = labels_a + tuple(x for x in labels_b if x not in labels_a)
+                        found.setdefault((a, b), (EXCLUSION_LINK, labels))
+                        found.setdefault((b, a), (EXCLUSION_LINK, labels))
+            self._link_closure = found
+        return self._link_closure
+
+    def _evaluate_link(self, proposition: Proposition) -> Evaluation:
+        """A link statement (stage d9b, ``WORLD_PHASE_D.md``, "Class level", WM.82): "things
+        that are near things are at the same place as them" is true exactly when the
+        definition's ``links`` block holds an inclusion or a scope from the subject's pair
+        fluent to the predicate's symbol, and the negative "things that hold things do not chase
+        them" exactly when it holds an exclusion between the two; the runtime keeps every link
+        as an invariant, so the statement holds of every pair at every time point. The
+        grounding records the link, its kind, and whether a pair of the subject's pair fluent
+        can ever hold (``can_hold``), as a profile statement's does."""
+        subject, predicate = proposition.subject, proposition.predicate
+        if predicate.kind != LINK:
+            return _invalid("a link statement states a link")
+        if proposition.quantifier != NEC_ALL:
+            return _invalid("a link statement is nec_all: the definition guarantees it")
+        if not isinstance(subject, PairTerm) or not subject.first:
+            return _invalid(
+                "the subject of a link statement is a pair term over the pairs' first arguments"
+            )
+        problem = self._predicate_problem(predicate)
+        if problem:
+            return _invalid(problem)
+        if predicate.patient is not None:
+            return _invalid("a link statement has no patient: the bound pronoun is its object")
+        first, second = subject.pair_fluent, predicate.label
+        problem = self._link_symbol_problem(first)
+        if problem:
+            return _invalid(problem)
+        if self.world.is_location_fluent(first):
+            return _invalid("a location fluent is linked to nothing: it is the scope of others")
+        if first == second:
+            return _invalid("a link relates two symbols")
+        link = self.link_between(first, second)
+        if link is not None and (link[0] == EXCLUSION_LINK) == proposition.polarity:
+            link = None  # the link of the other kind: the statement is false
+        true = link is not None
+        grounding = {
+            "pair_fluent": first,
+            "link": None if link is None else list(link[1]),
+            "kind": None if link is None else link[0],
+            "can_hold": self.can_hold(first),
+            "test": DEFINITION,
+        }
+        felicitous = true and self.statable(proposition)
+        return Evaluation(True, true, felicitous, grounding)
 
     def _evaluate_profile(self, proposition: Proposition) -> Evaluation:
         """A profile statement (stage c5a, ruling 5b): true exactly when the pair fluent's
@@ -2943,6 +3266,33 @@ class Truth:
                     return False
                 if not symmetric and mutual.any():
                     return False
+        return seen
+
+    def link_observed(self, proposition: Proposition, scenes: list[str] | None = None) -> bool:
+        """Whether a link statement held of every pair at every time point of the known scenes
+        (or of ``scenes``), and at least one time point held a pair of its pair fluent (stage
+        d9b, ``WORLD_PHASE_D.md``, "Test sets"): for each pair ``(x, y)`` of the subject's pair
+        fluent, the predicate's symbol held of ``(x, y)`` too (a positive statement) or did not
+        (an exclusion), the symbol being a pair fluent, ``SAME`` on a location fluent, or a
+        computed fact, read as a pair state is (:meth:`pair_holds_at`). A false link statement
+        that is observed is law-like: no scene contradicts it."""
+        subject, predicate = proposition.subject, proposition.predicate
+        assert isinstance(subject, PairTerm)
+        k = self.world.definition.pair_index(subject.pair_fluent)
+        labels = self.world.instances
+        seen = False
+        for scene in self.scenes if scenes is None else scenes:
+            for time, state in enumerate(self.states_of(scene), start=1):
+                matrix = state.pairs[k]
+                if not matrix.any():
+                    continue
+                seen = True
+                for i, j in zip(*np.nonzero(matrix), strict=True):
+                    held = self.pair_holds_at(
+                        scene, time, predicate.label, labels[int(i)], labels[int(j)]
+                    )
+                    if held != proposition.polarity:
+                        return False
         return seen
 
     def condition_held(

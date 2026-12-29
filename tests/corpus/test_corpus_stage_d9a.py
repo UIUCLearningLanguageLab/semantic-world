@@ -48,6 +48,7 @@ from semantic_world.corpus.planner import BLOCKED, INITIAL_STATE, PLACE_DESCRIPT
 from semantic_world.corpus.propositions import (
     BLOCKING_REASONS,
     CHANGE,
+    CLASS,
     COMPUTED_STATE,
     INSTANCE,
     PAIR_STATE,
@@ -304,8 +305,8 @@ def test_neighbor_sentences_are_true_and_adjacency_is_symmetric(cases, runs, nam
     for document in corpus.documents:
         for sentence in document.sentences:
             proposition = sentence.proposition
-            if proposition.predicate.kind != PLACE_RELATION:
-                continue
+            if proposition.predicate.kind != PLACE_RELATION or proposition.level != INSTANCE:
+                continue  # the class-level adjacency facts are stage d9b's
             found += 1
             assert sentence.section == PLACE_DESCRIPTION
             assert proposition.level == INSTANCE and not proposition.timed
@@ -328,11 +329,19 @@ def test_neighbor_sentences_are_true_and_adjacency_is_symmetric(cases, runs, nam
 def test_without_the_switches_no_sentence_names_a_computed_fact_or_a_neighbor(runs) -> None:
     off = {"computed_states": False, "neighbor_statements": False}
     corpus = runs("tiny", **{**MANY, "propositions": {**MANY["propositions"], **off}})
-    kinds = Counter(s.proposition.predicate.kind for d in corpus.documents for s in d.sentences)
+    # the class-level adjacency facts (stage d9b) have a switch of their own
+    kinds = Counter(
+        s.proposition.predicate.kind
+        for d in corpus.documents
+        for s in d.sentences
+        if s.proposition.level != CLASS
+    )
     assert kinds[COMPUTED_STATE] == 0 and kinds[PLACE_RELATION] == 0
     for test_set in corpus.test_sets:
         for item in test_set.items:
-            assert item.proposition.predicate.kind not in (COMPUTED_STATE, PLACE_RELATION)
+            assert item.proposition.predicate.kind != COMPUTED_STATE
+            if item.proposition.level != CLASS:
+                assert item.proposition.predicate.kind != PLACE_RELATION
 
 
 @pytest.mark.parametrize("name", ("tiny", pytest.param("default", marks=pytest.mark.slow)))
@@ -818,7 +827,7 @@ def test_an_ending_by_a_link_is_a_moves_result_in_the_link_ending_world(cases, r
     assert corpus.stats["states"]["result_pair_changes_by_cause"]["link"] == found
 
 
-@pytest.mark.parametrize("name", WORLDS + ("tiny_assembly", "tiny_link_ending"))
+@pytest.mark.parametrize("name", WORLDS + ("tiny_assembly", "tiny_link_ending", "tiny_links"))
 def test_no_move_carries_a_link_or_scope_literal(cases, name) -> None:
     """No move of any world has a precondition literal of the origin ``link`` or ``scope``
     (WM.198): the links compile their literals onto the adds of pair fluents between entities,

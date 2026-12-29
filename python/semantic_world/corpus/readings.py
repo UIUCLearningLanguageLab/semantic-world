@@ -263,10 +263,15 @@ class _Reader:
 
     def profile(self, tree: Tree) -> bool:
         """Whether a class-level sentence that is no causal statement is a profile statement
-        (stage c5a): its verb phrase has no predicate word of its own, so its predicate is the
-        copula with a prepositional phrase."""
+        (stage c5a), or (stage d9b) a link statement, which reads the same way: its verb phrase
+        has no predicate word of its own, so its predicate is the copula with a prepositional
+        phrase; the adjacency between two categories of places (stage d9b) is a generic
+        sentence with its quantifier word."""
         verb_phrase = self.child(tree, "VP")
         if verb_phrase is None or self.causal(tree):
+            return False
+        if self.place_relation(verb_phrase):
+            # the adjacency of two categories of places (stage d9b) is a generic sentence
             return False
         return all(self.child(verb_phrase, label) is None for label in ("V", "A", "NP-PRD"))
 

@@ -57,6 +57,7 @@ from semantic_world.corpus.mentions import Mentions, plan_for
 from semantic_world.corpus.planner import (
     CAUSAL,
     COMPARATIVE_SECTION,
+    LINK_SECTION,
     PARTICIPANTS,
     PLACE_COMPARATIVE,
     PLACES,
@@ -81,6 +82,7 @@ from semantic_world.corpus.propositions import (
     PairTerm,
     Predicate,
     Proposition,
+    is_computed_pair_label,
     is_pair_label,
     is_same_label,
     is_some_label,
@@ -296,7 +298,12 @@ def test_statements_with_pair_literals_are_the_definitions_entries(worlds, name)
         (p.subject.event_type, p.predicate.kind, p.subject.role, p.predicate.label, value)
         for p in facts.causal_statements()
         for value in (p.predicate.value,)
-        if p.predicate.pair_literal and not p.subject.condition
+        if p.predicate.pair_literal
+        and not p.subject.condition
+        # the statements with computed literals and the automatic endings (stage d9b) are
+        # checked against the definition in test_corpus_stage_d9b.py
+        and not is_computed_pair_label(p.predicate.label)
+        and not (p.predicate.kind == EFFECT and p.predicate.label.startswith(("SOME.", "SOMEOF.")))
     }
     assert listed == expected
     statements = new_statements(facts)
@@ -317,12 +324,16 @@ def test_statements_with_pair_literals_are_the_definitions_entries(worlds, name)
             # the causal record names the entry: the fluent, and the second role of a pair
             causal = statement.causal_record()
             assert causal["fluent"] == label
-            two = is_pair_label(label) or is_same_label(label)
+            two = is_pair_label(label) or is_same_label(label) or is_computed_pair_label(label)
             assert ("second" in causal) == two
             if two:
                 assert {causal["role"], causal["second"]} == {AGENT, PATIENT}
-        # the opposite value is false, by both
-        if statement.predicate.value is not None:
+        # the opposite value is false, by both; the opposite of an automatic ending (stage d9b),
+        # "become near some things", is no statement of the language, so neither judges it
+        is_ending = statement.predicate.kind == EFFECT and statement.predicate.label.startswith(
+            ("SOME.", "SOMEOF.")
+        )
+        if statement.predicate.value is not None and not is_ending:
             flipped = dataclasses.replace(
                 statement,
                 predicate=dataclasses.replace(
@@ -983,6 +994,14 @@ def test_documents_state_pair_literals_where_they_call_for_causal_statements(
                 assert document.topic == proposition.predicate.label
                 assert sentence.section == PROFILE_SECTION and "profile" in sentence.readings
                 assert proposition in facts.profile_statements()
+                assert oracle.truth(json.loads(json.dumps(sentence.logical_form))) is True
+                continue
+            if proposition.link:
+                # a link statement (stage d9b) reads as a profile statement
+                assert document.type == "encyclopedic_feature"
+                assert document.topic == proposition.subject.pair_fluent
+                assert sentence.section == LINK_SECTION and "profile" in sentence.readings
+                assert proposition in facts.link_statements()
                 assert oracle.truth(json.loads(json.dumps(sentence.logical_form))) is True
                 continue
             assert proposition.predicate.kind != PROFILE and "profile" not in sentence.readings

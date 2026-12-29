@@ -142,6 +142,7 @@ TINY_CARRY_WORLD = "data/world/tiny_carry.yaml"
 TINY_ASSEMBLY_WORLD = "data/world/tiny_assembly.yaml"
 TINY_CHAIN_WORLD = "data/world/tiny_chain.yaml"
 TINY_LINK_ENDING_WORLD = "data/world/tiny_link_ending.yaml"
+TINY_LINKS_WORLD = "data/world/tiny_links.yaml"
 EXAMPLE_WORLDS = {
     # since stage d7b the tiny and default worlds carry every phase (d) feature: the corpus
     # runs on them and says nothing new, and the oracle replays their computed facts, links,
@@ -158,6 +159,10 @@ EXAMPLE_WORLDS = {
     # the link ending example's world (the stage d9a follow-up, WM.198): an inclusion in a
     # computed fact over the location fluent, so that every move ends pairs with the cause link
     "tiny_link_ending": TINY_LINK_ENDING_WORLD,
+    # the links example's world (stage d9b): an inclusion between two pair fluents with backward
+    # words and a scope on a pair fluent that does not carry, so that the corpus states a link
+    # in the backward frame and the automatic ending of a pair fluent that does not carry
+    "tiny_links": TINY_LINKS_WORLD,
 }
 
 

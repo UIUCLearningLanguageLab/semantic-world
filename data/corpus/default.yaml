@@ -50,6 +50,10 @@ propositions:
   computed_states: true          # the states and changes of the computed facts with a preposition ("the owl was next to the desert", "the owl became below the cliff"; stage d9a); false: the corpus says nothing about them
   neighbor_statements: true      # a place described as a neighbor of another place of the scene ("the desert was next to the meadow"; stage d9a); false: the descriptions of places are those of stage c4c
   computed_state_weight: 1       # the weight of each computed fact in the initial-state and result draws, relative to a fluent's weight of 1 (the stage d9a follow-up, WM.197); 1: each computed fact is one candidate beside each fluent, pole, and pair fluent; 0: no computed state or change is drawn
+  computed_causal_statements: true   # causal statements with a computed literal ("things that go to places are next to them before"; stage d9b, WM.79); false: none
+  ending_statements: true        # causal statements of the automatic ending of a move's scoped pairs ("things that go to places become near no things"; stage d9b, WM.82); false: none
+  link_statements: true          # the link statements in the documents about pair fluents ("things that hold things are near them"; stage d9b, WM.82); false: none
+  adjacency_facts: true          # the category facts about adjacency in the documents about categories of places ("most deserts are next to meadows"; stage d9b, WM.83); false: none
   restriction_rate: 0.1          # the probability that a class-level subject takes a restriction ("red penguins")
   events: {tense: past}          # the tense of every event (past or present)
 

@@ -52,6 +52,7 @@ from semantic_world.corpus.testsets import (
     INPUT_FIELDS,
     INSTANCE_COMPARISON,
     LAWLIKE,
+    LINK_LEVEL,
     OBJECT,
     POLARITY,
     POSSIBLE,
@@ -140,13 +141,36 @@ ALL_SETS = (
     "profile_form",
     "profile_number",
     "profile_number_lawlike",
+    "link_predicate",
+    "link_predicate_lawlike",
+    "link_subject",
+    "link_subject_lawlike",
+    "link_form",
 )
 CAUSAL_SETS = tuple(name for name in ALL_SETS if name.startswith("causal"))
 PROFILE_SETS = tuple(name for name in ALL_SETS if name.startswith("profile"))
 """The profile sets (stage c5b): enumerated as the causal sets are, every profile statement of
 the world with every valid false item, so they hold what the world gives; the other form is
 never observed, so ``profile_form`` has no law-like twin."""
-EMPTY_IN_DEFAULT = ("causal_effect_condition_lawlike", "profile_predicate_lawlike")
+LINK_SETS = tuple(name for name in ALL_SETS if name.startswith("link"))
+"""The link sets (stage d9b): enumerated as the profile sets are, every link statement of the
+world with every valid false item; the other kind of link is never observed, so ``link_form``
+has no law-like twin."""
+EMPTY_IN_DEFAULT = (
+    "causal_effect_condition_lawlike",
+    "profile_predicate_lawlike",
+    # the default world's two stated links are scopes on its one location fluent (stage d9b):
+    # the predicate swap has no other SAME symbol, and the subject swap's other pair fluents
+    # either carry the same scope (true) or never hold (left out by WM.92), so only link_form
+    # holds items
+    "link_predicate",
+    "link_predicate_lawlike",
+    "link_subject",
+    "link_subject_lawlike",
+)
+ENUMERATED = (PROFILE_LEVEL, LINK_LEVEL)
+"""The levels whose sets are enumerated as the causal sets are: the profile sets (stage c5b) and
+the link sets (stage d9b)."""
 UNFILLED_IN_DEFAULT = (
     "state_role_changed",
     "state_role_unchanged",
@@ -271,7 +295,7 @@ def test_the_layout_of_the_test_sets(runs) -> None:
                 assert list(item.to_json()) == ["input", "meta"]
                 assert list(item.input) == list(INPUT_FIELDS)
                 # a causal item is a class-level proposition; its set is named by its kind
-                expected = CLASS if level in CAUSAL_LEVELS or level == PROFILE_LEVEL else level
+                expected = CLASS if level in CAUSAL_LEVELS or level in ENUMERATED else level
                 if level == INSTANCE_COMPARISON:
                     expected = INSTANCE  # an instance-level comparative, in a set of its own
                 elif level == STATE_COMPARISON:
@@ -281,7 +305,11 @@ def test_the_layout_of_the_test_sets(runs) -> None:
     # stage a7a, the possible and blocked role swaps of events fill too) and some of the causal
     # sets, which hold every pair of a true statement and a valid false item, capped at the size
     sizes = {s.name: len(s.pairs) for s in corpus.test_sets}
-    unfilled = {name for name in ALL_SETS if LAWLIKE in name or name in CAUSAL_SETS + PROFILE_SETS}
+    unfilled = {
+        name
+        for name in ALL_SETS
+        if LAWLIKE in name or name in CAUSAL_SETS + PROFILE_SETS + LINK_SETS
+    }
     unfilled |= set(UNFILLED_IN_DEFAULT)
     assert all(sizes[name] == size for name in ALL_SETS if name not in unfilled), sizes
     # the default world's conditional statements have no law-like false item: the condition
@@ -293,7 +321,7 @@ def test_the_layout_of_the_test_sets(runs) -> None:
     for level, change in {
         (s.level, s.change)
         for s in corpus.test_sets
-        if s.level not in CAUSAL_LEVELS and s.level != PROFILE_LEVEL
+        if s.level not in CAUSAL_LEVELS and s.level not in ENUMERATED
     }:
         used = [
             (true.input["document"], true.proposition)
@@ -319,6 +347,8 @@ def test_the_changes_and_the_size_are_settings(cases, runs) -> None:
         "state_subject_unchanged",
         "able_now_subject_blocked",
         "able_now_subject_impossible",
+        "link_subject",
+        "link_subject_lawlike",
     ]
     assert all(len(s.pairs) <= 5 for s in corpus.test_sets)
     # the condition change makes the effect sets' condition sets alone
@@ -342,13 +372,15 @@ def test_a_corpus_without_narratives_has_class_level_sets_only(runs) -> None:
     corpus = runs("tiny", 20, documents={"mix": mix})
     sizes = {s.name: len(s.pairs) for s in corpus.test_sets}
     assert list(sizes) == list(ALL_SETS)
-    # the class-level and the causal sets need no narrative; the tiny world has few causal
-    # statements, so some of its causal sets are empty
+    # the class-level, the causal, the profile, and the link sets need no narrative; the tiny
+    # world has few causal statements and one link, so some of its causal and link sets are
+    # empty
     assert all(
         (count > 0) == name.startswith("class")
         for name, count in sizes.items()
-        if name not in CAUSAL_SETS + PROFILE_SETS and not name.endswith("_lawlike")
+        if name not in CAUSAL_SETS + PROFILE_SETS + LINK_SETS and not name.endswith("_lawlike")
     ), sizes
+    assert any(sizes[name] > 0 for name in LINK_SETS)
     # a law-like class set needs a rule statement with a false counterpart under its change,
     # which the tiny world's few stated rule terms may not give (stage d7b: the subject change
     # has none at seed 1)
@@ -427,6 +459,24 @@ def test_true_items_are_true_and_false_items_differ_by_one_change(cases, runs, n
                 assert dataclasses.replace(b.predicate, count=a.predicate.count) == a.predicate
                 assert b.predicate.count != a.predicate.count
             assert false.meta["observed"] == oracle.profile_observed(
+                false.input["logical_form"], list(scenes.values())
+            )
+            assert (test_set.kind == LAWLIKE) == false.meta["observed"]
+            assert true.meta["observed"] is False
+            continue
+        if test_set.level == LINK_LEVEL:
+            # the link changes (stage d9b): another symbol as the predicate, another pair
+            # fluent as the subject, or the other kind of link (the polarity flipped)
+            assert a.link and b.link
+            if test_set.change == PREDICATE:
+                assert changed == {"predicate"} and b.predicate.label != a.predicate.label
+            elif test_set.change == SUBJECT:
+                assert changed == {"subject"}
+                assert b.subject.pair_fluent != a.subject.pair_fluent and b.subject.first
+            else:
+                assert test_set.change == FORM and changed == {"polarity"}
+                assert b.polarity is not a.polarity
+            assert false.meta["observed"] == oracle.link_observed(
                 false.input["logical_form"], list(scenes.values())
             )
             assert (test_set.kind == LAWLIKE) == false.meta["observed"]
@@ -686,7 +736,7 @@ def test_instance_and_event_items_continue_a_document(runs, name) -> None:
     lexicon = corpus.planner.lexicon
     checked = 0
     for test_set, true, false in pairs_of(corpus):
-        if test_set.level in (CLASS, PROFILE_LEVEL) or test_set.level in CAUSAL_LEVELS:
+        if test_set.level in (CLASS, *ENUMERATED) or test_set.level in CAUSAL_LEVELS:
             assert true.input["document"] is None and false.input["document"] is None
             assert all(label is None for label in true.input["coreference"])
             continue
@@ -741,7 +791,7 @@ def test_an_item_without_a_noun_for_its_referent_is_left_out(cases) -> None:
     assert all(
         not s.pairs
         for s in sets
-        if s.level != CLASS and s.level not in CAUSAL_LEVELS and s.level != PROFILE_LEVEL
+        if s.level != CLASS and s.level not in CAUSAL_LEVELS and s.level not in ENUMERATED
     )
 
 

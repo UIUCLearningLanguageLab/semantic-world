@@ -116,10 +116,12 @@ from semantic_world.corpus.propositions import (
     EVENT_KINDS,
     EVENT_VARIABLE,
     EXACT,
+    FIRST_ARGUMENT,
     HAS,
     HIGH,
     INSTANCE,
     IS,
+    LINK,
     LOW,
     MEMBER,
     MOST,
@@ -461,12 +463,28 @@ class SentencePlan:
         """Whether the plan is a profile statement (stage c5a)."""
         return self.predication.kind == PROFILE
 
+    @property
+    def link(self) -> bool:
+        """Whether the plan is a link statement (stage d9b)."""
+        return self.predication.kind == LINK
+
     def proposition(self) -> Proposition:
         """The proposition of the main clause, as the truth tests judge it: the subject, the
         predicate, the quantifier, and the polarity, without the mentions and the relative
         clauses."""
         predication = self.predication
         target = predication.object
+        if self.link:
+            # a link statement (stage d9b): the forward fact, over the pairs' first arguments,
+            # whatever the frame; the polarity says the kind of link
+            term = pair_term_of(self.subject)
+            return Proposition(
+                CLASS,
+                PairTerm(term.pair_fluent, FIRST_ARGUMENT),
+                Predicate(LINK, predication.label),
+                predication.polarity,
+                NEC_ALL,
+            )
         if self.profile:
             if target is not None and target.counted:
                 # a one-partner profile statement (stage d8b, WM.90): the bare generic noun,
@@ -742,26 +760,40 @@ def pair_phrase_of(term: PairTerm, determiner: str | None = None) -> NounPhrase:
     """The subject noun phrase of a profile statement (stage c5a): the generic noun with an
     object relative whose subject is the bare generic noun and whose predicate is the copula
     with the pair fluent's preposition, the head being the preposition's object: "things that
-    things are near"."""
-    clause = RelativeClause((Predication(PAIR_STATE, term.pair_fluent),), bare_things())
+    things are near". For a pair term over the pairs' first arguments (a link statement's,
+    stage d9b) a subject relative, the copula with the preposition and the bare generic noun as
+    its object: "things that are near things"."""
+    if term.first:
+        clause = RelativeClause((Predication(PAIR_STATE, term.pair_fluent, True, bare_things()),))
+    else:
+        clause = RelativeClause((Predication(PAIR_STATE, term.pair_fluent),), bare_things())
     return NounPhrase(CLASS_NP, THING, THING, determiner, (), clause)
 
 
 def pair_term_of(phrase: NounPhrase) -> PairTerm:
-    """The pair term of the subject of a profile statement."""
+    """The pair term of the subject of a profile statement, or (stage d9b) of a link
+    statement: over the pairs' second arguments for an object relative, over their first for a
+    subject relative whose object is the bare generic noun."""
     clause = phrase.clause
     if (
         phrase.kind != CLASS_NP
         or phrase.referent != THING
         or clause is None
-        or not clause.object_relative
         or len(clause.predications) != 1
         or clause.predications[0].kind != PAIR_STATE
     ):
         raise GrammarError(
-            "the subject of a profile statement is the generic noun with a relative clause "
-            "whose predicate is a pair fluent's preposition, with the head as its object"
+            "the subject of a profile or link statement is the generic noun with a relative "
+            "clause whose predicate is a pair fluent's preposition"
         )
+    if not clause.object_relative:
+        said = clause.predications[0]
+        if said.object != bare_things() or not said.polarity or said.backward:
+            raise GrammarError(
+                "the subject of a link statement is the generic noun with a relative clause "
+                "whose predicate is a pair fluent's preposition over the bare generic noun"
+            )
+        return PairTerm(said.label, FIRST_ARGUMENT)
     return PairTerm(clause.predications[0].label)
 
 
@@ -890,6 +922,9 @@ def check_plan(plan: SentencePlan, world: World) -> None:
     if plan.profile:
         _check_profile(plan, world)
         return
+    if plan.link:
+        _check_link(plan, world)
+        return
     if subject.kind == CLASS_NP:
         quantifier = plan.quantifier
         if predication.kind in COMPARISON_KINDS:
@@ -947,13 +982,19 @@ def _check_place_subject(plan: SentencePlan, world: World) -> None:
         # features of places alone: a place property or part, a place patient capacity,
         # membership in a category of places, a place pole, or a comparative with another
         # category of places; a place does nothing, so it is the agent of no event type
+        if predication.kind == PLACE_RELATION:
+            # the adjacency of two categories of places (stage d9b, WM.83)
+            target = predication.object
+            if target is None or not target.is_place_category(sorts):
+                raise GrammarError("a category of places is next to a category of places")
+            return
         if predication.kind not in (IS, HAS, MEMBER, COMPARISON, COMPARATIVE, PROJECTION) or not (
             about_a_place or capacity
         ):
             raise GrammarError(
                 "a category of places is described by a place property or part, a place "
-                "patient capacity, a category of places, a place pole, or a comparative on a "
-                "place scalar"
+                "patient capacity, a category of places, a place pole, a comparative on a "
+                "place scalar, or (stage d9b) its adjacency to a category of places"
             )
         target = predication.object
         if predication.kind == COMPARATIVE and (
@@ -1113,7 +1154,10 @@ def _check_pair_literal(predication: Predication, other: NounPhrase | None, worl
     quantified generic noun ("are near no things before": ``SOME`` of the subject's role,
     never negated, because the determiner carries the value). In the backward frame (stage
     d8b, WM.80) the backward word stands in the preposition's place, on a pair fluent that is
-    not symmetric ("become below them", "are below no things before": ``SOMEOF``)."""
+    not symmetric ("become below them", "are below no things before": ``SOMEOF``). Since stage
+    d9b a computed fact's preposition with the bound pronoun is a precondition ("are next to
+    them before"), in the forward frame alone, and "become near no things" states the automatic
+    ending of a move, the one effect with a quantified object."""
     target = predication.object
     assert target is not None
     if target.kind != CLASS_NP or target.restriction or target.clause is not None:
@@ -1132,6 +1176,11 @@ def _check_pair_literal(predication: Predication, other: NounPhrase | None, worl
         )
     if predication.backward and world.is_location_fluent(predication.label):
         raise GrammarError("a place is never the subject of a pair: no backward frame on at")
+    computed = is_computed_pair_label(predication.label)
+    if computed and predication.backward:
+        raise GrammarError("a computed fact has no backward word (stage d9b)")
+    if computed and predication.kind != PRECONDITION:
+        raise GrammarError("a computed fact is read by a precondition: no effect sets it")
     if target.bound_pronoun:
         if target.determiner is not None:
             raise GrammarError("the bound pronoun takes no determiner")
@@ -1153,9 +1202,13 @@ def _check_pair_literal(predication: Predication, other: NounPhrase | None, worl
         or target.determiner not in OBJECT_QUANTIFIERS
     ):
         raise GrammarError("a quantified object of a preposition is some things or no things")
-    if is_same_label(predication.label) or predication.kind != PRECONDITION:
+    if is_same_label(predication.label) or computed:
+        raise GrammarError("a quantified object states SOME of a pair fluent")
+    if predication.kind == EFFECT and target.determiner != "no":
+        # the automatic ending (stage d9b, WM.82): the one effect with a quantified object,
+        # "become near no things"
         raise GrammarError(
-            "a quantified object states SOME of a pair fluent, in a precondition statement"
+            "an effect with a quantified object is an automatic ending, said with no things"
         )
     if not predication.polarity:
         raise GrammarError(
@@ -1232,6 +1285,56 @@ def _check_profile(plan: SentencePlan, world: World) -> None:
         or target.clause is not None
     ):
         raise GrammarError("the object of a profile statement's preposition is the bound pronoun")
+
+
+def _check_link(plan: SentencePlan, world: World) -> None:
+    """A link statement (stage d9b, WM.82): the generic noun with a subject relative whose
+    predicate is a pair fluent's preposition over the bare generic noun ("things that are near
+    things"), ``nec_all``, said with "all" or bare, and another symbol's preposition with the
+    bound pronoun as its object, negated for an exclusion ("do not chase them"); timeless. In
+    the backward frame (WM.80) the subject is the object relative of a profile statement
+    ("things that things hold") and the predicate the backward word of a pair fluent that is
+    not symmetric ("are carried by them")."""
+    subject, predication = plan.subject, plan.predication
+    if plan.quantifier != NEC_ALL:
+        raise GrammarError("a link statement is nec_all: the definition guarantees it")
+    if subject.determiner not in (WORD_OF[NEC_ALL], None):
+        raise GrammarError("a link statement says all, or uses the bare plural")
+    _check_timeless(predication)
+    term = pair_term_of(subject)
+    if subject != pair_phrase_of(term, subject.determiner):
+        raise GrammarError(
+            "the subject of a link statement is the generic noun with a relative clause whose "
+            "predicate is a pair fluent's preposition"
+        )
+    if not world.is_pair_fluent(term.pair_fluent) or world.is_location_fluent(term.pair_fluent):
+        raise GrammarError("a link statement is about a pair fluent between entities")
+    if term.first == predication.backward:
+        raise GrammarError(
+            "a link statement in the forward frame is about the pairs' first arguments, and in "
+            "the backward frame about their second"
+        )
+    label = predication.label
+    if predication.backward and (
+        not world.is_pair_fluent(label) or world.symmetric(label) or world.is_location_fluent(label)
+    ):
+        raise GrammarError(
+            "the backward word is for a pair fluent that is not symmetric, between entities"
+        )
+    if label == term.pair_fluent:
+        raise GrammarError(
+            "a link relates two symbols: the same preposition is a profile statement"
+        )
+    target = predication.object
+    if (
+        target is None
+        or not target.bound_pronoun
+        or target.referent != THING
+        or target.determiner is not None
+        or target.restriction
+        or target.clause is not None
+    ):
+        raise GrammarError("the object of a link statement's preposition is the bound pronoun")
 
 
 def _check_timeless(predication: Predication) -> None:
@@ -1445,9 +1548,9 @@ def _check_predication(
         # a neighbor (stage d9a): the copula, the adjacency preposition, and another place as
         # the object; the subject is a place, which _check_place_subject checks
         target = predication.object
-        if target is None or not target.is_place(sorts):
-            raise GrammarError("a place relation has an object: another place")
-        if target.referent == subject.referent:
+        if target is None or not (target.is_place(sorts) or target.is_place_category(sorts)):
+            raise GrammarError("a place relation has an object: another place, or a category")
+        if target.kind == INSTANCE_NP and target.referent == subject.referent:
             raise GrammarError("a place is never next to itself")
         if predication.become or predication.time is not None:
             raise GrammarError("the adjacency between places is static: no time point, no become")

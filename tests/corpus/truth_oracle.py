@@ -90,7 +90,7 @@ import polars as pl
 import yaml
 
 from semantic_world.world.fixtures import BruteEvent, BruteForce, BrutePairs
-from semantic_world.world.sorts import PLACE_SORT, Sorts
+from semantic_world.world.sorts import ENTITY_SORT, PLACE_SORT, Sorts
 
 THING = "THING"
 SOMEPLACE = "SOMEPLACE"
@@ -1194,10 +1194,28 @@ class Oracle:
             return [e for e in record["effects"] if not e.get("condition") and "amount" not in e]
         return [lit for lit in record["precondition"]["literals"] if "threshold" not in lit]
 
+    def computed_pair(self, label: str) -> bool:
+        """Whether a label is a computed fact of form 1 or 3 with two arguments, a relation,
+        and an entity as its first argument (stage d9a): the facts a computed state or (stage
+        d9b) a computed literal statement can be about."""
+        symbol = self.symbols.get(label)
+        if symbol is None or symbol["kind"] != "computed" or symbol["arity"] != 2:
+            return False
+        rule = symbol["rule"]
+        return (
+            rule["form"] in ("partners_related", "partner_related_to")
+            and rule.get("relation") is not None
+            and symbol["signature"][0] == ENTITY_SORT
+        )
+
     def _pair_statement(self, fluent: str) -> tuple[str, str] | None:
         """The kind of pair literal that a causal statement's ``fluent`` names (stage c5a), and
         its pair fluent: ``PAIRFL.2`` is a ``pair``, ``SAME.PAIRFL.2`` a ``pair_same``, and
-        ``SOME.PAIRFL.2`` a ``pair_some``. None for a Boolean or a numeric fluent."""
+        ``SOME.PAIRFL.2`` a ``pair_some``; since stage d9b a computed fact's label
+        (``VIA.PAIRFL.5.PLACERELATION.ADJACENT``) is a ``computed`` literal, with its own label
+        as the second member. None for a Boolean or a numeric fluent."""
+        if self.computed_pair(fluent):
+            return "computed", fluent
         for prefix, kind in (
             ("SAME.", "pair_same"),
             ("SOMEOF.", "pair_someof"),
@@ -1215,6 +1233,15 @@ class Oracle:
         statement about a role (stage c5a): the same kind, pair fluent, and value, and the
         role as its first argument; on a symmetric pair fluent, and for ``SAME``, either role,
         because the pair holds, and the partner is shared, both ways."""
+        if kind == "computed":
+            # a computed literal (stage d9b): the record's literal of the kinds partners, via,
+            # and viaof names its fact; the role is its first argument, or either on a fact
+            # declared symmetric
+            if entry.get("fact") != pair_fluent or bool(entry["value"]) != value:
+                return False
+            if pair_fluent in self.symmetric:
+                return role in (entry["first"], entry["second"])
+            return entry["first"] == role
         if entry.get("kind") != kind or entry.get("pair_fluent") != pair_fluent:
             return False
         if bool(entry["value"]) != value:
@@ -1257,14 +1284,18 @@ class Oracle:
         pair = self._pair_statement(fluent)
         if pair is not None:
             kind, pair_fluent = pair
-            if pair_fluent not in self.pair_fluents or direction is not None:
+            if kind != "computed" and pair_fluent not in self.pair_fluents:
+                return None
+            if direction is not None:
                 return None
             if not isinstance(value, bool):
                 return None
-            if kind != "pair" and predicate["kind"] != "precondition":
-                return None
             location = pair_fluent in self.location_fluents
             one_role = kind in ("pair_some", "pair_someof")
+            ending = one_role and predicate["kind"] == "effect" and value is False
+            if kind != "pair" and predicate["kind"] != "precondition" and not ending:
+                # the one effect on SOME is the automatic ending (stage d9b)
+                return None
             if one_role and location:
                 return None
             if not one_role and len(record["roles"]) < 2:
@@ -1273,6 +1304,11 @@ class Oracle:
                 return None
             if kind == "pair_same" and place:
                 return None
+            if kind == "computed":
+                # a computed literal (stage d9b): between the two participants, the second
+                # a place exactly when the fact's second argument is one
+                if self.signatures[fluent] != (ENTITY_SORT, PLACE_SORT if place else ENTITY_SORT):
+                    return None
         elif fluent in self.numeric_fluents:
             if predicate["kind"] != "effect" or direction not in ("raises", "lowers"):
                 return None
@@ -1286,6 +1322,16 @@ class Oracle:
                 found = any(
                     self._pair_entry_matches(lit, role, pair[0], pair[1], value)
                     for lit in record["precondition"]["literals"]
+                )
+            elif pair is not None and pair[0] in ("pair_some", "pair_someof"):
+                # the automatic ending (stage d9b): a compiled ending on the pair fluent, of
+                # the role, that guarantees the statement after every event of the move
+                found = any(
+                    e.get("kind") == "ending"
+                    and e["role"] == role
+                    and pair[1] in self._ended_by(e["pair_fluent"])
+                    and self._ending_guaranteed(record, e, pair[0], pair[1])
+                    for e in record["effects"]
                 )
             elif predicate["kind"] == "precondition":
                 found = any(
@@ -1304,6 +1350,123 @@ class Oracle:
             if not found:
                 return False
         return True
+
+    def _ended_by(self, pair_fluent: str) -> list[str]:
+        """The pair fluents whose pairs an ending on ``pair_fluent`` ends (WM.115): the pair
+        fluent, and every pair fluent included in it, directly or through other inclusions,
+        read from the link symbols."""
+        found = [pair_fluent]
+        for fluent in found:
+            for symbol in self.record["symbols"]:
+                if (
+                    symbol["kind"] == "link"
+                    and symbol["link"] == "inclusion"
+                    and symbol["second"] == fluent
+                    and symbol["first"] not in found
+                ):
+                    found.append(symbol["first"])
+        return found
+
+    def _ending_guaranteed(
+        self, record: dict[str, Any], effect: dict[str, Any], kind: str, pair_fluent: str
+    ) -> bool:
+        """Whether a move's compiled ending guarantees that the mover stands first in no pair
+        (``pair_some``) or second in none (``pair_someof``) of the statement's pair fluent (the
+        ending's, or one included in it) after every event (stage d9b): the ending's link is a
+        scope (an inclusion in ``SAME`` on the location fluent, which the move breaks for
+        every partner that stays), and the move carries no entity along; or it carries on the
+        statement's pair fluent alone, and the statement is about the side opposite the
+        carrier, where the mover's partner would be its own carrier, which could not have let
+        it move."""
+        link = self.symbols.get(effect.get("link") or "")
+        if link is None or link.get("link") != "scope":
+            return False
+        carried = [e for e in record["effects"] if e.get("kind") == "carry"]
+        if not carried:
+            return True
+        if len(carried) > 1 or carried[0]["pair_fluent"] != pair_fluent:
+            return False
+        carrier = self.symbols[pair_fluent]["carry"]["carrier"]
+        return (carrier == "second") == (kind == "pair_some")
+
+    def link(self, form: dict[str, Any]) -> bool | None:
+        """Whether a link statement (stage d9b, WM.82) is true, from the link symbols of
+        ``definition.json`` alone: a positive statement when a link of the kind inclusion or
+        scope has the subject's pair fluent as its first symbol and the predicate's as its
+        second, or when a chain of such links leads from the first to the second; a negative
+        one when an exclusion has the two as its symbols, either way round, or excludes a
+        symbol that includes one of them (whatever is included in an excluded pair fluent is
+        excluded too). None for a subject that is not a pair fluent between entities, or over
+        the pairs' second arguments, or for a predicate that no link could relate."""
+        subject, predicate = form["subject"], form["predicate"]
+        first, second = subject.get("pair"), predicate["label"]
+        if form["quantifier"] != NEC_ALL or subject.get("role") != "first":
+            return None
+        if first not in self.pair_fluents or first in self.location_fluents or first == second:
+            return None
+        if not self._link_symbol(second):
+            return None
+        if second in self._reachable_by_inclusion(first):
+            return bool(form["polarity"])
+        for symbol in self.record["symbols"]:
+            if symbol["kind"] == "link" and symbol["link"] == "exclusion":
+                a = {symbol["first"], *self._ended_by(symbol["first"])}
+                b = {symbol["second"], *self._ended_by(symbol["second"])}
+                if (first in a and second in b) or (first in b and second in a):
+                    return not form["polarity"]
+        return False
+
+    def _reachable_by_inclusion(self, pair_fluent: str) -> set[str]:
+        """The symbols that chains of inclusions and scopes lead to from a pair fluent."""
+        found: set[str] = set()
+        queue = [pair_fluent]
+        while queue:
+            current = queue.pop()
+            for symbol in self.record["symbols"]:
+                if (
+                    symbol["kind"] == "link"
+                    and symbol["link"] != "exclusion"
+                    and symbol["first"] == current
+                    and symbol["second"] not in found
+                ):
+                    found.add(symbol["second"])
+                    queue.append(symbol["second"])
+        return found
+
+    def _link_symbol(self, label: str) -> bool:
+        """Whether a label is a symbol a link can relate (stage d9b): a pair fluent between
+        entities, ``SAME`` on a location fluent, or a computed fact of form 1 or 3 between
+        entities."""
+        if label in self.pair_fluents:
+            return label not in self.location_fluents
+        if label.startswith("SAME."):
+            return label[len("SAME.") :] in self.location_fluents
+        return self.computed_pair(label) and tuple(self.signatures[label]) == (
+            ENTITY_SORT,
+            ENTITY_SORT,
+        )
+
+    def link_observed(self, form: dict[str, Any], scenes: list[dict[str, Any]]) -> bool:
+        """The ``observed`` mark of a false link item (stage d9b): for each pair ``(x, y)`` of
+        the subject's pair fluent at every time point of the scenes, the predicate's symbol
+        held of ``(x, y)`` (a positive statement) or did not (an exclusion), and at least one
+        time point held a pair of the pair fluent."""
+        subject, predicate = form["subject"], form["predicate"]
+        first, second = subject["pair"], predicate["label"]
+        pair = self._pair_statement(second)
+        assert pair is not None
+        seen = False
+        for scene in scenes:
+            for time, pairs in enumerate(self.pairs_at(scene), start=1):
+                for x, y in pairs[first]:
+                    seen = True
+                    if pair[0] == "computed":
+                        held = self.computed_holds(scene, time, second, x, y)
+                    else:
+                        held = self._pair_literal_held(scene, time, pair, x, y)
+                    if held != form["polarity"]:
+                        return False
+        return seen
 
     def profile(self, form: dict[str, Any]) -> bool | None:
         """Whether a profile statement (stage c5a) is true: the pair fluent's symmetry, as
@@ -1514,11 +1677,17 @@ class Oracle:
                     if pair is not None:
                         # a pair literal (stage c5b), from the replayed pairs: the pair or
                         # SAME between the participant in the role and the other one (the
-                        # place, for a place event), or SOME of the participant
+                        # place, for a place event), or SOME of the participant; a computed
+                        # literal (stage d9b) from the fact's rule over the replayed pairs
                         other = event.get("patient" if subject["role"] == "agent" else "agent")
-                        held = self._pair_literal_held(
-                            scene, step["step"] + offset, pair, entity, other
-                        )
+                        if pair[0] == "computed":
+                            held = self.computed_holds(
+                                scene, step["step"] + offset, pair[1], entity, other
+                            )
+                        else:
+                            held = self._pair_literal_held(
+                                scene, step["step"] + offset, pair, entity, other
+                            )
                         if held != predicate["value"]:
                             return False
                         continue
@@ -1565,6 +1734,8 @@ class Oracle:
     def truth(self, form: dict[str, Any], scene: dict[str, Any] | None = None) -> bool | None:
         if form["level"] == "class" and form["predicate"]["kind"] == "profile":
             return self.profile(form)
+        if form["level"] == "class" and form["predicate"]["kind"] == "link":
+            return self.link(form)
         if form["level"] == "class" and "head" in form["subject"]:
             return self.causal(form)
         if form["level"] == "class":
@@ -1596,6 +1767,17 @@ class Oracle:
             patients = self.subject_set(predicate["patient"], z)
             block = self.place_matrix(predicate["label"])[np.ix_(members, patients)]
             return int(block.sum()), int(members.sum() * patients.sum())
+        if kind == "place_relation":
+            # the adjacency of two categories of places (stage d9b, WM.83): the pairs of
+            # distinct places, a member of each category, from the places' coordinates
+            patients = self.subject_set(predicate["patient"], z)
+            count = sum(
+                self.brute.relation_holds(predicate["label"], a, b)
+                for a in np.array(self.place_labels)[members]
+                for b in np.array(self.place_labels)[patients]
+                if a != b
+            )
+            return int(count), int(members.sum() * patients.sum() - (members & patients).sum())
         if self.is_place_category(form["subject"]["category"]):
             if kind == "patient_capacity":
                 column = self.place_capacity[predicate["label"]]
@@ -1621,6 +1803,11 @@ class Oracle:
             if len(signature) == 1:
                 return True
             return self.class_sort(predicate["patient"]["category"]) == signature[1]
+        if kind == "place_relation":
+            # the adjacency of two categories of places (stage d9b): the relation is said of
+            # places, and is no category of any sort
+            patient = predicate["patient"]["category"]
+            return subject_sort == PLACE_SORT and self.is_place_category(patient)
         said_of = self.sort_said_of(label)
         if kind == "comparative":
             return subject_sort == said_of == self.class_sort(predicate["patient"]["category"])

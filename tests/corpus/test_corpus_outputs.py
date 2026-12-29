@@ -373,6 +373,8 @@ def test_test_set_settings_change_no_document(folders) -> None:
         "tests/able_now_subject_impossible.jsonl",
         "tests/causal_effect_role.jsonl",
         "tests/causal_effect_role_lawlike.jsonl",
+        "tests/link_subject.jsonl",  # the subject swap of a link statement (stage d9b)
+        "tests/link_subject_lawlike.jsonl",
         "tests/causal_precondition_role.jsonl",
         "tests/causal_precondition_role_lawlike.jsonl",
     }
@@ -814,7 +816,8 @@ def test_statistics_without_test_sets_and_without_documents(cases) -> None:
     assert all(
         not test_set.pairs
         for test_set in empty.test_sets
-        if test_set.level not in ("class", "causal_effect", "causal_precondition", "profile")
+        if test_set.level
+        not in ("class", "causal_effect", "causal_precondition", "profile", "link")
     )
     assert empty.stats["cooccurrence"]["by_document_type"]["all"]["words"]["thematic"] == {
         "pearson": None,

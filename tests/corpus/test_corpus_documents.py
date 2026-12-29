@@ -43,6 +43,7 @@ from semantic_world.corpus.planner import (
     DESCRIPTION,
     EVENT_SECTION,
     INITIAL_STATE,
+    LINK_SECTION,
     MEMBERSHIP,
     PLACE_COMPARATIVE,
     PLACE_DESCRIPTION,
@@ -73,6 +74,7 @@ from semantic_world.corpus.propositions import (
     NEC_NO,
     NO,
     PLACE_EVENT,
+    PLACE_RELATION,
     SOME,
     STATE,
     VERB,
@@ -644,9 +646,9 @@ def test_with_shuffle_0_encyclopedic_documents_follow_the_template(corpora) -> N
             if sentence.section == MEMBERSHIP:
                 assert kind == MEMBER
             elif sentence.section == RELATION:
-                # a two-place event type, or (stage c5b) a place event type with a category of
-                # places as its patient
-                assert kind in (VERB, PLACE_EVENT)
+                # a two-place event type, (stage c5b) a place event type with a category of
+                # places as its patient, or (stage d9b) the adjacency of two categories of places
+                assert kind in (VERB, PLACE_EVENT, PLACE_RELATION)
             elif sentence.section == RULE:
                 # a rule about things, or (stage d8a, WM.78) about places
                 assert proposition.rule is not None
@@ -659,6 +661,10 @@ def test_with_shuffle_0_encyclopedic_documents_follow_the_template(corpora) -> N
                 # the profile statements of a pair fluent (stage c5b, and the one-partner
                 # statements of stage d8b), in the feature document about it
                 assert proposition.profile and document.type == "encyclopedic_feature"
+            elif sentence.section == LINK_SECTION:
+                # the link statements of a pair fluent (stage d9b), in the feature document
+                # about it
+                assert proposition.link and document.type == "encyclopedic_feature"
             else:
                 assert sentence.section in (DEFINING, CHARACTERISTIC, RARER)
                 assert kind not in (MEMBER, VERB) and proposition.rule is None
@@ -669,11 +675,11 @@ def test_with_shuffle_0_encyclopedic_documents_follow_the_template(corpora) -> N
                 if proposition.quantifier == SOME:
                     assert sentence.section == RARER
     assert checked > 100
-    # every section of the template but the profile statement's (stage c5b), which only a
-    # document about a pair fluent with a profile holds (the default world has one such pair
-    # fluent among its 153 feature topics); test_corpus_class_places.py checks that it comes
-    # first in its document
-    assert set(sections) | {PROFILE_SECTION} == {*TEMPLATE, CONTRAST}
+    # every section of the template but the profile statement's (stage c5b) and the link
+    # statement's (stage d9b), which only a document about a pair fluent with a profile or a
+    # link holds (the default world has one such pair fluent among its 153 feature topics);
+    # test_corpus_class_places.py checks that it comes first in its document
+    assert set(sections) | {PROFILE_SECTION, LINK_SECTION} == {*TEMPLATE, CONTRAST}
 
 
 @pytest.mark.slow

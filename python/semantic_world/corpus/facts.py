@@ -102,9 +102,11 @@ from semantic_world.corpus.propositions import (
     EFFECT,
     EFFECT_DIRECTIONS,
     EVENT,
+    FIRST_ARGUMENT,
     HAS,
     INSTANCE,
     IS,
+    LINK,
     MEMBER,
     NEC_ALL,
     NEC_NO,
@@ -150,6 +152,7 @@ from semantic_world.corpus.world import (
     RuleTerm,
     World,
 )
+from semantic_world.world.links import EXCLUSION as EXCLUSION_LINK
 from semantic_world.world.runtime import RANGE
 from semantic_world.world.sorts import PLACE_SORT
 
@@ -289,6 +292,20 @@ class Facts:
         self.place_relation: str | None = relations[0] if relations else None
         """The adjacency relation between places, when it has a preposition (stage d9a): what a
         description of a place as a neighbor is about."""
+        self.link_symbols: tuple[str, ...] = tuple(
+            label
+            for label in (
+                *self.entity_pair_prepositions,
+                *self.same_prepositions,
+                *of_type("computed"),
+            )
+            if self.truth._link_symbol_problem(label) == ""
+        )
+        """The symbols with a word that a link statement can relate (stage d9b, WM.82): the pair
+        fluents between entities with a preposition, the ``SAME`` prepositions on a location
+        fluent, and the computed facts between entities with a preposition, in that order; the
+        subject's pair fluent is one of the first, the predicate's symbol any of them."""
+        self._links: tuple[Proposition, ...] | None = None
         self.place_verbs = of_type("place_event")
         """The place event types that have a word: the moves and the acts a narrative can
         report. Kept apart from ``verbs``, which the relation facts, the causal statements, the
@@ -978,10 +995,10 @@ class Facts:
         unless the threshold is the language's cut, when the condition is the numeric pole
         (WM.35); an effect under a pair condition gives none (WM.59)."""
         found: list[tuple[Condition, ...]] = []
-        symmetric = self.truth.symmetric_pairs
+        symmetric, included = self.truth.symmetric_pairs, self.truth.included_pairs
         for record in records:
             for effect in record.effects:
-                if not effect_states(effect, role, fluent, value, direction, symmetric):
+                if not effect_states(effect, role, fluent, value, direction, symmetric, included):
                     continue
                 condition = self.truth.condition_of(effect)
                 if condition is not None and condition not in found:
@@ -995,7 +1012,11 @@ class Facts:
         then (stage c5a) the pair literals: each pair fluent with a preposition, each value, an
         effect and a precondition (two participants); each ``SAME`` preposition, each value, a
         precondition (two participants); and ``SOME`` of each pair fluent between entities with
-        a preposition, each value, a precondition."""
+        a preposition, each value, a precondition. Since stage d9b (WM.79, WM.82), at their
+        switches: each computed fact with a preposition, each value, a precondition (two
+        participants); and the automatic ending, an effect with the value false on ``SOME`` of
+        each pair fluent between entities with a preposition and on ``SOMEOF`` of each with a
+        backward word."""
         entries: list[tuple[str, str, bool | None, str | None]] = []
         for fluent in self.base_fluents:
             for value in (True, False):
@@ -1018,6 +1039,21 @@ class Facts:
             entries += [
                 (PRECONDITION, f"{SOMEOF_PREFIX}{fluent}", value, None) for value in (True, False)
             ]
+        settings = self.config.propositions
+        if arity > 1 and settings.computed_causal_statements:
+            # the computed facts with a preposition (stage d9b, WM.79), each value, a
+            # precondition between the two participants: "things that go to places are next to
+            # them before"; no effect writes a computed fact
+            for fact in self.computed_prepositions:
+                entries += [(PRECONDITION, fact, value, None) for value in (True, False)]
+        if settings.ending_statements:
+            # the automatic ending (stage d9b, WM.82): an effect, the value false, on SOME of
+            # each pair fluent between entities with a preposition ("become near no things"),
+            # and on SOMEOF of each with a backward word ("become held by no things")
+            for fluent in self.entity_pair_prepositions:
+                entries.append((EFFECT, f"{SOME_PREFIX}{fluent}", False, None))
+            for fluent in self.backward_prepositions:
+                entries.append((EFFECT, f"{SOMEOF_PREFIX}{fluent}", False, None))
         return entries
 
     def _build_causal_statements(self) -> tuple[Proposition, ...]:
@@ -1134,8 +1170,13 @@ class Facts:
         effects and pair precondition literals, compiled literals included, and how many make
         a statement about their own event type, with the others by reason: ``someof`` (a
         ``SOMEOF`` literal on a pair fluent without a backward word, WM.55 and WM.80),
-        ``computed`` (a computed literal, stage d2, stated from stage d9),
-        ``pair_condition`` (an effect under a pair condition,
+        ``computed`` (a computed literal of a fact without a preposition, or a form-2 or chain
+        literal, stage d2; since stage d9b a computed literal of a fact with a preposition is
+        stated, at ``propositions.computed_causal_statements``), ``ending`` (an automatic
+        ending that guarantees no statement, stage d9b: one on a pair fluent whose partner the
+        move may carry along, or by a link other than a scope; the endings that guarantee one
+        are stated at ``propositions.ending_statements``), ``pair_condition`` (an effect under a
+        pair condition,
         WM.59), ``numeric_condition`` and ``patient_relative`` (as for any conditional effect),
         and ``no_word`` (the pair fluent has no preposition, or the event type no verb)."""
         definition = self.world.definition
@@ -1148,6 +1189,7 @@ class Facts:
         reasons = {
             "someof": 0,
             "computed": 0,
+            "ending": 0,
             "pair_condition": 0,
             "numeric_condition": 0,
             "patient_relative": 0,
@@ -1167,9 +1209,19 @@ class Facts:
                     continue
                 literals += 1
                 if literal.kind not in prefix:
-                    # a computed literal (stage d2) is no statement's until stage d9 (until
-                    # stage d8b it was counted under ``someof``)
-                    reasons["computed"] += 1
+                    # a computed literal (stage d2): since stage d9b the entry of a statement
+                    # when its fact has a preposition and two arguments (until stage d8b it
+                    # was counted under ``someof``)
+                    fact = literal.fact
+                    if fact in self.computed_prepositions and literal.second is not None:
+                        key = (label, self._stated_role(literal.first, fact), PRECONDITION,
+                               fact, bool(literal.value), ())  # fmt: skip
+                        if key in stated:
+                            made += 1
+                        else:
+                            reasons["no_word"] += 1
+                    else:
+                        reasons["computed"] += 1
                     continue
                 backward = literal.pair_fluent in self.backward_prepositions
                 if literal.kind == "pair_someof" and not backward:
@@ -1192,6 +1244,17 @@ class Facts:
                 if not effect.pair:
                     continue
                 effects += 1
+                if effect.ending:
+                    # an automatic ending (stage d9b): the entry of "become near no things"
+                    # (and, with a backward word, of the SOMEOF statement) when it guarantees it
+                    names = (f"{SOME_PREFIX}{effect.fluent}", f"{SOMEOF_PREFIX}{effect.fluent}")
+                    if any((label, effect.role, EFFECT, n, False, ()) in stated for n in names):
+                        made += 1
+                    elif not any(self.truth.ending_guaranteed(record, effect, n) for n in names):
+                        reasons["ending"] += 1
+                    else:
+                        reasons["no_word"] += 1
+                    continue
                 if any(lit.pair for lit in effect.condition):
                     reasons["pair_condition"] += 1
                     continue
@@ -1280,6 +1343,53 @@ class Facts:
         if pair_fluent is None:
             return self._profiles
         return tuple(p for p in self._profiles if p.predicate.label == pair_fluent)
+
+    # Link statements (stage d9b) -------------------------------------------------------------
+
+    def link_statements(self, pair_fluent: str | None = None) -> tuple[Proposition, ...]:
+        """The link statements that the language can state (stage d9b, ``WORLD_PHASE_D.md``,
+        "Class level", WM.82), or those about a pair fluent, at ``propositions.link_statements``:
+        for each link of the definition, in label order, whose symbols have words, the
+        statement of what it guarantees of every pair, ``nec_all``: an inclusion or a scope as
+        "things that hold things are near them" and "things that are near things are at the
+        same place as them", and an exclusion, negative, as "things that hold things do not
+        chase them", said from both of its sides (its literal stands on both, WM.116). The
+        subject is a pair term over the first pair fluent's first arguments, and the predicate
+        the second symbol with the bound pronoun. A statement about a pair fluent that can
+        never hold is left out by the rule against empty statements (WM.92), as a profile
+        statement about one is."""
+        if self._links is None:
+            statements: list[Proposition] = []
+            if self.config.propositions.link_statements:
+                for link in self.world.definition.links:
+                    sides = [(link.first, link.second)]
+                    if link.kind == EXCLUSION_LINK:
+                        sides.append((link.second, link.first))
+                    for first, second in sides:
+                        if first not in self.entity_pair_prepositions:
+                            continue
+                        if second not in self.link_symbols:
+                            continue
+                        candidate = Proposition(
+                            CLASS,
+                            PairTerm(first, FIRST_ARGUMENT),
+                            Predicate(LINK, second),
+                            link.kind != EXCLUSION_LINK,
+                            NEC_ALL,
+                        )
+                        if not self.expressible(candidate):
+                            continue
+                        grounded = self.truth.grounded(candidate)
+                        if grounded is not None:
+                            statements.append(grounded)
+            self._links = tuple(statements)
+        if pair_fluent is None:
+            return self._links
+        return tuple(
+            p
+            for p in self._links
+            if isinstance(p.subject, PairTerm) and p.subject.pair_fluent == pair_fluent
+        )
 
     def draw_causal_statement(
         self, rng: np.random.Generator, pool: tuple[Proposition, ...] | None = None
