@@ -78,6 +78,7 @@ from semantic_world.corpus.propositions import (
     COMPARISON,
     EFFECT,
     EVENT,
+    EXACT,
     HAS,
     HIGH,
     IS,
@@ -93,6 +94,7 @@ from semantic_world.corpus.propositions import (
     SYMMETRIC,
     VERB,
     CategoryTerm,
+    Count,
     EventTerm,
     Literal,
     PairTerm,
@@ -109,7 +111,14 @@ from semantic_world.corpus.propositions import (
     pair_fluent_of_label,
 )
 from semantic_world.corpus.streams import Streams
-from semantic_world.corpus.world import SOMEPLACE, THING, World
+from semantic_world.corpus.world import (
+    SOMEPLACE,
+    THING,
+    World,
+    is_part_property,
+    part_and_property,
+    part_of_count,
+)
 from semantic_world.corpus.world import leaf_of as world_leaf_of
 from semantic_world.world.runtime import RANGE
 from semantic_world.world.sorts import PLACE_SORT
@@ -291,7 +300,12 @@ def plan_for(
         return SentencePlan(
             subject,
             Predication(
-                predicate.kind, predicate.label, proposition.polarity, target, standard=standard
+                predicate.kind,
+                predicate.label,
+                proposition.polarity,
+                target,
+                standard=standard,
+                count=predicate.count,  # a count predicate's number (stage d10)
             ),
             quantifier,
         )
@@ -327,7 +341,10 @@ def plan_for(
         return SentencePlan(subject, timed_predication(proposition, target))
     if proposition.level != EVENT:
         return SentencePlan(
-            subject, Predication(predicate.kind, predicate.label, proposition.polarity, target)
+            subject,
+            Predication(
+                predicate.kind, predicate.label, proposition.polarity, target, count=predicate.count
+            ),
         )
     return SentencePlan(
         subject,
@@ -606,7 +623,26 @@ class MentionRules:
         order = streams.substream("mentions", "preference").permutation(len(attributes))
         self.preference: tuple[str, ...] = tuple(attributes[int(i)] for i in order)
         """PROPERTY features, PART features, and scalar dimensions, in the order they are
-        tried."""
+        tried; since stage d10, at ``mention.part_modifiers``, the part properties and the
+        counts too ("the owl with long wings", "the dog with three legs")."""
+        if self.settings.part_modifiers:
+            # the attributes of one kind of part, its count first and then its part properties
+            # in label order, take one place in the order together, drawn from a part of the
+            # stream of their own, so that with the setting off the order is the order of
+            # before, and so that a count that narrows the referents without picking one out
+            # is tried next with the properties of the same part, "the dog with three long
+            # legs", one with-phrase
+            parts_rng = streams.substream("mentions", "part_preference")
+            preference = list(self.preference)
+            blocks: dict[str, list[str]] = {}
+            for attribute in facts.counts:
+                blocks.setdefault(part_of_count(attribute), []).append(attribute)
+            for attribute in facts.part_properties:
+                blocks.setdefault(part_and_property(attribute)[0], []).append(attribute)
+            for part in sorted(blocks, key=lambda p: int(p.rsplit(".", 1)[1])):
+                position = int(parts_rng.integers(len(preference) + 1))
+                preference[position:position] = blocks[part]
+            self.preference = tuple(preference)
         # The preference order of the places' attributes (stage c4b): place properties and
         # place parts, drawn from a part of the stream of its own, so that the entities' order
         # is what it was.
@@ -665,6 +701,16 @@ class MentionRules:
                 if pole in self.facts.named and self.fits(row, Literal(pole), noun):
                     return Literal(pole)
             return None
+        if self.world.is_count(attribute):
+            # a count (stage d10): the exact number of the instance's parts of the kind, when
+            # it has the part and the language has a word for the number
+            number = int(self.world.count_column(attribute)[row])
+            if number >= 1 and number in self.facts.count_numbers:
+                return Literal(attribute, True, Count(EXACT, number))
+            return None
+        if is_part_property(attribute):
+            # a part property (stage d10): stated only of an instance whose part has it
+            return Literal(attribute) if self.part_property_holds(row, attribute) else None
         # the table of the attribute's sort (stage d1): the places' for a place feature
         column = (
             self.world.place_column(attribute)
@@ -680,6 +726,11 @@ class MentionRules:
         """Whether an instance satisfies a literal of a noun phrase headed by ``noun``. A pole
         is relative to the noun's category. A place literal (stage c4b) is read from the places
         table, ``row`` being the place's row."""
+        if literal.counted:
+            assert literal.count is not None
+            return literal.count.holds(int(self.world.count_column(literal.feature)[row]))
+        if is_part_property(literal.feature):
+            return self.part_property_holds(row, literal.feature) == literal.positive
         place = self.world.sort_said_of(literal.feature) == PLACE_SORT  # by signature (d1)
         if literal.pole and place:
             # a place pole (stage c4c), relative to the noun's category of places
@@ -690,6 +741,12 @@ class MentionRules:
             return bool(self.world.place_column(literal.feature)[row]) == literal.positive
         value = bool(self.world.column(literal.feature)[row])
         return value == literal.positive
+
+    def part_property_holds(self, row: int, feature: str) -> bool:
+        """Whether an entity's part has a part property (stage d10): the feature's bit, gated by
+        the part."""
+        part = part_and_property(feature)[0]
+        return bool(self.world.column(feature)[row]) and bool(self.world.column(part)[row])
 
     def matches(self, phrase: NounPhrase, cast: Sequence[str]) -> list[str]:
         """The instances among ``cast`` that the noun and the modifiers of a noun phrase fit;
@@ -715,16 +772,16 @@ class MentionRules:
         own preference order."""
         left = [self.row(other) for other in cast if other != instance and noun in self.path(other)]
         chosen: list[Literal] = []
-        adjectives = with_phrases = 0
+        adjectives = 0
         preference = self.place_preference if self.is_place(instance) else self.preference
         for attribute in preference:
             if not left:
                 break
             literal = self.value(instance, attribute, noun)
-            if literal is None or literal.feature in avoid:
+            if literal is None or literal.feature in avoid or redundant_part(literal, chosen):
                 continue
-            is_with = is_part_feature(literal.feature)
-            if is_with and with_phrases >= self.settings.max_with_phrases:
+            is_with = is_with_phrase(literal)
+            if is_with and with_phrase_count(chosen + [literal]) > self.settings.max_with_phrases:
                 continue
             if not is_with and adjectives >= self.settings.max_adjectives:
                 continue
@@ -733,7 +790,6 @@ class MentionRules:
                 continue  # the attribute rules out no one
             left = kept
             chosen.append(literal)
-            with_phrases += is_with
             adjectives += not is_with
         return tuple(chosen), not left
 
@@ -890,17 +946,19 @@ class Mentions:
         an adjective for a PROPERTY feature or a pole, or a with-phrase for a PART feature."""
         rules, settings = self.rules, self.rules.settings
         stated = {literal.feature for literal in literals} | set(avoid)
-        adjectives = sum(not is_part_feature(x.feature) for x in literals)
-        with_phrases = len(literals) - adjectives
+        adjectives = sum(not is_with_phrase(x) for x in literals)
         options = []
         for attribute in rules.preference:
             literal = rules.value(instance, attribute, noun)
             if literal is None or not literal.positive or literal.feature in stated:
                 continue
-            is_with = is_part_feature(literal.feature)
-            if (with_phrases if is_with else adjectives) >= (
-                settings.max_with_phrases if is_with else settings.max_adjectives
-            ):
+            if redundant_part(literal, literals):
+                continue
+            is_with = is_with_phrase(literal)
+            if is_with:
+                if with_phrase_count([*literals, literal]) > settings.max_with_phrases:
+                    continue
+            elif adjectives >= settings.max_adjectives:
                 continue
             options.append(literal)
         if not options:
@@ -954,11 +1012,12 @@ class Mentions:
         chosen = list(literals)
         stated = {literal.feature for literal in chosen}
         for extra in phrase.restriction:
-            if extra in before or extra.feature in stated:
+            if extra in before or extra.feature in stated or redundant_part(extra, chosen):
                 continue
-            is_with = is_part_feature(extra.feature)
-            count = sum(is_part_feature(x.feature) == is_with for x in chosen)
-            if count >= (settings.max_with_phrases if is_with else settings.max_adjectives):
+            if is_with_phrase(extra):
+                if with_phrase_count([*chosen, extra]) > settings.max_with_phrases:
+                    continue
+            elif sum(not is_with_phrase(x) for x in chosen) >= settings.max_adjectives:
                 continue
             chosen.append(extra)
             stated.add(extra.feature)
@@ -995,3 +1054,49 @@ class Mentions:
         """Forget a sentence that was planned and not kept: its mentions never happened."""
         self.referents = dict(referents)
         self._current = []
+
+
+def is_with_phrase(literal: Literal) -> bool:
+    """Whether a modifier is said as a with-phrase (or a without-phrase): a PART feature, and
+    (stage d10) a count or a part property, which name the kind of part."""
+    return literal.counted or is_part_feature(literal.feature) or is_part_property(literal.feature)
+
+
+def part_of_modifier(literal: Literal) -> str | None:
+    """The kind of part a with-phrase names, or None for an adjective."""
+    if literal.counted:
+        return part_of_count(literal.feature)
+    if is_part_property(literal.feature):
+        return part_and_property(literal.feature)[0]
+    if is_part_feature(literal.feature):
+        return literal.feature
+    return None
+
+
+def with_phrase_count(literals: Sequence[Literal]) -> int:
+    """How many with-phrases a set of modifiers makes (stage d10): the count and the part
+    properties on one kind of part are said in one phrase, "with three long legs"."""
+    return len({part_of_modifier(x) for x in literals if part_of_modifier(x) is not None})
+
+
+def redundant_part(literal: Literal, chosen: Sequence[Literal]) -> bool:
+    """Whether a with-phrase says nothing new beside the modifiers chosen (stage d10): a plain
+    part literal beside a count or a part property on the same kind of part, or the reverse,
+    since "with three legs" and "with long legs" already say "with legs"."""
+    part = part_of_modifier(literal)
+    if part is None:
+        return False
+    plain = is_plain_part(literal)
+    return any(
+        part_of_modifier(other) == part and (plain or is_plain_part(other)) for other in chosen
+    )
+
+
+def is_plain_part(literal: Literal) -> bool:
+    """Whether a with-phrase names a kind of part alone, "with legs": not a count, and not a
+    part property, whose label begins with the part's."""
+    return (
+        not literal.counted
+        and not is_part_property(literal.feature)
+        and is_part_feature(literal.feature)
+    )

@@ -33,7 +33,7 @@ from semantic_world.taxonomy.config import ConfigError
 from semantic_world.world.carry import CARRIED_CAUSE
 from semantic_world.world.config import LinksConfig, config_from_mapping, load_config
 from semantic_world.world.definition import RuntimeDefinition, runtime_definition
-from semantic_world.world.dynamics import LINK_ORIGIN, SCOPE_ORIGIN, PairLiteral
+from semantic_world.world.dynamics import LINK_ORIGIN, SCOPE_ORIGIN, Effect, PairLiteral
 from semantic_world.world.episodes import (
     STATS_STREAM,
     EpisodeGenerator,
@@ -41,6 +41,7 @@ from semantic_world.world.episodes import (
     Relatedness,
 )
 from semantic_world.world.errors import DefinitionError, LinkViolationError
+from semantic_world.world.event_types import pair_effect_key
 from semantic_world.world.fixtures import (
     FIXTURES_DIR,
     BruteEvent,
@@ -60,10 +61,13 @@ from semantic_world.world.links import (
     Link,
     Links,
     check_links,
+    draw_inclusions_and_exclusions,
     draw_links,
     draw_pairs_under_links,
+    draw_scopes,
     link_effects,
 )
+from semantic_world.world.planning_graph import dead_values_of_effects
 from semantic_world.world.runtime import (
     Event,
     State,
@@ -80,8 +84,16 @@ DATA = Path("data/world")
 RANDOM_STATES = 1000
 RANDOM_SETS = 1000
 EPISODES = 1000
+LIVE_FIRST_PAIR = {"pair_fluents": {"fluents": {"PAIRFL.1": {"initial_rate": 0.2}}}}
+"""The tiny world's first pair fluent between entities starts empty and nothing adds it, so
+since stage d10 (Jon's ruling WM.203) the inclusion draw leaves it out and, with one candidate
+left, draws nothing: a rate that lets it hold keeps the inclusion these tests are about. In
+``LINKS_OFF`` and ``ATTACHMENT_OFF`` alike, so that the worlds differ by the links alone."""
 LINKS_OFF = {
-    "pair_fluents": {"links": {"scope_share": 0, "inclusions": 0, "exclusions": 0}},
+    "pair_fluents": {
+        "links": {"scope_share": 0, "inclusions": 0, "exclusions": 0},
+        **LIVE_FIRST_PAIR["pair_fluents"],
+    },
     # the attachment pair fluent (stage d5b) needs a scope link: off with the links
     "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0},
     # the two moves of ``ATTACHMENT_OFF``, so that the two worlds differ by the links alone
@@ -119,6 +131,7 @@ def _world(name: str, *settings: dict[str, Any]) -> WorldResult:
 ATTACHMENT_OFF = {
     "parts": {"attachment": 0, "arrangement_rules": 0, "arrangement_preconditions": 0},
     "place_event_types": {"act_rules": 0},
+    **LIVE_FIRST_PAIR,
 }
 """The quota ``act_rules`` of the stage d7b follow-up (WM.173) would make one of ``tiny``'s two
 moves an act, and the one move left is legal too rarely for the episodes to end a pair, so the
@@ -433,14 +446,20 @@ def test_every_add_delete_and_move_carries_what_the_links_compile(
             else:
                 # a delete on an including pair fluent deletes the included pairs too
                 for link in links.including(effect.fluent):
+                    # the same written pair: unordered on a symmetric included pair fluent,
+                    # as ``link_effects`` keys it, so a delete the event type has in the other
+                    # order counts
+                    included = runtime.pair_fluent(link.first)
+                    key = pair_effect_key(
+                        Effect(effect.role, link.first, False, (), effect.second), included
+                    )
                     wanted = [
                         e
                         for e in et.effects
                         if e.pair
                         and not e.value
                         and e.fluent == link.first
-                        and e.role == effect.role
-                        and e.second == effect.second
+                        and pair_effect_key(e, included) == key
                     ]
                     assert len(wanted) == 1, (et.label, link.text, effect.text)
                     if wanted[0].origin == LINK_ORIGIN:
@@ -529,6 +548,97 @@ def test_draw_links_obeys_the_rules_for_every_seed() -> None:
         f"LINK.{i}" for i in range(1, len(links) + 1)
     )
     assert all(link.kind == SCOPE for link in list(links)[1:])
+
+
+def _dead_pair_fluents(result: WorldResult) -> set[str]:
+    """The pair fluents between entities that the effects-only reading of the reachability
+    analysis finds can never hold, read from the finished definition's effects as the dynamics
+    read them between the effects and the preconditions (``_Dynamics.dead_pair_fluents``)."""
+    runtime = result.definition.runtime()
+    rates = {f.label: f.initial_rate for f in runtime.pair_fluents if not f.total}
+    effects = [e for et in runtime.event_types for e in et.effects]
+    _, dead = dead_values_of_effects({}, rates, effects)
+    return dead
+
+
+def test_the_inclusions_and_exclusions_are_drawn_over_pair_fluents_that_can_hold() -> None:
+    """Jon's ruling WM.203 (stage d10): the second half of the link draw offers only the pair
+    fluents between entities that the effects-only reading finds can hold, counts the ones it
+    left out, and is the second half of ``draw_links`` with the same generator."""
+    four = _world("tiny", LINKS_OFF, ATTACHMENT_OFF, {"pair_fluents": {"count": 4}})
+    pair_fluents = four.definition.pair_fluents
+    assert pair_fluents is not None
+    between = [f.label for f in pair_fluents if not f.location]
+    assert len(between) == 4  # three candidates: room for an exclusion beside an inclusion
+    config = LinksConfig(scope_share=0.5, inclusions=2, exclusions=2)
+    dead = {between[0]}
+    drawn_kinds = set()
+    for seed in range(60):
+        links, stats = draw_links(pair_fluents, config, np.random.default_rng(seed), dead=dead)
+        assert stats["dead_excluded"] == 1
+        for link in links:
+            if link.kind == SCOPE:
+                continue  # a scope is not the ruling's: drawn before the effects, as ever
+            assert link.first not in dead and link.second not in dead
+            drawn_kinds.add(link.kind)
+        # the two halves with one generator are the draw in one go
+        rng = np.random.default_rng(seed)
+        scopes, half = draw_scopes(pair_fluents, config, rng)
+        assert all(link.kind == SCOPE for link in scopes)
+        assert half["inclusions"] == 0 and half["exclusions"] == 0 and half["dead_excluded"] == 0
+        again, stats_again = draw_inclusions_and_exclusions(
+            pair_fluents, config, rng, scopes, half, dead
+        )
+        assert list(again) == list(links) and stats_again == stats
+    assert drawn_kinds == {INCLUSION, EXCLUSION}
+    # with one live candidate nothing is drawn and the failure is counted, not the redraws
+    links, stats = draw_links(
+        pair_fluents, config, np.random.default_rng(1), dead=set(between[:-1])
+    )
+    assert all(link.kind == SCOPE for link in links)
+    assert stats["inclusions_failed"] == 2 and stats["exclusions_failed"] == 2
+    assert stats["inclusions_redrawn"] == 0 and stats["dead_excluded"] == len(between) - 1
+    # with no inclusion or exclusion wanted the second half touches neither the generator nor
+    # the counts, so a world that wants none is the world of before (the snapshot's identities)
+    rng = np.random.default_rng(7)
+    scopes, half = draw_scopes(pair_fluents, LinksConfig(0.5, 0, 0), rng)
+    before = rng.bit_generator.state
+    same, stats = draw_inclusions_and_exclusions(
+        pair_fluents, LinksConfig(0.5, 0, 0), rng, scopes, half, dead
+    )
+    assert list(same) == list(scopes) and stats == half and stats["dead_excluded"] == 0
+    assert rng.bit_generator.state == before
+
+
+def test_a_drawn_world_links_only_pair_fluents_that_can_hold(heavy: WorldResult) -> None:
+    """In a generated world (WM.203) no drawn inclusion or exclusion names a pair fluent that
+    the effects-only reading finds dead; the count of the ones kept out is reported; and the
+    initial pairs obey the links drawn after the effects, as they obey the scopes."""
+    dead = _dead_pair_fluents(heavy)
+    links = heavy.definition.links
+    draws = heavy.stats["links"]["draws"]
+    assert draws["dead_excluded"] == len(
+        {f.label for f in heavy.definition.pair_fluents if not f.location} & dead  # type: ignore[union-attr]
+    )
+    for link in links:
+        if link.kind != SCOPE:
+            assert link.first not in dead and link.second not in dead
+    runtime = heavy.definition.runtime()
+    assert link_violations_of(runtime, initial_state(runtime).pairs) == []
+
+
+@SLOW
+def test_the_default_world_links_only_pair_fluents_that_can_hold() -> None:
+    """The default world after the fix (WM.203): its inclusion and exclusion draws are over the
+    pair fluents that can hold, so that the corpus's rule against empty statements (WM.92)
+    does not silence the link it states."""
+    result = define(load_config(DATA / "default.yaml"))
+    dead = _dead_pair_fluents(result)
+    assert result.definition.links
+    for link in result.definition.links:
+        if link.kind != SCOPE:
+            assert link.first not in dead and link.second not in dead
+    assert any(link.kind != SCOPE for link in result.definition.links)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -684,6 +794,18 @@ def test_no_link_is_broken_in_episodes_and_replay_reproduces_every_ending(
     assert compiled >= 0
 
 
+def _two_at_one_place(runtime: RuntimeDefinition, state: State) -> tuple[int, int]:
+    """Two entities, in entity order, that start at the same place."""
+    location = next(f.label for f in runtime.pair_fluents if f.location)
+    places = state.pairs[runtime.pair_index(location)].argmax(axis=1)
+    return next(
+        (i, j)
+        for i in range(len(places))
+        for j in range(len(places))
+        if i != j and places[i] == places[j]
+    )
+
+
 def test_a_state_that_breaks_a_link_is_the_documented_error(runtime: RuntimeDefinition) -> None:
     """A link violation after a step is ``LinkViolationError`` (kind ``link``), which a correct
     definition never raises: here a pair of an included pair fluent is planted without its
@@ -694,7 +816,9 @@ def test_a_state_that_breaks_a_link_is_the_documented_error(runtime: RuntimeDefi
     state = initial_state(runtime)
     k = runtime.pair_index(link.first)
     pairs = [m.copy() for m in state.pairs]
-    first, second = 0, 1
+    # two entities at one place, so that the planted pair breaks the inclusion alone and not
+    # the scope of the included pair fluent (the no_attachment world scopes it too)
+    first, second = _two_at_one_place(runtime, state)
     pairs[k][first, second] = True
     if runtime.pair_fluent(link.first).symmetric:
         pairs[k][second, first] = True
@@ -932,11 +1056,17 @@ def test_an_event_file_gives_a_conditional_add_on_a_linked_pair_fluent(tmp_path:
 def test_generation_draws_conditions_on_adds_on_linked_pair_fluents() -> None:
     from semantic_world.world.event_types import compiled_literals
 
-    every_effect = {"event_types": {"effects": {"conditional_share": 1.0}}}
+    every_effect = {
+        "event_types": {"effects": {"conditional_share": 1.0}},
+        # the conditional carrier's quota finds no condition under some seeds
+        "pair_fluents": {"carry": {"conditional_share": 0, "conditional_rules": 0}},
+    }
     found: list[tuple[WorldResult, str, Any]] = []
-    # the tiny seeds whose taxonomies define (``TINY_SEEDS`` of the pair-generation tests)
-    for seed in (1, 2, 3, 4, 5, 8):
-        result = _world("tiny", HEAVY_LINKS, every_effect, {"seed": seed})
+    # tiny seeds whose taxonomies define (``TINY_SEEDS`` of the pair-generation tests), without
+    # the attachment, whose quota's add is the one add on its pair fluent (since stage d10's
+    # link draw moved the other draws, WM.203, seeds 8 and 18 draw the conditional add)
+    for seed in (1, 2, 3, 4, 5, 8, 18):
+        result = _world("tiny", HEAVY_LINKS, ATTACHMENT_OFF, every_effect, {"seed": seed})
         runtime = result.definition.runtime()
         for et in runtime.event_types:
             if not et.performable:
@@ -969,15 +1099,20 @@ def test_a_drawn_condition_never_reads_a_pair_a_compiled_delete_writes() -> None
     write either: "when NOT A(x, y) then B(x, y) := 0" would compile "when NOT A(x, y) then
     A(x, y) := 0", which reads the pair it writes (the rule of the dynamics; found at seed 5
     of the default full world, stage d5a). The sampler rejects such a literal and counts the
-    rejection; with every effect conditional and the pair kind weighted up, seed 1 of the tiny
-    full world draws one."""
+    rejection; with every effect conditional, the pair kind weighted up, and three pair
+    fluents between entities (since stage d10's link draw, WM.203, the two of ``tiny`` with the
+    first live give an inclusion whose compiled deletes the event types write already), seed 1
+    of the tiny world draws one."""
     from semantic_world.world.event_types import pair_effect_key, pair_literal_key
 
     result = _world(
         "tiny",
         HEAVY_LINKS,
         ATTACHMENT_OFF,
-        {"event_types": {"effects": {"conditional_share": 1.0, "condition_kinds": {"pair": 5}}}},
+        {
+            "event_types": {"effects": {"conditional_share": 1.0, "condition_kinds": {"pair": 5}}},
+            "pair_fluents": {"count": 3, "carry": {"conditional_share": 0, "conditional_rules": 0}},
+        },
     )
     fix_ups = result.stats["pair_fluents"]["fix_ups"]
     assert fix_ups["pair_conditions_rejected_included"] >= 1
@@ -1077,7 +1212,16 @@ def test_the_loader_validates_link_records(
         (row["first"], row["second"])
         for row in pairs.filter(pl.col("pair_fluent") == inclusion.second).to_dicts()
     }
-    x, y = next((a, b) for a in labels for b in labels if a != b and (a, b) not in including)
+    # two entities at one place, so that the planted pair breaks the inclusion alone and not
+    # the scope of the included pair fluent
+    location = next(f.label for f in no_attachment.definition.runtime().pair_fluents if f.location)
+    place_of = dict(zip(entities["label"].to_list(), entities[location].to_list(), strict=True))
+    x, y = next(
+        (a, b)
+        for a in labels
+        for b in labels
+        if a != b and (a, b) not in including and place_of[a] == place_of[b]
+    )
     # both directions, so that a symmetric profile holds and the link alone is broken
     extra = pl.DataFrame({"pair_fluent": [inclusion.first] * 2, "first": [x, y], "second": [y, x]})
     with pytest.raises(DefinitionError, match=inclusion.label):
@@ -1107,6 +1251,7 @@ def test_the_statistics_describe_the_links(no_attachment: WorldResult, heavy: Wo
             "exclusions_redrawn",
             "inclusions_failed",
             "exclusions_failed",
+            "dead_excluded",
         }
         episodes = result.stats["episodes"]
         assert episodes["ending_changes_per_move"] >= 0.0

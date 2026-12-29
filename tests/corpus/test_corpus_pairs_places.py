@@ -123,6 +123,19 @@ MANY = {
 see every kind."""
 LONG_RUN = 2000
 LONG_SETTINGS = {**MANY, "documents": {**MANY["documents"], "place_description_rate": 1.0}}
+LONG_SITUATIONAL = {
+    **LONG_SETTINGS,
+    "documents": {
+        **LONG_SETTINGS["documents"],
+        "mix": {"situational": 1.0},
+        "carried_result_rate": 1.0,
+    },
+}
+"""The long run of situational documents alone (stage d10a): the items that a scene's final
+state makes rarely on the default world, a frame item (a pair of the attachment pair fluent
+between two referents) and a move with a carried change, come from situational documents, so
+the run that looks for them has every document situational, with every move's carried change
+stated (WM.191)."""
 """The long run of the default world (stage d8b), for what that world makes rarely: a pair
 state on its one pair fluent between entities with a backward word that is not symmetric (the
 frame sets: 46 pairs in the shipped run of 10,000 documents) and a description of a place
@@ -429,7 +442,9 @@ def test_narratives_report_the_moves_and_the_acts(cases, runs, name) -> None:
             assert target is not None and target.is_place(world.sorts) and not target.pronoun
             assert target.noun in world.place_path(event.patient)
             assert oracle.event(sentence.logical_form, scenes[proposition.scene])
-            assert sentence.readings == ("event",)
+            # since stage d10a a with-phrase may count a part, which adds its reading
+            assert sentence.readings[0] == "event"
+            assert all(reading.startswith("count_") for reading in sentence.readings[1:])
     assert narrated["move"] > 0
     if name == "default":
         assert in_clauses > 0

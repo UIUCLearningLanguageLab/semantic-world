@@ -92,6 +92,7 @@ from semantic_world.corpus.propositions import (
     COMPARATIVE,
     COMPARISON,
     COMPUTED_STATE,
+    COUNT_KIND,
     COUNT_MARK,
     EFFECT,
     EVENT_VARIABLE,
@@ -104,6 +105,7 @@ from semantic_world.corpus.propositions import (
     NEC_NO,
     NO,
     PAIR_STATE,
+    PART_PROPERTY_KIND,
     PLACE_EVENT,
     PLACE_RELATION,
     PRECONDITION,
@@ -387,6 +389,8 @@ class _Reader:
                 raise GrammarError("a with-phrase has an adposition and a noun")
             number_node = self.child(phrase, "Num")
             count_node = self.child(phrase, "Det")
+            adjectives = self.child(phrase, "AP")
+            described = False
             if number_node is not None or count_node is not None:
                 # a counted part noun (stage d8b, WM.90), "with at least two wings"
                 if number_node is None or self.gloss(adposition) != "with":
@@ -396,6 +400,16 @@ class _Reader:
                     raise GrammarError(f"{word!r} is not a count word")
                 part_count = self.count_of(word, number_node)
                 literals.append(Literal(f"{COUNT_MARK}{self.concept(part)}", True, part_count))
+                described = True
+            if adjectives is not None:
+                # a part noun with an adjective (stage d10), "with long wings": the part
+                # property feature of the whole, positive
+                if self.gloss(adposition) != "with":
+                    raise GrammarError("a part property is said with 'with'")
+                for adjective in self.children(adjectives, "A"):
+                    literals.append(Literal(f"{self.concept(part)}.{self.concept(adjective)}"))
+                described = True
+            if described:
                 continue
             literals.append(Literal(self.concept(part), self.gloss(adposition) == "with"))
         clause: RelativeClause | None = None
@@ -739,6 +753,25 @@ class _Reader:
         concept = self.concept(noun)
         if auxiliary in ("has", "have"):
             determiner = self.child(nominal, "Det")
-            negative = determiner is not None and self.gloss(determiner) == "no"
+            word = None if determiner is None else self.gloss(determiner)
+            negative = word == "no"
+            number_node = self.child(nominal, "Num")
+            adjectives = self.child(nominal, "AP")
+            if number_node is not None or word in COUNT_GLOSSES:
+                # a count (stage d10): "has three legs", the number's words before the part noun
+                if number_node is None or negative or adjectives is not None:
+                    raise GrammarError("a count predicate is a number's words and a part noun")
+                count = self.count_of(word if word in COUNT_GLOSSES else None, number_node)
+                return Predication(
+                    COUNT_KIND, f"{COUNT_MARK}{concept}", True, count=count
+                ), auxiliary
+            if adjectives is not None:
+                # a part property (stage d10): "has long wings", the part noun with the shared
+                # adjective, "has no long wings" when negative
+                words = self.children(adjectives, "A")
+                if len(words) != 1:
+                    raise GrammarError("a part property predicate has one adjective")
+                label = f"{concept}.{self.concept(words[0])}"
+                return Predication(PART_PROPERTY_KIND, label, not negative), auxiliary
             return Predication(HAS, concept, not negative), auxiliary
         return Predication(MEMBER, concept, polarity), auxiliary

@@ -30,7 +30,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from test_corpus_pairs_places import LONG_RUN, LONG_SETTINGS, MANY, scenes_json
+from test_corpus_pairs_places import LONG_RUN, LONG_SETTINGS, LONG_SITUATIONAL, MANY, scenes_json
 from test_corpus_stage_d8b import ADPOSITIONS, CLAUSE_ORDERS, round_trip, word_order
 
 from semantic_world.corpus import interpret
@@ -711,9 +711,13 @@ def test_the_carried_result_rate_states_the_moves_changes_for_others(cases, runs
     true by the independent oracle and is caused by the move; the statistics count them by
     cause."""
     case = cases(name)
-    corpus = runs(name, **CARRIED_SETTINGS)
+    # the default world's carried changes are rare (about 1.6 per hundred moves in its
+    # statistics episodes): its long run of situational documents, shared with the frame sets'
+    # test, which states every carried change (``carried_result_rate`` 1)
+    settings = LONG_SITUATIONAL if name == "default" else CARRIED_SETTINGS
+    corpus = runs(name, LONG_RUN if name == "default" else None, **settings)
     truth, world = corpus.planner.truth, case.world
-    oracle = case.oracle(**CARRIED_SETTINGS)
+    oracle = case.oracle(**settings)
     scenes = scenes_json(corpus)
     pair_named = set(corpus.planner.facts.pair_prepositions)
     stated: Counter = Counter()

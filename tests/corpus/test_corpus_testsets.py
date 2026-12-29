@@ -16,6 +16,7 @@ from semantic_world.corpus.propositions import (
     ALL,
     CLASS,
     COMPARISON,
+    COUNT_KIND,
     HAS,
     INSTANCE,
     IS,
@@ -25,6 +26,7 @@ from semantic_world.corpus.propositions import (
     NEC_ALL,
     NEC_NO,
     NO,
+    PART_KINDS,
     QUANTIFIERS,
     SOME,
     VERB,
@@ -34,6 +36,7 @@ from semantic_world.corpus.propositions import (
 from semantic_world.corpus.testsets import (
     CHANGES,
     OBJECT,
+    PART_CHANGES,
     PREDICATE,
     QUANTIFIER,
     ROLE,
@@ -107,6 +110,7 @@ def test_every_false_item_fails_and_differs_by_exactly_one_change(cases, name) -
                         or evaluation.true
                         or not facts.expressible(candidate)
                         or (candidate.level == CLASS and not facts.truth.statable(candidate))
+                        or facts.truth.empty(candidate)  # false by the world alone (WM.92)
                     )
                 continue
             made[change] += 1
@@ -125,6 +129,9 @@ def test_every_false_item_fails_and_differs_by_exactly_one_change(cases, name) -
                 kept = {k: v for k, v in true_form["predicate"].items() if k != LABEL_KEY}
                 new = {k: v for k, v in false_form["predicate"].items() if k != LABEL_KEY}
                 kept.pop("operator", None), new.pop("operator", None)
+                if item.predicate.kind == COUNT_KIND:
+                    # a count's predicate change (stage d10) is another number of the same part
+                    assert kept.pop("count") != new.pop("count") and changed == {"predicate"}
                 assert kept == new
 
             elif change == SUBJECT:
@@ -134,6 +141,10 @@ def test_every_false_item_fails_and_differs_by_exactly_one_change(cases, name) -
                     assert facts.level[false.subject.category] == facts.level[item.subject.category]
             elif change == QUANTIFIER:
                 assert changed == {"quantifier"} and item.level == CLASS
+            elif change in PART_CHANGES:
+                # the part changes (stage d10): another property or number of the same kind of
+                # part, or the same of another kind of part, so the predicate alone changes
+                assert changed == {"predicate"} and item.predicate.kind in PART_KINDS
             else:
                 assert changed == {"subject", "predicate"} and item.predicate.kind == VERB
                 assert false.subject == item.predicate.patient
@@ -147,7 +158,9 @@ def test_every_false_item_fails_and_differs_by_exactly_one_change(cases, name) -
     # the paraphrase change (stage d9a) restates the pair states a document stated on a pair
     # fluent with a backward word: test_corpus_stage_d9a.py tests it, and the unseen paraphrase
     # change of its follow-up (WM.192)
-    skipped = (OBJECT, "frame", "number", "paraphrase", "paraphrase_unseen")
+    # the part changes (stage d10) apply to the part facts, which the test worlds without rich
+    # kinds of part have none of: test_corpus_stage_d10.py tests them
+    skipped = (OBJECT, "frame", "number", "paraphrase", "paraphrase_unseen", *PART_CHANGES)
     assert all(count > 10 for change, count in made.items() if change not in skipped), made
 
 

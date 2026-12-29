@@ -159,6 +159,7 @@ def test_the_request_lists_what_the_corpus_needs(cases, chains, name) -> None:
     ]
     assert request["takes"] == {
         "noun": ["PLURAL"],
+        "part_noun": ["PLURAL"],  # stage d10a: "three legs"
         "intransitive_verb": ["PLURAL", "PAST"],
         "transitive_verb": ["PLURAL", "PAST"],
         "adjective": ["COMPARATIVE"],
@@ -266,13 +267,15 @@ WORD = {"comparative": {"realization": "word"}}
 )  # fmt: skip
 def test_takes_and_affixes_come_from_the_grammar_settings(cases, morphology, affixes, expected):
     """Which lexemes must take which affixes comes from the grammar settings alone, by part of
-    speech: nouns with number as an affix, verbs with agreement, tense, or aspect, and
-    adjectives with the comparative as an affix (the default since stage b3a)."""
+    speech: nouns, and since stage d10a part nouns ("three legs"), with number as an affix,
+    verbs with agreement, tense, or aspect, and adjectives with the comparative as an affix (the
+    default since stage b3a)."""
     config = cases("tiny").config(grammar={"morphology": morphology})
     assert affix_items(config) == [{"gloss": g, "position": p} for g, p in affixes]
     wanted = {}
     if "noun" in expected:
         wanted["noun"] = expected["noun"]
+        wanted["part_noun"] = expected["noun"]
     for pos in ("intransitive_verb", "transitive_verb"):
         if "verb" in expected:
             wanted[pos] = expected["verb"]

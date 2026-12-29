@@ -62,6 +62,7 @@ from semantic_world.world.event_file import EventFile, load_event_file
 from semantic_world.world.event_types import (
     ONE_PLACE,
     EventTypes,
+    Replacement,
     RuleReplacement,
     check_dynamics,
     constraint_from_relation,
@@ -89,8 +90,10 @@ from semantic_world.world.links import (
     LINKS_STREAM,
     Links,
     constrain_initial_pairs,
-    draw_links,
+    draw_inclusions_and_exclusions,
+    draw_scopes,
     resolve_event_file_links,
+    wants_inclusions_or_exclusions,
 )
 from semantic_world.world.locations import with_location_fluents
 from semantic_world.world.numeric import NumericFluents, generate_numeric_fluents
@@ -319,7 +322,10 @@ def define(config: Config) -> WorldResult:
         explicit_source=event_file.source if event_file is not None else None,
         rate=config.parts.attachment_rate,
     )
-    links, link_draws = draw_links(
+    # the scopes first; the inclusions and the exclusions are drawn after the effects, by the
+    # dynamics' second draws, over the pair fluents the effects-only reading finds can hold
+    # (stage d10, Jon's ruling WM.203, as WM.110 reads it for the form-2 rule inputs)
+    links, link_draws = draw_scopes(
         pair_fluents, config.pair_fluents.links, streams.links, explicit_links
     )
     # a drawn attachment pair fluent the scope draw left unscoped gets its scope link here
@@ -400,19 +406,47 @@ def define(config: Config) -> WorldResult:
     # from the part world:part_quota:arrangement_rules, over the same reading of which pair
     # fluents can hold (WM.110); only in a world with an attachment pair fluent
     arrangement_on = config.parts.arrangement_rules > 0 and pair_fluents.attachment is not None
-    if with_share_on or arrangement_on:
+    # the inclusions and the exclusions (stage d10, Jon's ruling WM.203): drawn first among the
+    # second draws, from world:links after the scopes, over the pair fluents that can hold;
+    # when one is drawn, the linked pair fluents' initial pairs are drawn again under every
+    # link, from a fresh generator of the part world:links:initial_pairs, as they were drawn
+    # under the scopes above, and the derived fluents' initial values read the new pairs
+    links_on = wants_inclusions_or_exclusions(config.pair_fluents.links)
+    if with_share_on or arrangement_on or links_on:
         quota = config.pair_fluents.derived_rules if pair_rule_inputs(pair_fluents) else 0
 
-        def rule_replacement(effects: Sequence[Effect], dead: set[str]) -> tuple:
+        def rule_replacement(effects: Sequence[Effect], dead: set[str]) -> Replacement:
             nonlocal arrangement_draws
             new_fluents = fluents
+            new_pairs = pair_fluents
+            new_links = links
+            if links_on:
+                new_links, draws = draw_inclusions_and_exclusions(
+                    pair_fluents, config.pair_fluents.links, streams.links, links, link_draws, dead
+                )
+                replaced.update(link_draws=draws)
+                if len(new_links) > len(links):
+                    new_facts = link_facts(new_links, pool)
+                    new_pairs = constrain_initial_pairs(
+                        pair_fluents,
+                        new_links,
+                        new_facts,
+                        _link_relations(new_facts, taxonomy, pair_fluents, places),
+                        streams.part(LINKS_STREAM, INITIAL_PAIRS_PART),
+                    )
+                    replaced.update(
+                        links=new_links,
+                        pair_fluents=new_pairs,
+                        facts=new_facts,
+                        pool=computed_pool(statics, places, new_pairs),
+                    )
             if with_share_on:
                 new_fluents, counts = replace_rule_inputs(
                     fluents,
                     taxonomy,
                     streams.with_rules,
                     config.pair_fluents.with_share,
-                    pair_fluents,
+                    new_pairs,
                     places,
                     dead,
                     quota,
@@ -424,18 +458,21 @@ def define(config: Config) -> WorldResult:
                     new_fluents,
                     taxonomy,
                     places,
-                    pair_fluents,
+                    new_pairs,
                     config.parts.arrangement_rules,
                     streams.part(PART_QUOTA_STREAM, ARRANGEMENT_RULES_PART),
                     dead,
                     quota,
                     explicit_rules,
                 )
-            new_initial = derived_initial_values(
-                new_fluents, taxonomy, numeric, pair_fluents, places
-            )
+            new_initial = derived_initial_values(new_fluents, taxonomy, numeric, new_pairs, places)
             replaced.update(fluents=new_fluents, derived_initial=new_initial)
-            return new_fluents, new_initial
+            return Replacement(
+                new_fluents,
+                new_initial,
+                new_pairs if new_pairs is not pair_fluents else None,
+                new_links if new_links is not links else None,
+            )
 
     event_types = generate_event_types(
         statics,
@@ -454,6 +491,11 @@ def define(config: Config) -> WorldResult:
     if replaced:
         fluents = replaced["fluents"]
         derived_initial = replaced["derived_initial"]
+        link_draws = replaced.get("link_draws", link_draws)
+        links = replaced.get("links", links)
+        pair_fluents = replaced.get("pair_fluents", pair_fluents)
+        facts = replaced.get("facts", facts)
+        pool = replaced.get("pool", pool)
     # the values present at the start, and (Jon's ruling WM.147, stage d7) the derived
     # fluents' values the reachability analysis over the effects finds reachable
     initial_present = _initial_present(fluents, derived_initial) | set(

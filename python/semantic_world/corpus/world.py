@@ -44,6 +44,7 @@ import yaml
 from semantic_world.common.boolean import minimal_dnf, settings_array
 from semantic_world.corpus.config import Config, WorldSource
 from semantic_world.corpus.errors import CorpusError
+from semantic_world.taxonomy.config import COUNT_PREFIX
 from semantic_world.taxonomy.fixed import fixed_by_rule
 from semantic_world.taxonomy.io import result_frames
 from semantic_world.taxonomy.rules import (
@@ -93,6 +94,36 @@ SOMEPLACE = "SOMEPLACE"
 PART_PROPERTY_MARK = "PARTPROPERTY."
 """The start of the shared part property's label inside a gated feature's label
 (``PART.5.PARTPROPERTY.2``, stage d5a): the adjective's concept is ``PARTPROPERTY.2``."""
+PART_PROPERTY_INFIX = f".{PART_PROPERTY_MARK}"
+COUNT_LABEL_PREFIX = f"{COUNT_PREFIX}."
+"""The prefix of a count's label (``COUNT.PART.3``, stage d5a)."""
+
+
+def is_part_property(label: str) -> bool:
+    """Whether a label is a gated part property feature of the whole (``PART.5.PARTPROPERTY.2``,
+    stage d5a): what a part property predicate or a with-phrase with an adjective states (stage
+    d10)."""
+    return label.startswith(PART_PREFIX) and PART_PROPERTY_INFIX in label
+
+
+def part_and_property(label: str) -> tuple[str, str]:
+    """The kind of part and the shared part property of a gated feature's label:
+    ``PART.5.PARTPROPERTY.2`` is ``("PART.5", "PARTPROPERTY.2")``, the part noun's concept and
+    the adjective's."""
+    part, _, rest = label.partition(PART_PROPERTY_INFIX)
+    return part, f"{PART_PROPERTY_MARK}{rest}"
+
+
+def is_count_label(label: str) -> bool:
+    """Whether a label is the count of a rich kind of part (``COUNT.PART.3``, stage d5a)."""
+    return label.startswith(COUNT_LABEL_PREFIX)
+
+
+def part_of_count(label: str) -> str:
+    """The kind of part a count counts: ``PART.3`` of ``COUNT.PART.3``."""
+    return label[len(COUNT_LABEL_PREFIX) :]
+
+
 """The generic head noun for places (stage c5a, ``WORLD_PHASE_C.md``, WM.49), as ``THING`` is
 for things: "things that go to places"."""
 PLACE_EVENT_PREFIX = "PLACEEVENTTYPE."
@@ -253,11 +284,20 @@ class RuleTerm:
     number: int
     """The number of the term, from 1."""
     literals: tuple[tuple[str, bool], ...]
-    """The feature labels and their values, in input order."""
+    """The feature labels and their values, in input order; since stage d10 the part property
+    features among them (``PART.5.PARTPROPERTY.2``, "things with long wings")."""
     threshold: bool
     """Whether the term reads an input that no word of the corpus states: a scalar threshold,
-    which no pole adjective states, or (stage d5 of phase (d), since stage d7) a count
-    threshold or a part property."""
+    which no pole adjective states."""
+    counts: tuple[tuple[str, int, bool], ...] = ()
+    """The count thresholds the term reads (stage d10, WM.90): the count's label, the
+    threshold, and the value, ``("COUNT.PART.3", 2, True)`` for "with at least two wings" and
+    ``False`` for "with at most one wing"; the threshold is at least 2
+    (``features.count_thresholds``)."""
+    reads_parts: bool = False
+    """Whether the term reads a part property or a count threshold (stage d5a), which the
+    corpus states since stage d10 under ``propositions.part_rule_statements``, and skipped
+    before."""
 
 
 class _FixedSide:
@@ -869,6 +909,76 @@ class World:
         order."""
         return self._taxonomy.instances.counts[:, self.count_labels.index(label)]
 
+    def typical_count(self, category: str, label: str) -> int | None:
+        """A category's typical count of a rich kind of part (stage d5a, ``taxonomy/parts.csv``):
+        what its members have with the part, or one fewer at the exception rate. None for the
+        generic noun, which has no typical count."""
+        if category == THING:
+            return None
+        node = self._entity_side.category_of[category]
+        return int(node.typical[self.count_labels.index(label)])
+
+    @property
+    def count_exception_rate(self) -> float:
+        """The rate at which an entity has one part fewer than its category's typical count
+        (``parts.count_exception_rate``, stage d5a)."""
+        return float(self._taxonomy.features.count_exception_rate)
+
+    def is_part_property(self, label: str) -> bool:
+        """Whether a label is one of the world's gated part property features (stage d5a):
+        ``PART.5.PARTPROPERTY.2``, stated by a part property predicate or a with-phrase with an
+        adjective since stage d10."""
+        return label in self.part_properties
+
+    def fixed_count(
+        self,
+        category: str,
+        restriction: tuple[tuple[str, bool], ...],
+        label: str,
+        number: int,
+        cone_limit: int = CONE_ENUMERATION_LIMIT,
+    ) -> tuple[int | None, str]:
+        """Whether every possible member of a restricted category has exactly ``number`` parts
+        of a rich kind (stage d10, the count predicate "dogs have four legs"), by the
+        taxonomy's rule for count thresholds (``taxonomy.fixed``): ``(1, test)`` when the part
+        is fixed present and the category's typical count and the exception's count are both
+        ``number``, ``(0, test)`` when the part is fixed absent or neither count is ``number``,
+        and ``(None, test)`` otherwise; the generic noun, which has no typical count, is open
+        unless its part is fixed absent. A count literal of the restriction on the same count
+        narrows the counts a member can have."""
+        part = part_of_count(label)
+        own = [
+            (key, value)
+            for key, value in restriction
+            if _count_key(key) is not None and _count_key(key)[0] == label  # type: ignore[index]
+        ]
+        others = tuple((key, value) for key, value in restriction if (key, value) not in own)
+        if any(value for _, value in own):
+            has: int | None = 1  # a positive count literal says the part is present
+        else:
+            has, _ = self._fixed_on(self._entity_side, category, others, part, cone_limit)
+        if has is None:
+            return None, EXACT
+        if has == 0:
+            return 0, EXACT
+        if not self.typical_binding(category, label):
+            return None, EXACT  # the members below have counts of their own
+        typical = self.typical_count(category, label)
+        if typical is None:
+            return None, EXACT
+        lowest = max(typical - 1, 1) if self.count_exception_rate > 0 else typical
+        possible = {typical, lowest}
+        for key, value in own:
+            threshold = _count_key(key)[1]  # type: ignore[index]
+            possible = {n for n in possible if (n >= threshold) == value}
+        if not possible:
+            return None, EXACT  # no member satisfies the restriction
+        if all(n == number for n in possible):
+            return 1, EXACT
+        if all(n != number for n in possible):
+            return 0, EXACT
+        return None, EXACT
+
     # Places (stage c4b) ----------------------------------------------------------------------
 
     def is_place(self, label: str) -> bool:
@@ -963,9 +1073,24 @@ class World:
             base = node.free_values.astype(np.uint8).copy()
             held = node.defining_mask().copy()
         filters = []
+        own_counts: dict[str, CountThreshold] = {}
         for label, positive in restriction:
+            counted = _count_key(label)
+            if counted is not None:
+                # a count literal of the restriction (stage d10, "things with at least two
+                # wings"): the bits of "the count with the part is at least k" filter the
+                # settings, as a literal on a determined feature does, and the part's cone is
+                # enumerated with the target's
+                count_label, threshold = counted
+                part = features[part_of_count(count_label)]
+                item = CountThreshold(part, features.count_labels.index(count_label), threshold)
+                own_counts[item.key] = item
+                filters.append((item, int(positive)))
+                continue
             restricted = features[label]
-            if restricted.free:
+            if restricted.free and restricted.gate is None:
+                # a free part property (stage d10, "owls with long wings") is a filter, not a
+                # held bit: its value is its bit gated by its part, which the filter reads
                 index = side.free_index[restricted.label]
                 if held[index] and base[index] != int(positive):
                     return None, EXACT  # no member can satisfy the restriction
@@ -973,9 +1098,22 @@ class World:
                 held[index] = True
             else:
                 filters.append((restricted, int(positive)))
+        for item, value in filters:
+            if isinstance(item, CountThreshold) and value == 1:
+                # a positive count literal of the restriction (stage d10): when the taxonomy's
+                # rule fixes its bits false at the category, no possible member satisfies the
+                # restriction; otherwise it says the part is present, which settles the part
+                # itself without the enumeration, as ``fixed_count`` reads it
+                bits = self._count_bits(
+                    side, category, restriction, item, node, base, held, cone_limit
+                )
+                if bits == 0:
+                    return None, EXACT
+                if target.label == item.part.label:
+                    return 1, EXACT
 
         rules = side.rules
-        targets = [target] + [f for f, _ in filters]
+        targets = [target] + [f.part if isinstance(f, CountThreshold) else f for f, _ in filters]
         cone = sorted({side.free_index[f.label] for t in targets for f in rules.cone(t)})
         open_features = [i for i in cone if not held[i]]
         thresholds = {t.key: t for t in targets for t in rules.thresholds_of(t)}
@@ -993,6 +1131,7 @@ class World:
         # threshold; otherwise open, enumerated by the intervals between the thresholds on one
         # count, as the scalars are
         counts = {c.key: c for t in targets for c in rules.count_thresholds_of(t)}
+        counts.update(own_counts)
         held_counts: dict[str, int] = {}
         count_groups_by_column: dict[int, list[CountThreshold]] = {}
         for count in counts.values():
@@ -1051,7 +1190,13 @@ class World:
 
         keep = np.ones(rows, dtype=bool)
         for restricted, value in filters:
-            keep &= column(restricted) == value
+            if isinstance(restricted, CountThreshold):
+                # a count literal holds only of a member that has the part (stage d10): an
+                # enumerated threshold says nothing of a setting in which the part is absent,
+                # where the count is 0, so the part's own column is read with the bits
+                keep &= (column(restricted) & column(restricted.part)) == value
+            else:
+                keep &= column(restricted) == value
         outputs = column(target)[keep]
         if len(outputs) and outputs.min() == outputs.max():
             return int(outputs[0]), EXACT
@@ -1076,16 +1221,29 @@ class World:
         agrees; open otherwise, and open for the generic noun, which has no typical count. A
         free part is fixed by the held values; a determined one by this fixed test."""
         part = count.part
+        # the restriction's own count literals on this part (stage d10): a positive one says
+        # the part is present, and the part's own fixed test leaves them out, so that the test
+        # of the part does not come back to this count
+        own = [
+            (key, value)
+            for key, value in restriction
+            if (counted := _count_key(key)) is not None and part_of_count(counted[0]) == part.label
+        ]
         if part.free:
             index = side.free_index[part.label]
             has: int | None = int(base[index]) if held[index] else None
+        elif any(value for _, value in own):
+            has = 1
         else:
-            has, _ = self._fixed_on(side, category, restriction, part.label, cone_limit)
+            others = tuple(item for item in restriction if item not in own)
+            has, _ = self._fixed_on(side, category, others, part.label, cone_limit)
+        if has is None and any(value for _, value in own):
+            has = 1
         if has is None:
             return None
         if has == 0:
             return 0
-        if node is None:
+        if node is None or not self._typical_binding(side, node, count.column, part):
             return None
         typical = int(node.typical[count.column])
         exception_rate = side.features.count_exception_rate
@@ -1093,6 +1251,38 @@ class World:
         if (typical >= count.threshold) == (lowest >= count.threshold):
             return int(typical >= count.threshold)
         return None
+
+    def typical_binding(self, category: str, label: str) -> bool:
+        """Whether a category's typical count of a rich kind of part is the count every member
+        below it has with the part (stage d10): at a leaf; or where the count was drawn at a
+        category at which the part is a trait of its kind, this one or an ancestor, and no
+        category below has the part as a trait again, since such a category draws a count of
+        its own (WM.136, ``taxonomy.tree._settle_typical``). A determined rich kind is a trait
+        of no category and has a count of its own at every category, so only its leaves bind.
+        The generic noun has no typical count."""
+        if category == THING:
+            return False
+        side = self._entity_side
+        node = side.category_of[category]
+        part = side.features[part_of_count(label)]
+        return self._typical_binding(side, node, self.count_labels.index(label), part)
+
+    @staticmethod
+    def _typical_binding(side: _FixedSide, node: Category, column: int, part) -> bool:
+        if node.is_leaf:
+            return True
+        if not bool(node.typical_from_trait[column]):
+            return False
+        if not part.free:
+            return True  # a determined part is a trait of no category: nothing below redraws
+        position = side.free_index[part.label]
+        below = list(node.children)
+        while below:
+            child = below.pop()
+            if Role(int(child.roles[position])) in (Role.DEFINING_NEW, Role.CHARACTERISTIC):
+                return False
+            below.extend(child.children)
+        return True
 
     def _fixed_local(
         self,
@@ -1147,19 +1337,35 @@ class World:
                     for item, value in zip(rule.inputs, term, strict=True)
                     if value is not None
                 ]
-                # a scalar threshold, a count threshold, or a part property (stage d5) in the
-                # term: an input no word of the corpus states (stage d7, nothing new is said)
-                threshold = any(
-                    isinstance(item, Threshold | CountThreshold)
-                    or item.label in self.part_properties
-                    for item, _ in used
-                )
+                # a scalar threshold in the term: an input no word of the corpus states; a
+                # count threshold or a part property (stage d5) is stated since stage d10
+                threshold = any(isinstance(item, Threshold) for item, _ in used)
                 literals = tuple(
                     (item.label, bool(value))
                     for item, value in used
                     if not isinstance(item, Threshold | CountThreshold)
                 )
-                terms.append(RuleTerm(output, kind, number, literals, threshold))
+                # a term that needs a part absent and a property of that part present can never
+                # fire, since the rule reads the property's gated value (stage d10a): dropped
+                absent = {label for label, value in literals if not value}
+                if any(
+                    value
+                    and label in self.part_properties
+                    and part_and_property(label)[0] in absent
+                    for label, value in literals
+                ):
+                    continue
+                counts = tuple(
+                    (item.label, int(item.threshold), bool(value))
+                    for item, value in used
+                    if isinstance(item, CountThreshold)
+                )
+                reads_parts = bool(counts) or any(
+                    item.label in self.part_properties for item, _ in used
+                )
+                terms.append(
+                    RuleTerm(output, kind, number, literals, threshold, counts, reads_parts)
+                )
         return tuple(terms)
 
     @property
@@ -1253,3 +1459,18 @@ __all__ = [
     "world_hash",
     "world_identity",
 ]
+
+
+def count_key(label: str, threshold: int) -> str:
+    """The restriction key of a count threshold literal (stage d10): ``COUNT.PART.3>=2``, the
+    form the fixed test reads, as the taxonomy's :class:`CountThreshold` keys it."""
+    return f"{label}>={threshold}"
+
+
+def _count_key(label: str) -> tuple[str, int] | None:
+    """The count label and the threshold of a restriction key made by :func:`count_key`, or
+    None for a feature label."""
+    if not label.startswith(COUNT_LABEL_PREFIX) or ">=" not in label:
+        return None
+    count_label, _, threshold = label.partition(">=")
+    return count_label, int(threshold)

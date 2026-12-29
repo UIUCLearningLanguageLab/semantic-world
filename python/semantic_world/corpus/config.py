@@ -155,6 +155,8 @@ TEST_CHANGES = (
     "number",
     "paraphrase",
     "paraphrase_unseen",
+    "part_property",
+    "part_kind",
 )
 """The changes of the test sets, in the order of ``test_sets.changes``: ``object`` (stage c4c,
 WM.56) swaps the second argument of a pair, location, or ``SAME`` item, or the place of an event
@@ -165,7 +167,8 @@ one-partner profile statement; ``paraphrase`` (stage d9a, WM.189) restates a pai
 document in the other frame than the document's, against the role swap in that frame;
 ``paraphrase_unseen`` (the stage d9a follow-up, WM.192) says a pair state that holds at the
 scene's final time point and that the document did not state, in the backward frame, against the
-role swap in that frame."""
+role swap in that frame; ``part_property`` and ``part_kind`` (stage d10) swap the property said
+of a kind of part, and the kind of part a property or a count is said of."""
 """The changes a false test item can be made by. ``predicate``, ``subject``, ``quantifier``, and
 ``role`` are those of ``CORPUS_GENERATOR.md``; ``polarity`` and ``event`` are the changes of the
 causal sets (``WORLD_AND_LANGUAGE.md``, "Test sets"), beside ``predicate`` and ``role``;
@@ -371,6 +374,20 @@ class PropositionsConfig:
     """Whether the adjacency of two categories of places is a class-level fact (stage d9b,
     WM.83): "most deserts are next to meadows". Off, the documents about places say nothing of
     their neighbors at the class level."""
+    part_descriptions: bool
+    """Whether a description of an entity may state a part property or a count (stage d10,
+    WM.91): "the owl had long wings", "the dog had three legs". Off, the instance level says
+    nothing about parts beyond the part nouns of before."""
+    part_class_facts: bool
+    """Whether the class level states part properties and counts (stage d10): the category
+    facts "birds have long wings" and "dogs have four legs", the part properties as topics of
+    feature documents, and part literals in drawn restrictions. Off, no document and no test set
+    draws one."""
+    part_rule_statements: bool
+    """Whether the rule statements that read a part property or a count threshold are stated
+    (stage d10, WM.90): "things with long wings can fly", "things with at least two wings can
+    fly". Off, such terms are skipped as the terms with a scalar threshold are, and counted
+    under ``parts`` in the rule report."""
     restriction_rate: float
     """The probability that the subject of a class-level fact in an encyclopedic document takes
     a restriction ("red penguins")."""
@@ -397,6 +414,9 @@ class PropositionsConfig:
             "ending_statements": self.ending_statements,
             "link_statements": self.link_statements,
             "adjacency_facts": self.adjacency_facts,
+            "part_descriptions": self.part_descriptions,
+            "part_class_facts": self.part_class_facts,
+            "part_rule_statements": self.part_rule_statements,
         }
 
 
@@ -529,6 +549,10 @@ class MentionConfig:
     max_content_words: int
     """The most nouns, adjectives, and verbs in one sentence."""
     relative_clauses: RelativeClausesConfig
+    part_modifiers: bool
+    """Whether a part property or a count tells a referent apart, or is drawn as a modifier
+    (stage d10): "the owl with red wings", "the dog with three legs". Off, the with-phrases hold
+    the part nouns alone, as before the stage."""
 
     def resolved(self) -> dict[str, Any]:
         return {
@@ -541,6 +565,7 @@ class MentionConfig:
             "max_with_phrases": self.max_with_phrases,
             "max_content_words": self.max_content_words,
             "relative_clauses": self.relative_clauses.resolved(),
+            "part_modifiers": self.part_modifiers,
         }
 
 
@@ -913,6 +938,9 @@ def _read_propositions(node: _Node) -> PropositionsConfig:
         ending_statements=node.bool("ending_statements", True),
         link_statements=node.bool("link_statements", True),
         adjacency_facts=node.bool("adjacency_facts", True),
+        part_descriptions=node.bool("part_descriptions", True),
+        part_class_facts=node.bool("part_class_facts", True),
+        part_rule_statements=node.bool("part_rule_statements", True),
         restriction_rate=node.probability("restriction_rate", 0.1),
         event_tense=event_tense,
     )
@@ -1077,6 +1105,7 @@ def _read_mention(
         max_with_phrases=node.int("max_with_phrases", 2, min=0),
         max_content_words=node.int("max_content_words", 20, min=3),
         relative_clauses=relative_clauses,
+        part_modifiers=node.bool("part_modifiers", True),
     )
     node.finish()
     return config

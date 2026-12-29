@@ -1127,7 +1127,9 @@ def link_stats(
     each with its pair fluents, the compiled literals by origin (``link``, ``scope``) over the
     entity event types and the place event types, the compiled effects by origin (the deletes
     of included pairs, origin ``link``; the automatic endings, origin ``scope`` or ``link``),
-    the endings per move, and the counts of the draws from ``world:links``."""
+    the endings per move, and the counts of the draws from ``world:links`` (since stage d10
+    with ``dead_excluded``, the pair fluents between entities that the effects-only reading
+    kept out of the inclusion and exclusion draws, WM.203)."""
     by_kind = {"inclusion": 0, "exclusion": 0, "scope": 0}
     for link in links:
         by_kind[link.kind] += 1

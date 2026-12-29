@@ -54,7 +54,7 @@ from semantic_world.corpus.propositions import (
     Predicate,
     Proposition,
 )
-from semantic_world.corpus.readings import readings
+from semantic_world.corpus.readings import COUNT_READINGS, readings
 from semantic_world.corpus.realize import Realizer, leaves
 from semantic_world.corpus.renderings import proposition_of, propositional
 from semantic_world.corpus.testsets import BLOCKED as BLOCKED_KIND
@@ -587,15 +587,18 @@ def test_readings_of_the_new_sentences(runs) -> None:
     for document in corpus.documents:
         for sentence in document.sentences:
             level = sentence.proposition.level
+            # a bare number word in a with-phrase (stage d10a) adds the count readings after
+            # the level readings
+            readings = tuple(r for r in sentence.readings if r not in COUNT_READINGS)
             if level in (STATE, CHANGE):
-                assert sentence.readings == ("state",), sentence.readings
+                assert readings == ("state",), sentence.readings
             elif level == ABLE_NOW:
                 # with can shared, "can" allows a capacity and what was possible then
-                assert sentence.readings == ("capacity", "able_now"), sentence.readings
+                assert readings == ("capacity", "able_now"), sentence.readings
             elif level == INSTANCE and sentence.proposition.predicate.kind in (CAN, VERB):
-                assert sentence.readings == ("capacity", "able_now"), sentence.readings
+                assert readings == ("capacity", "able_now"), sentence.readings
             elif level == INSTANCE:
-                assert sentence.readings == ("capacity",)
+                assert readings == ("capacity",)
             seen[level] += 1
     assert seen[STATE] and seen[CHANGE] and seen[ABLE_NOW]
     counts = corpus.stats["ambiguity"]
@@ -620,12 +623,13 @@ def test_can_words_distinct(cases, runs) -> None:
         for sentence in document.sentences:
             level = sentence.proposition.level
             tokens = sentence.sentence.tokens
+            readings = tuple(r for r in sentence.readings if r not in COUNT_READINGS)
             if level == ABLE_NOW:
                 assert can_now.label in tokens and lexicon.function_word("can").label not in tokens
-                assert sentence.readings == ("able_now",)
+                assert readings == ("able_now",)
             elif level == INSTANCE:
                 assert can_now.label not in tokens
-                assert sentence.readings == ("capacity",)
+                assert readings == ("capacity",)
     # the shared language has no such word
     shared = runs("default", 200, **MANY)
     with pytest.raises(KeyError, match="no function word"):

@@ -102,6 +102,8 @@ from semantic_world.corpus.planner import (
 from semantic_world.corpus.propositions import (
     ABLE_NOW,
     ALL_PROFILE_FORMS,
+    AT_LEAST,
+    AT_MOST,
     BLOCKING_REASONS,
     CAN,
     CHANGE,
@@ -111,6 +113,7 @@ from semantic_world.corpus.propositions import (
     COMPUTED_STATE,
     EFFECT,
     EVENT,
+    EXACT,
     HAS,
     INSTANCE,
     IS,
@@ -119,6 +122,8 @@ from semantic_world.corpus.propositions import (
     MEMBER,
     NEC_QUANTIFIERS,
     PAIR_STATE,
+    PART_KINDS,
+    PART_PROPERTY_KIND,
     PLACE_EVENT,
     PLACE_RELATION,
     PRECONDITION,
@@ -138,7 +143,8 @@ from semantic_world.corpus.propositions import (
     pole_dimension,
 )
 from semantic_world.corpus.realize import token_parts
-from semantic_world.corpus.testsets import ItemSet
+from semantic_world.corpus.testsets import ItemSet, stated_combinations
+from semantic_world.corpus.world import is_part_property, part_and_property, part_of_count
 
 ENCYCLOPEDIC = "encyclopedic"
 NARRATIVE = "narrative"
@@ -364,6 +370,7 @@ TOPIC_KINDS = (
     "place_part",
     "place_event",
     "pair_fluent",
+    "part_property",  # a shared part property (stage d10a, WM.91)
 )
 """The kinds of topic of an encyclopedic document: a category of entities or (stage c5b) of
 places for a category document; for a feature document, a PROPERTY or PART feature, a one-place
@@ -390,6 +397,9 @@ def _topics(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
         ("place_part", facts.place_features[HAS]),
         ("place_event", facts.place_verbs),
         ("pair_fluent", facts.pair_prepositions),
+        # stage d10a (WM.91): a shared part property, the topic of a feature document whose
+        # facts say which categories have which kinds of part with the property
+        ("part_property", facts.part_adjectives),
     ):
         kind_of.update(dict.fromkeys(labels, kind))
     counts = Counter(
@@ -452,6 +462,82 @@ def _sentences(documents: Sequence[Document]) -> dict[str, Any]:
         "progressive_share": _share(progressive, len(reports)),
         "length_in_tokens": {**_summary(lengths), "histogram": _histogram(lengths)},
         "relative_clause_depth": _histogram([s.plan.depth() for s in sentences]),
+    }
+
+
+def _parts(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
+    """The sentences about parts (stage d10, ``WORLD_PHASE_D.md``, "Parts"): the descriptions
+    and the class facts with a part property or a count as their predicate, the rule statements
+    whose terms read a part property or a count threshold, the with-phrases that name a part
+    property or an exact count, and the combinations of a kind of part with a property or a
+    number that the documents state."""
+    sentences = [s for d in documents for s in d.sentences]
+    propositions = [s.proposition for s in sentences]
+    descriptions = Counter(
+        p.predicate.kind
+        for p in propositions
+        if p.level == INSTANCE and p.predicate.kind in PART_KINDS
+    )
+    class_facts = Counter(
+        p.predicate.kind
+        for p in propositions
+        if p.level == CLASS and p.rule is None and p.predicate.kind in PART_KINDS
+    )
+    class_quantifiers = Counter(
+        p.quantifier
+        for p in propositions
+        if p.level == CLASS and p.rule is None and p.predicate.kind in PART_KINDS
+    )
+    rules = [p for p in propositions if p.level == CLASS and p.rule is not None]
+    rule_literals: Counter[str] = Counter()
+    rules_reading_parts = 0
+    for rule in rules:
+        assert isinstance(rule.subject, CategoryTerm)
+        kinds = set()
+        for literal in rule.subject.restriction:
+            if literal.counted:
+                assert literal.count is not None
+                kinds.add(literal.count.operator)
+            elif is_part_property(literal.feature):
+                kinds.add(PART_PROPERTY_KIND)
+        rules_reading_parts += bool(kinds)
+        rule_literals.update(kinds)
+    with_property = with_count = with_both = 0
+    for sentence in sentences:
+        for phrase in sentence.plan.noun_phrases():
+            parts_with_property = {
+                part_and_property(x.feature)[0]
+                for x in phrase.restriction
+                if is_part_property(x.feature)
+            }
+            parts_with_count = {
+                part_of_count(x.feature)
+                for x in phrase.restriction
+                if x.counted and x.count is not None and x.count.operator == EXACT
+            }
+            with_property += bool(parts_with_property)
+            with_count += bool(parts_with_count)
+            with_both += bool(parts_with_property & parts_with_count)
+    combinations = stated_combinations(documents)
+    return {
+        "descriptions": {kind: descriptions[kind] for kind in PART_KINDS},
+        "class_facts": {kind: class_facts[kind] for kind in PART_KINDS},
+        "class_fact_quantifiers": {q: class_quantifiers[q] for q in QUANTIFIERS},
+        "rule_statements_reading_parts": rules_reading_parts,
+        "rule_statement_literals": {
+            "part_property": rule_literals[PART_PROPERTY_KIND],
+            "at_least": rule_literals[AT_LEAST],
+            "at_most": rule_literals[AT_MOST],
+        },
+        "with_phrases": {
+            "part_property": with_property,
+            "exact_count": with_count,
+            "both_on_one_part": with_both,
+        },
+        "combinations_stated": {
+            "part_property": sum(isinstance(c[1], str) for c in combinations),
+            "count": sum(isinstance(c[1], int) for c in combinations),
+        },
     }
 
 
@@ -841,6 +927,7 @@ def corpus_stats(
         "states": _states(planner, documents),
         "causal": _causal(planner, documents),
         "places": _places(planner, documents),
+        "parts": _parts(planner, documents),
         "comparisons": _comparisons(planner, documents),
         "quantifiers": _quantifiers(documents),
         "tokens": tokens,

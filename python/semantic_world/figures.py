@@ -846,6 +846,15 @@ def corpus_figures(folder: str | Path) -> dict[str, Any]:
                 s["pairs"] for name, s in sets.items() if name.startswith("profile")
             ),
         },
+        # stage d10a: the sentences about parts, and the part test sets with their marks
+        "parts": {
+            **dict(stats.get("parts", {})),
+            "part_pairs": sum(s.get("part_pairs", 0) for s in sets.values()),
+            "part_items_combination_seen": sum(
+                s.get("part_items_combination_seen", 0) for s in sets.values()
+            ),
+            "part_set_pairs": sum(s["pairs"] for name, s in sets.items() if "_part_" in name),
+        },
         "narratives_short": {
             kind: by_type[kind]["shorter_than_drawn_share"] for kind in ("entity", "situational")
         },
@@ -975,6 +984,22 @@ CORPUS_CLASS_OFF_SETTINGS: dict[str, Any] = {
         "adjacency_facts": False,
     },
 }
+CORPUS_PARTS_OFF = "corpus_parts_off"
+"""The baseline of the part switches of stage d10 off: the hash of ``documents.jsonl`` of the
+tiny and default corpora with ``propositions.part_descriptions``, ``part_class_facts``, and
+``part_rule_statements`` and ``mention.part_modifiers`` false (:data:`CORPUS_PARTS_OFF_SETTINGS`),
+which is the corpus of stage d9b on the worlds of the link draw of WM.203: the switches add the
+part predicates to the pools the documents and the test sets draw from, the part terms to the
+rule statements, and the part attributes to the mentions' preference order, and nothing is
+drawn from them when they are off."""
+CORPUS_PARTS_OFF_SETTINGS: dict[str, Any] = {
+    "propositions": {
+        "part_descriptions": False,
+        "part_class_facts": False,
+        "part_rule_statements": False,
+    },
+    "mention": {"part_modifiers": False},
+}
 
 
 def corpus_config_off(name: str, settings: dict[str, Any] = CORPUS_OFF_SETTINGS) -> dict[str, Any]:
@@ -1042,6 +1067,15 @@ def baselines(names: Sequence[str] = BASELINE_NAMES) -> dict[str, Any]:
         name: {
             "documents_sha256": corpus_hash_settings_off(
                 name, tempfile.mkdtemp(), CORPUS_CLASS_OFF_SETTINGS
+            )
+        }
+        for name in names
+        if name in CORPUS_CONFIGS
+    }
+    found[CORPUS_PARTS_OFF] = {
+        name: {
+            "documents_sha256": corpus_hash_settings_off(
+                name, tempfile.mkdtemp(), CORPUS_PARTS_OFF_SETTINGS
             )
         }
         for name in names

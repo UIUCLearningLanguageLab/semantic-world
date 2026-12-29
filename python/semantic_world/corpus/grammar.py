@@ -111,6 +111,7 @@ from semantic_world.corpus.propositions import (
     COMPARISON,
     COMPARISON_KINDS,
     COMPUTED_STATE,
+    COUNT_KIND,
     EFFECT,
     EVENT,
     EVENT_KINDS,
@@ -129,6 +130,8 @@ from semantic_world.corpus.propositions import (
     NEC_NO,
     NO,
     PAIR_STATE,
+    PART_KINDS,
+    PART_PROPERTY_KIND,
     PARTNERS,
     PATIENT,
     PLACE_EVENT,
@@ -177,6 +180,7 @@ from semantic_world.corpus.world import (
     SOMEPLACE,
     THING,
     World,
+    is_part_property,
 )
 from semantic_world.world.runtime import RANGE
 from semantic_world.world.sorts import PLACE_SORT, Sorts
@@ -298,15 +302,20 @@ class NounPhrase:
         return tuple(
             x
             for x in self.restriction
-            if x.positive and x.count is None and not is_part_feature(x.feature)
+            if x.positive
+            and x.count is None
+            and not is_part_feature(x.feature)
+            and not is_part_property(x.feature)
         )
 
     @property
     def with_phrases(self) -> tuple[Literal, ...]:
-        """The PART literals, and the counted part nouns (stage d8b), said with "with" or
-        "without"."""
+        """The PART literals, the counted part nouns (stage d8b), and the part properties (stage
+        d10, "with long wings"), said with "with" or "without"."""
         return tuple(
-            x for x in self.restriction if x.count is not None or is_part_feature(x.feature)
+            x
+            for x in self.restriction
+            if x.count is not None or is_part_feature(x.feature) or is_part_property(x.feature)
         )
 
 
@@ -358,6 +367,9 @@ class Predication:
     """A class-level pole only: its comparison class, an ancestor of the subject's category or
     ``ENTITY``, which the words do not say ("owls are big" compares owls with their parent
     category, or with every entity)."""
+    count: Count | None = None
+    """A count predicate only (stage d10, ``count``): the exact number of parts of the kind the
+    label counts, "has three legs", said with the number's words before the part noun."""
 
     @property
     def timed(self) -> bool:
@@ -548,7 +560,13 @@ class SentencePlan:
             return Proposition(
                 CLASS,
                 term_of(self.subject),
-                Predicate(predication.kind, predication.label, patient, comparison),
+                Predicate(
+                    predication.kind,
+                    predication.label,
+                    patient,
+                    comparison,
+                    count=predication.count,
+                ),
                 predication.polarity,
                 self.quantifier,
             )
@@ -594,7 +612,9 @@ class SentencePlan:
         return Proposition(
             INSTANCE,
             self.subject.referent,
-            Predicate(predication.kind, predication.label, patient, comparison),
+            Predicate(
+                predication.kind, predication.label, patient, comparison, count=predication.count
+            ),
             predication.polarity,
         )
 
@@ -1420,6 +1440,10 @@ def _check_phrase(
     for literal in phrase.restriction:
         if literal.pole and not literal.positive:
             raise GrammarError("a scalar pole in a restriction is never negated")
+        if world.is_part_property(literal.feature) and not literal.positive:
+            # a part noun with an adjective (stage d10), "with long wings": positive, since
+            # "without long wings" would presuppose the wings
+            raise GrammarError("a part property in a with-phrase is never negated")
         if literal.counted:
             # a count on a part noun (stage d8b, WM.90), "with at least two wings": the count
             # of a rich kind of part, up to the largest typical count, which the number words
@@ -1514,11 +1538,32 @@ def _check_predication(
         COMPUTED_STATE,
         PLACE_RELATION,
         PLACE_EVENT,
+        *PART_KINDS,
         *CAUSAL_KINDS,
     ):
         raise GrammarError(f"unknown predicate kind {kind!r}")
     if kind in CAUSAL_KINDS:
         raise GrammarError("an effect or a precondition is the predicate of a causal statement")
+    if (predication.count is not None) != (kind == COUNT_KIND):
+        raise GrammarError("a count predicate, and no other, says the number of parts")
+    if kind in PART_KINDS:
+        # a part property or a count (stage d10): "has long wings", "has three legs", with the
+        # part noun as the predicate noun phrase and no object
+        if predication.object is not None:
+            raise GrammarError("a part property or a count has no object: the part is its noun")
+        if kind == PART_PROPERTY_KIND and not world.is_part_property(predication.label):
+            raise GrammarError(f"{predication.label} is not a part property feature")
+        if kind == COUNT_KIND:
+            assert predication.count is not None
+            if not world.is_count(predication.label):
+                raise GrammarError(f"{predication.label} is not a count of a kind of part")
+            if predication.count.operator != EXACT or not predication.polarity:
+                raise GrammarError("a count predicate says the exact number of parts, positively")
+            if predication.count.number > world.largest_count:
+                raise GrammarError(
+                    f"no number word says {predication.count.number}: the words go to the "
+                    f"largest typical count, {world.largest_count}"
+                )
     if predication.bound:
         raise GrammarError(
             "a verb bound to an event variable names the event of a causal statement, in the "

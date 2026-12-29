@@ -97,9 +97,9 @@ its location fluent), two computed facts toward places, and one move with an end
 carry effect on the same pair fluent leaves guaranteed; the links example's world
 (``tiny_links.yaml``) has an inclusion between two pair fluents with backward words, a scope on
 a pair fluent that does not carry, and an exclusion whose pair fluents both hold; the default
-world has two scopes, an inclusion and an exclusion of a pair fluent that never holds, a
-computed fact between entities, and three moves whose endings on the non-carrying scoped pair
-fluent are not guaranteed."""
+world has two scopes and, since stage d10's link draw (WM.203), an inclusion between pair
+fluents that hold and no exclusion, a computed fact between entities, and three moves whose
+endings on the non-carrying scoped pair fluent are not guaranteed."""
 OFF = {
     "computed_causal_statements": False,
     "ending_statements": False,
@@ -415,8 +415,12 @@ def test_link_statements_are_the_links_of_the_definition(cases, name) -> None:
                 round_trip(case, plan, word_order(clause, adposition))
     assert kinds[SCOPE] > 0 or kinds[INCLUSION] > 0
     if name == "default":
-        assert kinds[SCOPE] > 0 and kinds[INCLUSION] == 0 and kinds[EXCLUSION] == 0, (
-            "the default world's inclusion and exclusion are about a pair fluent that never holds"
+        # since stage d10 (Jon's ruling WM.203) the inclusion and exclusion draws offer only
+        # pair fluents that can hold, so the default world's inclusion is stated; its exclusion
+        # failed, because only two of its pair fluents between entities can hold, and an
+        # exclusion between them would put the included one on both sides
+        assert kinds[SCOPE] > 0 and kinds[INCLUSION] > 0 and kinds[EXCLUSION] == 0, (
+            "the default world states its scopes and its inclusion, and has no exclusion"
         )
     if name == "tiny_links":
         assert kinds[SCOPE] > 0 and kinds[INCLUSION] > 0 and kinds[EXCLUSION] > 0

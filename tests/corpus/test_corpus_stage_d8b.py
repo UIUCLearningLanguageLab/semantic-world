@@ -38,7 +38,7 @@ import numpy as np
 import pytest
 import yaml
 from corpus_support import REPO, Case
-from test_corpus_pairs_places import LONG_RUN, LONG_SETTINGS, MANY, scenes_json
+from test_corpus_pairs_places import LONG_RUN, LONG_SETTINGS, LONG_SITUATIONAL, MANY, scenes_json
 
 from semantic_world.corpus import interpret
 from semantic_world.corpus.grammar import (
@@ -364,8 +364,9 @@ def test_the_frame_sets(cases, runs, name) -> None:
     the independent oracle while the true item is true. The role sets stay forward."""
     case = cases(name)
     # the default world makes a frame item rarely (``UNFILLED_IN_DEFAULT`` of the item-set
-    # tests): its long run
-    settings = LONG_SETTINGS if name == "default" else MANY
+    # tests): its long run of situational documents, since the world of the link-draw fix of
+    # stage d10a made none in 2,000 documents of the ordinary mix
+    settings = LONG_SITUATIONAL if name == "default" else MANY
     corpus = runs(name, LONG_RUN if name == "default" else None, **settings)
     facts, world = corpus.planner.facts, case.world
     oracle = case.oracle(**settings)
@@ -628,18 +629,22 @@ def test_the_request_counts_the_function_words_the_corpus_uses(runs, name) -> No
     """Jon's ruling WF.59: the word-form request says how many function words have a frequency
     above zero, so that the frequent half, which gets the short forms, is counted over the words
     the corpus uses. The request's function words come in order of frequency, so the used ones
-    come first; at this stage the count words for parts are used by no sentence."""
+    come first; since stage d10a the default corpus uses every function word, the count words
+    in its with-phrases, while the tiny corpus leaves some unused."""
     corpus = runs(name)
     request = wordform_request(corpus)
     frequencies = corpus.stats["lexeme_frequencies"]
     lexicon = corpus.planner.lexicon
     used = request["function_words_used"]
     assert used == sum(frequencies[x.label] > 0 for x in lexicon.function_lexemes)
-    assert 0 < used < len(request["function_words"])
+    assert 0 < used <= len(request["function_words"])
+    if name == "tiny":
+        assert used < len(request["function_words"])
     by_gloss = {x.gloss: frequencies[x.label] for x in lexicon.function_lexemes}
     counts = [by_gloss[gloss] for gloss in request["function_words"]]
     assert all(c > 0 for c in counts[:used]) and all(c == 0 for c in counts[used:])
-    assert "at_least" in request["function_words"][used:]
+    if name == "tiny":
+        assert "at_least" in request["function_words"][used:]
 
 
 def test_the_place_taxonomies_read_their_scalars_rarely() -> None:

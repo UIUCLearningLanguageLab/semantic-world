@@ -2,12 +2,12 @@
 
 The oracle reads the files a world run writes (``definition.json``, ``entities.csv``,
 ``derived/capacities.csv``, the taxonomy's ``tree.csv``, ``roles.csv``,
-``categories_generative.csv``, and ``config.yaml`` under ``taxonomy/``) and judges a logical
-form given as JSON. It shares no code with ``semantic_world.corpus``: subject sets are filtered
-rows of ``entities.csv``, derived features and requirements are evaluated by the brute-force
-evaluator of ``semantic_world.world.fixtures`` (truth-table lookups over the definition record,
-never the runtime), the fixed test is a brute-force enumeration over the rules' truth tables,
-and nothing translates a label.
+``categories_generative.csv``, ``categories_defining.csv``, and ``config.yaml`` under
+``taxonomy/``) and judges a logical form given as JSON. It shares no code with
+``semantic_world.corpus``: subject sets are filtered rows of ``entities.csv``, derived features
+and requirements are evaluated by the brute-force evaluator of ``semantic_world.world.fixtures``
+(truth-table lookups over the definition record, never the runtime), the fixed test is a
+brute-force enumeration over the rules' truth tables, and nothing translates a label.
 
 A relative clause in a category term is restrictive: it keeps the rows that are able to be the
 agent of the one-place event type, or that are related to at least one row of the other
@@ -82,6 +82,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -102,6 +103,9 @@ PART_PROPERTY_INFIX = ".PARTPROPERTY."
 COUNT = "count"
 COUNT_PREFIX = "COUNT."
 COUNT_THRESHOLD = "count_threshold"
+_COUNTED_LITERAL = re.compile(r"^(COUNT\.PART\.\d+) (==|>=|<=) (\d+)$")
+"""A counted literal of a restriction as a logical form writes it (stage d8b): ``COUNT.PART.3 >=
+2``, ``COUNT.PART.3 == 3`` (stage d10), ``COUNT.PART.3 <= 1``."""
 PLACE_EVENT_TYPE = "place_event_type"
 EVENT_TYPE_KINDS = ("event_type", PLACE_EVENT_TYPE)
 """The kinds of event-type record that name events: an entity event type, and (stage c3a) a
@@ -176,7 +180,7 @@ class Oracle:
         self.derived = {
             s["label"]
             for s in self.record["symbols"]
-            if s["kind"] in ("property", "part") and s["derived"]
+            if s["kind"] in ("property", "part", PART_PROPERTY) and s["derived"]
         }
         self.scalars = [s["label"] for s in self.record["symbols"] if s["kind"] == "scalar"]
         # The pair fluents (stage c2a) and the location fluents among them (stage c3a), whose
@@ -235,6 +239,10 @@ class Oracle:
         }
         roles = pl.read_csv(folder / "taxonomy" / "roles.csv", infer_schema_length=None)
         self.defining: dict[str, list[str]] = {c: [] for c in self.parent}
+        # the kinds of part that are a trait of a category's kind (stage d10, WM.136): defining
+        # there for the first time, or characteristic; such a category draws its own typical
+        # count, and the categories below inherit it until one has the part as a trait again
+        self.trait: dict[str, set[str]] = {c: set() for c in self.parent}
         for category, feature, role in zip(
             roles["category"].to_list(),
             roles["feature"].to_list(),
@@ -243,16 +251,21 @@ class Oracle:
         ):
             if role.startswith("defining"):
                 self.defining[category].append(feature)
+            if role in ("defining_new", "characteristic"):
+                self.trait[category].add(feature)
+        self.children: dict[str, list[str]] = {c: [] for c in self.parent}
+        for label, parent in self.parent.items():
+            if parent in self.children:
+                self.children[parent].append(label)
         generative = pl.read_csv(
             folder / "taxonomy" / "categories_generative.csv", infer_schema_length=None
         )
         self.generative = {
             row["label"]: dict(row.items()) for row in generative.iter_rows(named=True)
         }
-        # the defining values (``categories_defining.csv``): a free part property (stage d5)
-        # whose raw bit is defining at a category but whose part varies there is written as
-        # varying (NaN), while the generative file carries its gated value 0; the fixed test
-        # holds such a property only where the defining file gives a value (stage d7b)
+        # the defining values (``categories_defining.csv``): for a free part property, the
+        # gated value where the taxonomy's own test fixes it (0 where the raw bit is defining
+        # 0 or the part is fixed absent), else NaN (stage d10)
         defining_values = pl.read_csv(
             folder / "taxonomy" / "categories_defining.csv", infer_schema_length=None
         )
@@ -428,12 +441,18 @@ class Oracle:
                     keep &= self.place_column(name) == int(positive)
             return keep
         for literal in term["restriction"]:
+            counted = _count_filters(literal)
+            if counted is not None:
+                # a counted part noun (stage d8b; stated since stage d10): the count column
+                for count, threshold, value in counted:
+                    keep &= (self.column[count] >= threshold) == bool(value)
+                continue
             positive = not literal.startswith("not ")
             name = literal.removeprefix("not ")
             if self._is_pole(name):
                 keep &= self.pole(name, below, z)
             else:
-                keep &= self.column[name] == int(positive)
+                keep &= self.gated_column(name) == int(positive)
         for clause in term.get("clauses", ()):
             if clause["kind"] == "event_type1":
                 keep &= self.column[clause["label"]] == 1
@@ -450,6 +469,24 @@ class Oracle:
                 if not related:
                     keep[row] = False
         return keep
+
+    def _restriction_valid(self, term: dict[str, Any]) -> bool:
+        """Whether a category term's restriction is one the language states (stage d10): a part
+        property is never negated in a with-phrase, since the gated feature is false both of a
+        thing without the part and of a thing whose part lacks the property."""
+        return not any(
+            literal.startswith("not ") and PART_PROPERTY_INFIX in literal
+            for literal in term["restriction"]
+        )
+
+    def gated_column(self, label: str) -> np.ndarray:
+        """A feature's column over the entities: a free part property's bit gated by its part
+        (stage d5; the corpus states part properties since stage d10), every other column as
+        it is."""
+        column = self.column[label]
+        if label in self.gate and label in self.free:
+            return column & self.column[self.gate[label]]
+        return column
 
     def ancestors(self, category: str) -> list[str]:
         found = []
@@ -583,12 +620,18 @@ class Oracle:
                 has = self.fixed(term, part)
             finally:
                 self._fixing.discard(key)
+        if has is None and any(
+            c == count and value
+            for literal in term["restriction"]
+            for c, _, value in (_count_filters(literal) or ())
+        ):
+            has = 1  # a positive count literal of the restriction says the part is present
         if has is None:
             return None
         if has == 0:
             return 0
         typical_counts = self.typical.get(term["category"])
-        if typical_counts is None:
+        if typical_counts is None or not self.typical_binding(term["category"], count):
             return None
         typical = typical_counts[count]
         lowest = max(typical - 1, 1) if self.count_exception_rate > 0 else typical
@@ -596,47 +639,133 @@ class Oracle:
             return int(typical >= threshold)
         return None
 
-    def _defined(self, category: str, feature: str) -> bool:
-        """Whether the defining file gives the feature a value at the category (not NaN): for
-        a free part property, whether its gated value is fixed there, which its raw bit alone
-        is not when the part varies among the members."""
-        value = self.defining_values.get(category, {}).get(feature)
-        if value is None:
+    def typical_binding(self, category: str, count: str) -> bool:
+        """Whether a category's typical count is the count every member below it has with the
+        part (stage d10): at a leaf; or where the count was drawn at a category at which the
+        part is a trait of its kind, this one or an ancestor, and no category below has the
+        part as a trait again, since such a category draws a count of its own (WM.136). A
+        determined kind of part is a trait of no category, so only its leaves bind."""
+        part = self.count_part[count]
+        if not self.children.get(category):
+            return True
+        node: str | None = category
+        from_trait = False
+        while node is not None and node in self.trait:
+            if part in self.trait[node]:
+                from_trait = True
+                break
+            node = self.parent.get(node)
+        if not from_trait:
             return False
-        return not (isinstance(value, float) and math.isnan(value))
+        below = list(self.children[category])
+        while below:
+            child = below.pop()
+            if part in self.trait.get(child, ()):
+                return False
+            below.extend(self.children.get(child, []))
+        return True
+
+    def _raw_bit_from_instances(self, category: str, feature: str) -> int | None:
+        """The raw bit of a free part property that is defining at a category, read from the
+        instances below the category that have the part (stage d10a): an instance keeps its
+        leaf's defining bits, and the entity table gates the bit by the part, so an instance
+        with the part shows the bit. The instances under a category below that has the
+        property as a trait of its own (``defining_new`` or ``characteristic``) are left out,
+        since that category draws the bit again. None when no instance shows the bit, or the
+        instances disagree."""
+        part = self.gate[feature]
+        bits: set[int] = set()
+        for label in self.labels:
+            path = self.path[label]
+            if category not in path:
+                continue
+            below = path[: path.index(category)]
+            if any(feature in self.trait.get(c, ()) for c in below):
+                continue
+            row = self.row[label]
+            if int(self.column[part][row]) == 1:
+                bits.add(int(self.column[feature][row]))
+        return bits.pop() if len(bits) == 1 else None
 
     def fixed(self, term: dict[str, Any], feature: str) -> int | None:
         """The value that every possible member of a category term has on a feature, or None
-        when the feature varies. Every setting of the free features that are not held, and every
-        position of every scalar among its thresholds, is tried."""
+        when the feature varies, or when no setting satisfies the restriction. Every setting of
+        the free features that are not held, and every position of every scalar among its
+        thresholds, is tried."""
+        seen = self._fixed_values(term, feature)
+        return seen.pop() if len(seen) == 1 else None
+
+    def satisfiable(self, term: dict[str, Any]) -> bool:
+        """Whether some setting of the free features, the scalars, and the counts satisfies a
+        category term's restriction (stage d10): a term that none does has no possible member,
+        and the fixed test says nothing of it."""
+        return bool(self._fixed_values(term, None))
+
+    def _fixed_values(self, term: dict[str, Any], feature: str | None) -> set[int]:
+        """The values a feature takes over the settings that satisfy a term's restriction; with
+        no feature, ``{1}`` when some setting satisfies it."""
         category = term["category"]
         place = self.is_place_category(category)
         drift = self.place_drift if place else self.drift
         instance_drift = self.place_instance_drift if place else self.instance_drift
         held: dict[str, int] = {}
         if category not in GENERIC_NOUNS:
-            held = {
-                f: int(self.generative[category][f])
-                for f in self.defining[category]
-                if f not in self.gate or self._defined(category, f)
-            }
+            for f in self.defining[category]:
+                value = int(self.generative[category][f])
+                if f in self.gate:
+                    # a free part property (stage d5) whose raw bit the roles file marks as
+                    # defining: the generative file carries its gated value, which is the raw
+                    # bit when it is 1 or when the part's generative value is 1; where both
+                    # are 0 the raw bit is read from the defining file, which fixes 0 where the
+                    # raw bit is defining 0, and is left open where that file has NaN (stage
+                    # d10, after WM.E525); ``_value`` gates the held bit by the part's value
+                    if value == 0 and int(self.generative[category][self.gate[f]]) == 0:
+                        fixed_value = self.defining_values[category][f]
+                        if isinstance(fixed_value, str):
+                            fixed_value = None if fixed_value == "NaN" else float(fixed_value)
+                        if fixed_value is None or (
+                            isinstance(fixed_value, float) and math.isnan(fixed_value)
+                        ):
+                            # the raw bit is defining 1 and the part varies, so the gated
+                            # value is open and no table writes the bit (stage d10a): it is
+                            # read from the instances below that have the part, whose gated
+                            # value is the raw bit, leaving out those under a category that
+                            # draws the bit again; without such an instance the bit stays open
+                            bit = self._raw_bit_from_instances(category, f)
+                            if bit is None:
+                                continue
+                            fixed_value = bit
+                        value = int(fixed_value)
+                held[f] = value
         filters: list[tuple[str, int]] = []
+        count_filters: list[tuple[str, int, int]] = []
         for literal in term["restriction"]:
+            counted = _count_filters(literal)
+            if counted is not None:
+                # a counted part noun (stage d10): "the count with the part is at least k" is
+                # a filter on the settings, with its part's cone enumerated
+                count_filters += counted
+                continue
             value = int(not literal.startswith("not "))
             name = literal.removeprefix("not ")
             if name.startswith(("SCALARDIM.", "PLACESCALARDIM.")):
                 continue  # a pole fixes no binary feature
-            if name in self.free:
+            if name in self.free and name not in self.gate:
                 if held.get(name, value) != value:
                     return None
                 held[name] = value
             else:
+                # a determined feature, or (stage d10) a free part property, whose value is its
+                # bit gated by its part: a filter, read by _value
                 filters.append((name, value))
         free: set[str] = set()
         thresholds: set[tuple[str, float]] = set()
         counts: set[tuple[str, int]] = set()
-        for name in [feature] + [f for f, _ in filters]:
+        for name in ([feature] if feature is not None else []) + [f for f, _ in filters]:
             self._cone(name, free, thresholds, counts)
+        for count, threshold, _ in count_filters:
+            counts.add((count, threshold))
+            self._cone(self.count_part[count], free, thresholds, counts)
         open_features = sorted(free - set(held))
         scalars_fixed = (
             category not in GENERIC_NOUNS
@@ -678,9 +807,58 @@ class Oracle:
                     for rank, threshold in enumerate(sorted(count_groups[count])):
                         literals[(count, threshold)] = int(rank < position)
                 memo = dict(setting)
-                if all(self._value(f, memo, literals) == v for f, v in filters):
-                    seen.add(self._value(feature, memo, literals))
-        return seen.pop() if len(seen) == 1 else None
+                if all(self._value(f, memo, literals) == v for f, v in filters) and all(
+                    (literals[(c, k)] & self._value(self.count_part[c], memo, literals)) == v
+                    for c, k, v in count_filters
+                ):
+                    seen.add(self._value(feature, memo, literals) if feature is not None else 1)
+        return seen
+
+    def fixed_count(self, term: dict[str, Any], count: str, number: int) -> int | None:
+        """Whether every possible member of a category term has exactly ``number`` parts of the
+        kind a count counts (stage d10): 0 when the part is fixed absent or no possible count is
+        the number, 1 when the part is fixed present and every possible count is the number,
+        None otherwise. The possible counts are the category's typical count and, at a positive
+        exception rate, one fewer (at least one), narrowed by the term's own literals on the
+        count; the generic noun has no typical count."""
+        part = self.count_part[count]
+        own = [
+            (threshold, value)
+            for literal in term["restriction"]
+            for c, threshold, value in (_count_filters(literal) or ())
+            if c == count
+        ]
+        if any(value for _, value in own):
+            has: int | None = 1
+        else:
+            others = {
+                **term,
+                "restriction": [
+                    literal
+                    for literal in term["restriction"]
+                    if not any(c == count for c, _, _ in (_count_filters(literal) or ()))
+                ],
+            }
+            has = self.fixed(others, part)
+        if has is None:
+            return None
+        if has == 0:
+            return 0
+        typical_counts = self.typical.get(term["category"])
+        if typical_counts is None or not self.typical_binding(term["category"], count):
+            return None
+        typical = typical_counts[count]
+        lowest = max(typical - 1, 1) if self.count_exception_rate > 0 else typical
+        possible = {typical, lowest}
+        for threshold, value in own:
+            possible = {n for n in possible if (n >= threshold) == bool(value)}
+        if not possible:
+            return None
+        if all(n == number for n in possible):
+            return 1
+        if all(n != number for n in possible):
+            return 0
+        return None
 
     # Requirements ----------------------------------------------------------------------------
 
@@ -1784,7 +1962,12 @@ class Oracle:
             else:
                 column = self.place_column(predicate["label"])
             return int(column[members].sum()), int(members.sum())
-        return int(self.column[predicate["label"]][members].sum()), int(members.sum())
+        if kind == COUNT:
+            # a count fact (stage d10a): the members with exactly the number of parts
+            number = int(predicate["count"]["number"])
+            column = self.column[predicate["label"]][members] == number
+            return int(column.sum()), int(members.sum())
+        return int(self.gated_column(predicate["label"])[members].sum()), int(members.sum())
 
     def _sorts_agree(self, form: dict[str, Any]) -> bool:
         """Whether a class-level form says a predicate of the kind of thing its subject is
@@ -1869,18 +2052,60 @@ class Oracle:
         subject, predicate = form["subject"], form["predicate"]
         quantifier, polarity, kind = form["quantifier"], form["polarity"], predicate["kind"]
         category = subject["category"]
+        if not self._restriction_valid(subject):
+            return None
         if quantifier not in (NEC_ALL, ALL, MOST, SOME, NO, NEC_NO):
             return None
         if quantifier in (NEC_ALL, ALL, NO, NEC_NO) and not polarity:
             return None
+        if not self._restriction_valid(subject):
+            return None
         if quantifier in (NEC_ALL, NEC_NO):
-            if kind not in ("property", "part", "event_type1", "member") or subject.get("clauses"):
+            if kind not in (
+                "property",
+                "part",
+                "event_type1",
+                "member",
+                PART_PROPERTY,
+                COUNT,
+            ) or subject.get("clauses"):
                 return None
         if category != THING and not self._sorts_agree(form):
             return None
         members = self.subject_set(subject, form.get("z"))
         if not members.any():
             return None
+        if kind in (PART_PROPERTY, COUNT):
+            # a part property or a count (stage d10) presupposes the part: fixed present for
+            # the term, or present in every member of a term with a relative clause; a count
+            # is stated positively
+            label = predicate["label"]
+            part = self.gate[label] if kind == PART_PROPERTY else self.count_part[label]
+            if self.is_place_category(category):
+                return None
+            if subject.get("clauses"):
+                if not self.column[part][members].all():
+                    return None
+            elif self.fixed(subject, part) != 1:
+                return None
+            if kind == COUNT and not polarity:
+                return None
+            if kind == COUNT:
+                number = int(predicate["count"]["number"])
+                column = (self.column[label][members] == number).astype(int)
+                count, total = int(column.sum()), int(members.sum())
+                asserted = count
+                if quantifier == NEC_ALL:
+                    return self.fixed_count(subject, label, number) == 1
+                if quantifier == NEC_NO:
+                    return self.fixed_count(subject, label, number) == 0
+                if quantifier == ALL:
+                    return count == total
+                if quantifier == NO:
+                    return count == 0
+                if quantifier == MOST:
+                    return asserted > total / 2
+                return asserted > 0
         if kind == "member":
             other = predicate["label"]
             if quantifier in (MOST, SOME) or category in (THING, other):
@@ -1982,6 +2207,20 @@ class Oracle:
         path = self.path[subject]
         if kind in ("property", "part", "event_type1", "patient_capacity"):
             value = self.column[predicate["label"]][row] == 1
+        elif kind == PART_PROPERTY:
+            # a part property (stage d10) presupposes the part
+            label = predicate["label"]
+            if self.column[self.gate[label]][row] != 1:
+                return None
+            value = self.gated_column(label)[row] == 1
+        elif kind == COUNT:
+            # a count (stage d10): the exact number, said positively of an entity with the part
+            if not form["polarity"]:
+                return None
+            number = int(self.column[predicate["label"]][row])
+            if number == 0:
+                return None
+            value = number == int(predicate["count"]["number"])
         elif kind == "member":
             value = predicate["label"] in path
         elif kind == "comparison":
@@ -2006,3 +2245,18 @@ class Oracle:
                 return None
             value = self.matrix(predicate["label"])[row, self.row[patient]]
         return bool(value) == form["polarity"]
+
+
+def _count_filters(literal: str) -> list[tuple[str, int, int]] | None:
+    """A counted literal of a restriction as filters on "the count is at least k" (stage d10):
+    ``COUNT.PART.3 == 2`` is at least 2 and not at least 3, ``>= 2`` at least 2, ``<= 1`` not at
+    least 2; None for a feature literal."""
+    match = _COUNTED_LITERAL.match(literal)
+    if match is None:
+        return None
+    count, symbol, number = match.group(1), match.group(2), int(match.group(3))
+    if symbol == "==":
+        return [(count, number, 1), (count, number + 1, 0)]
+    if symbol == ">=":
+        return [(count, number, 1)]
+    return [(count, number + 1, 0)]
