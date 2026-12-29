@@ -151,6 +151,7 @@ from semantic_world.corpus.propositions import (
     MEMBER,
     MOST,
     PAIR_STATE,
+    PART_PROPERTY_KIND,
     PLACE_EVENT,
     PLACE_RELATION,
     PROGRESSIVE,
@@ -161,6 +162,7 @@ from semantic_world.corpus.propositions import (
     VERB,
     CategoryTerm,
     EventTerm,
+    Literal,
     Predicate,
     Proposition,
     Truth,
@@ -175,7 +177,7 @@ from semantic_world.corpus.readings import COUNT_READINGS, LEVEL_READINGS, readi
 from semantic_world.corpus.realize import Realizer, Sentence, as_json
 from semantic_world.corpus.renderings import propositional
 from semantic_world.corpus.streams import Streams
-from semantic_world.corpus.world import World, load_world
+from semantic_world.corpus.world import World, is_part_property, load_world, part_and_property
 from semantic_world.world.carry import CARRIED_CAUSE
 from semantic_world.world.computed import PARTNERS_RELATED
 from semantic_world.world.dynamics import LINK_ORIGIN, SCOPE_ORIGIN
@@ -412,7 +414,10 @@ class Aspects:
 
 def content_words(plan: SentencePlan) -> int:
     """The nouns, adjectives, and verbs of a sentence plan: what ``mention.max_content_words``
-    limits. Function words are not counted, so the count does not depend on the grammar."""
+    limits. Function words are not counted, so the count does not depend on the grammar. A
+    part property (stage d10a) is two content words, its adjective and its part noun, as a
+    modifier ("with long wings") and as a predicate ("has long wings"); a count is one, the part
+    noun, since the number and count words are function words."""
 
     def phrase(noun_phrase: NounPhrase | None) -> int:
         if noun_phrase is None:
@@ -420,13 +425,14 @@ def content_words(plan: SentencePlan) -> int:
         # a pronoun, "it" or the bound pronoun "them" (stage c5a), is a function word
         pronoun = noun_phrase.pronoun or noun_phrase.bound_pronoun
         count = (0 if pronoun else 1) + len(noun_phrase.restriction)
+        count += sum(is_part_property(literal.feature) for literal in noun_phrase.restriction)
         if noun_phrase.clause is not None:
             count += phrase(noun_phrase.clause.agent)
             count += sum(predication(p) for p in noun_phrase.clause.predications)
         return count
 
     def predication(part: Predication) -> int:
-        return 1 + phrase(part.object)
+        return 1 + (part.kind == PART_PROPERTY_KIND) + phrase(part.object)
 
     return phrase(plan.subject) + predication(plan.predication)
 
@@ -555,6 +561,9 @@ class Planner:
             + facts.place_features[HAS]
             + facts.place_verbs
             + facts.pair_prepositions
+            # stage d10 (WM.91): the shared part properties, "long", whose documents say which
+            # categories have which kinds of part with the property
+            + (facts.part_adjectives if config.propositions.part_class_facts else ())
         )
         self._available: dict[str, dict[str, tuple[tuple, ...]]] = {}
         self._tense = config.propositions.event_tense
@@ -914,6 +923,7 @@ class Planner:
             for predicate in self.facts.class_predicates(term.category, patients=())
             if predicate.kind != MEMBER
             and not (predicate.kind == COMPARISON and (term.restriction or term.clauses))
+            and not self.facts.restates_part(term, predicate)
         ]
 
     def _membership_candidates(
@@ -1224,6 +1234,9 @@ class Planner:
         is_pair = topic in facts.pair_prepositions
         is_place_verb = topic in facts.place_verbs
         place_kind = next((k for k in (IS, HAS) if topic in facts.place_features[k]), None)
+        # stage d10: a shared part property, with the gated features that carry it
+        is_part_adjective = topic in facts.part_adjectives
+        gated = [f for f in facts.part_properties if part_and_property(f)[1] == topic]
         rules: list[Proposition] = []
         causal: list[Proposition] = []
         profiles: list[Proposition] = []
@@ -1239,6 +1252,10 @@ class Planner:
             causal = list(facts.causal_statements(pair_fluent=topic))
         elif is_fluent:
             causal = list(facts.causal_statements(fluent=topic))
+        elif is_part_adjective:
+            # a document about a shared part property (stage d10, WM.91): the rule statements
+            # that read a part property with it, "things with long wings can fly"
+            rules = list(dict.fromkeys(r for f in gated for r in facts.rule_statements_reading(f)))
         elif not (is_verb or is_place_verb or place_kind):
             topic_kind = next(k for k in (IS, HAS, CAN) if topic in facts.features[k])
             rules = list(
@@ -1275,6 +1292,19 @@ class Planner:
             candidates = [
                 (CategoryTerm(c), Predicate(place_kind, topic)) for c in facts.place_categories
             ]
+        elif is_part_adjective:
+            # which categories have which kinds of part with the property (stage d10): "birds
+            # have long wings", "dogs do not have long legs"; where the fixed test does not fix
+            # the part present for the category, the subject is the members with the part,
+            # "dogs with tails have long tails"
+            candidates = []
+            for c in categories:
+                for f in gated:
+                    part = part_and_property(f)[0]
+                    term = CategoryTerm(c)
+                    if not facts.truth.part_present(term, part):
+                        term = CategoryTerm(c, (Literal(part),))
+                    candidates.append((term, Predicate(PART_PROPERTY_KIND, f)))
         else:
             candidates = [(CategoryTerm(c), Predicate(topic_kind, topic)) for c in categories]
         rule_rate = self.config.propositions.rule_statement_rate
@@ -1333,7 +1363,10 @@ class Planner:
     # Facts for the test sets -----------------------------------------------------------------
 
     def draw_class_fact(
-        self, rng: np.random.Generator, kinds: Sequence[str] = CONTENT_KINDS
+        self,
+        rng: np.random.Generator,
+        kinds: Sequence[str] = CONTENT_KINDS,
+        predicate_kinds: Sequence[str] | None = None,
     ) -> tuple[Proposition, bool] | None:
         """One true class-level proposition, drawn the way an encyclopedic document draws a
         sentence, for the test sets, with whether it is said with a bare plural. The topic is a
@@ -1377,7 +1410,11 @@ class Planner:
                     return None
                 category = children[int(rng.integers(len(children)))]
             term = self._restricted(rng, CategoryTerm(category))
-            candidates = [(term, p) for p in self._feature_predicates(term)]
+            candidates = [
+                (term, p)
+                for p in self._feature_predicates(term)
+                if predicate_kinds is None or p.kind in predicate_kinds
+            ]
             fact = self._first_fact(rng, candidates, negative, stated)
         return None if fact is None else (fact, self._bare(rng, fact))
 
@@ -2292,7 +2329,7 @@ class Planner:
                 instance,
                 noun=predicate.comparison,
                 exclude=predicate.label if predicate.kind == MEMBER else None,
-                avoid=(predicate.label,),
+                avoid=self.facts.avoided_features(predicate),
             )
             if with_clauses:
                 subject = self.clauses.extend(rng, subject, context)
@@ -2302,7 +2339,14 @@ class Planner:
                 if with_clauses:
                     target = self.clauses.extend(rng, target, context)
             plan = SentencePlan(
-                subject, Predication(predicate.kind, predicate.label, fact.polarity, target)
+                subject,
+                Predication(
+                    predicate.kind,
+                    predicate.label,
+                    fact.polarity,
+                    target,
+                    count=predicate.count,  # a count's number (stage d10)
+                ),
             )
             if self._within_limit(plan):
                 break

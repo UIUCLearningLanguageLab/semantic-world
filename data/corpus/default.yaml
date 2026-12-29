@@ -54,6 +54,9 @@ propositions:
   ending_statements: true        # causal statements of the automatic ending of a move's scoped pairs ("things that go to places become near no things"; stage d9b, WM.82); false: none
   link_statements: true          # the link statements in the documents about pair fluents ("things that hold things are near them"; stage d9b, WM.82); false: none
   adjacency_facts: true          # the category facts about adjacency in the documents about categories of places ("most deserts are next to meadows"; stage d9b, WM.83); false: none
+  part_descriptions: true        # a participant described by a part property or a count of its own ("the owl had long wings", "the dog had three legs"; stage d10a, WM.86); false: none
+  part_class_facts: true         # the category facts about parts ("birds have long wings", "dogs have four legs"), and the shared part properties as topics of feature documents (stage d10a, WM.89, WM.91); false: none
+  part_rule_statements: true     # the rule statements that read a part property or a count threshold ("things with long wings can fly", "things with at least two wings can fly"; stage d10a, WM.90); false: skipped with the reason "parts"
   restriction_rate: 0.1          # the probability that a class-level subject takes a restriction ("red penguins")
   events: {tense: past}          # the tense of every event (past or present)
 
@@ -92,6 +95,7 @@ mention:
   modifier_rate: 0.3
   max_adjectives: 3
   max_with_phrases: 2
+  part_modifiers: true           # a part property or a count among the attributes that tell a referent apart ("the owl with red wings", "the dog with three legs"; stage d10a, WM.88); false: the attributes of before
   max_content_words: 20          # nouns, adjectives, and verbs in one sentence
   relative_clauses: {rate: 0.1, max_depth: 1, object_share: 0.3}
 
@@ -115,5 +119,5 @@ renderings:
 
 test_sets:
   size: 500                      # true items per set; each gets one matched false item
-  changes: [predicate, subject, quantifier, polarity, event, role, condition, object, form, frame, number, paraphrase, paraphrase_unseen]   # polarity and event apply to the causal sets, condition to the conditional effect statements, object (stage c4c, WM.56) to the pair, location, SAME, and computed items of the state sets and to the event items of place event types, form (stage c5b) to the profile sets, frame (stage d8b, WM.80) to the pair states on a pair fluent with a backward word, number (stage d8b, WM.90) to the one-partner profile statements, and paraphrase (stage d9a, WM.189) to the pair states a document stated on a pair fluent with a backward word, restated in the other frame, and paraphrase_unseen (the stage d9a follow-up, WM.192) to the pair states on a pair fluent with a backward word that hold at the scene's final time point and that the document did not state, said in the backward frame
+  changes: [predicate, subject, quantifier, polarity, event, role, condition, object, form, frame, number, paraphrase, paraphrase_unseen, part_property, part_kind]   # polarity and event apply to the causal sets, condition to the conditional effect statements, object (stage c4c, WM.56) to the pair, location, SAME, and computed items of the state sets and to the event items of place event types, form (stage c5b) to the profile sets, frame (stage d8b, WM.80) to the pair states on a pair fluent with a backward word, number (stage d8b, WM.90) to the one-partner profile statements, and paraphrase (stage d9a, WM.189) to the pair states a document stated on a pair fluent with a backward word, restated in the other frame, and paraphrase_unseen (the stage d9a follow-up, WM.192) to the pair states on a pair fluent with a backward word that hold at the scene's final time point and that the document did not state, said in the backward frame, and part_property and part_kind (stage d10, WM.91) to the class and instance items about a part property or a count, the property of the part swapped and the kind of part swapped
   seen: {descriptions: true}     # whether a description counts as stated, for the seen mark

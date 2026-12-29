@@ -179,6 +179,10 @@ from semantic_world.corpus.world import (
     SOMEPLACE,
     THING,
     World,
+    count_key,
+    is_part_property,
+    part_and_property,
+    part_of_count,
 )
 from semantic_world.taxonomy.rules import CONE_ENUMERATION_LIMIT
 from semantic_world.world.computed import (
@@ -319,6 +323,20 @@ that are near things"), and the predicate the second symbol's preposition with t
 an inclusion or a scope is positive ("are at the same place as them", ``NEC(ALL(PAIRFL.2(VAR.1,
 VAR.2), SAME.PAIRFL.5(VAR.1, VAR.2)))``), and an exclusion negative ("do not chase them", with
 ``NOT`` in the scope)."""
+PART_PROPERTY_KIND = "part_property"
+"""The kind of a part property predicate (stage d10, ``WORLD_PHASE_D.md``, "Instance level" and
+"Class level", WM.91): a gated feature of the whole, ``PART.5.PARTPROPERTY.2``, "has `PART.5`,
+and the part has `PARTPROPERTY.2`", said with the part noun and the shared adjective, "the owl
+had long wings", "birds have long wings" (``NEC(ALL(CATEGORY.3(VAR.1), PART.5.PARTPROPERTY.2(
+VAR.1)))``). It presupposes the part: no sentence states a part property of a missing part, so
+an instance-level one is about an entity with the part, and a class-level one about a category
+term whose part is fixed present. The key is the world's symbol kind."""
+COUNT_KIND = "count"
+"""The kind of a count predicate (stage d10, WM.89 and WM.90): how many parts of a rich kind an
+entity has, ``COUNT.PART.3`` with a ``count`` of the operator ``exact``, "the dog had three legs",
+"dogs have four legs" (``NEC(ALL(CATEGORY.2(VAR.1), EXACTLY(4, PART.3, VAR.1)))``), ``nec_all``
+when the category's typical count and the exception's count agree, else by the proportion. A
+count is stated positively, of an entity with the part. The key is the world's symbol kind."""
 SYMMETRIC = "symmetric"
 ASYMMETRIC = "asymmetric"
 PROFILE_FORMS = (SYMMETRIC, ASYMMETRIC)
@@ -352,7 +370,11 @@ which no pair can ever hold: the special cases of Jon's rulings 2 of WM.75 and 3
 VACUOUS_EVENT_TYPE = "never_performable"
 """An ``able_now`` negative, or a causal statement, about an event type that no binding can
 ever perform."""
-VACUOUS_KINDS = (VACUOUS_FIXED_FLUENT, VACUOUS_PAIR, VACUOUS_EVENT_TYPE)
+VACUOUS_COUNT = "count_unmet"
+"""A count predicate (stage d10, the third case of WM.92) whose number no entity of the world
+has of the kind of part: "owls have three wings" is false of every entity, and its negative true
+of every one, by the world's counts alone."""
+VACUOUS_KINDS = (VACUOUS_FIXED_FLUENT, VACUOUS_PAIR, VACUOUS_EVENT_TYPE, VACUOUS_COUNT)
 VACUOUS_INDIVIDUAL_KINDS = (VACUOUS_FIXED_FLUENT, VACUOUS_PAIR, VACUOUS_EVENT_TYPE)
 """The kinds the rule by individual can find (Jon's rulings WM.183, stage d8b, and WM.187, its
 follow-up: an ``able_now`` negative about an individual that can never perform the event
@@ -389,7 +411,11 @@ KINDS = (
     COMPUTED_STATE,
     PLACE_RELATION,
     LINK,
+    PART_PROPERTY_KIND,
+    COUNT_KIND,
 )
+PART_KINDS = (PART_PROPERTY_KIND, COUNT_KIND)
+"""The kinds of the predicates about parts (stage d10): a part property and a count."""
 PREPOSITIONAL_STATE_KINDS = (PAIR_STATE, COMPUTED_STATE)
 BLOCKING_REASONS = ("adjacency", "carrier", "move", "profile", "pair", "fluent")
 """What can block a move (stage d9a, :meth:`Truth.blocking_reasons`), by the origin of the
@@ -403,8 +429,10 @@ computed state, which the planner, the test sets, and the grammar treat alike.""
 FEATURE_KINDS = (IS, HAS, CAN)
 """The kinds whose predicate is a feature of the world's feature table: a PROPERTY feature, a
 PART feature, or a one-place event type (the capacity to be its agent)."""
-NEC_KINDS = FEATURE_KINDS + (MEMBER,)
-"""The kinds that the ``nec`` quantifiers apply to."""
+NEC_KINDS = FEATURE_KINDS + (MEMBER,) + PART_KINDS
+"""The kinds that the ``nec`` quantifiers apply to: the features, membership, and (stage d10)
+the part properties and the counts, judged by the fixed test."""
+
 
 PAST = "past"
 PRESENT = "present"
@@ -746,6 +774,9 @@ class CategoryTerm:
                 # a counted part noun (stage d8b): the part's noun and the count's words
                 labels.append(literal.part)
                 labels += count_word_concepts(literal.count)
+            elif is_part_property(literal.feature):
+                # a part noun with the shared adjective (stage d10), "with long wings"
+                labels += part_and_property(literal.feature)
             else:
                 labels.append(literal.feature)
         for clause in self.clauses:
@@ -1249,6 +1280,14 @@ class Proposition:
             else:
                 labels.append(THING)
             assert predicate.count is not None
+            labels += count_word_concepts(predicate.count)
+        elif predicate.kind == PART_PROPERTY_KIND:
+            # the part noun and the shared adjective (stage d10): "had long wings"
+            labels += part_and_property(predicate.label)
+        elif predicate.kind == COUNT_KIND:
+            # the part noun and the number's words (stage d10): "had three legs"
+            assert predicate.count is not None
+            labels.append(part_of_count(predicate.label))
             labels += count_word_concepts(predicate.count)
         else:
             labels.append(predicate.label)
@@ -1791,20 +1830,38 @@ class Truth:
     # The fixed test --------------------------------------------------------------------------
 
     def fixed(self, term: CategoryTerm, feature: str) -> tuple[int | None, str]:
-        """Whether a PROPERTY feature, a PART feature, or a one-place capacity is fixed for a
-        category term, and by which test: ``(1, test)`` or ``(0, test)`` when every possible
-        member has that value, and ``(None, test)`` otherwise. A scalar pole in the restriction
-        holds nothing, because no rule reads a pole."""
+        """Whether a PROPERTY feature, a PART feature, a one-place capacity, or (stage d10) a
+        part property feature is fixed for a category term, and by which test: ``(1, test)`` or
+        ``(0, test)`` when every possible member has that value, and ``(None, test)``
+        otherwise. A scalar pole in the restriction holds nothing, because no rule reads a
+        pole."""
         key = (term.plain, feature)
         if key not in self._fixed:
-            restriction = tuple(
-                (literal.feature, literal.positive)
-                for literal in term.restriction
-                if not literal.pole
-            )
             test = self.world.place_fixed if self.is_place_term(term) else self.world.fixed
-            self._fixed[key] = test(term.category, restriction, feature, self.cone_limit)
+            self._fixed[key] = test(
+                term.category, _restriction_keys(term), feature, self.cone_limit
+            )
         return self._fixed[key]
+
+    def fixed_count(self, term: CategoryTerm, label: str, number: int) -> tuple[int | None, str]:
+        """Whether every possible member of a category term has exactly ``number`` parts of a
+        rich kind (stage d10): the taxonomy's rule for counts (``World.fixed_count``)."""
+        key = (term.plain, label, number)
+        if key not in self._fixed:
+            self._fixed[key] = self.world.fixed_count(
+                term.category, _restriction_keys(term), label, number, self.cone_limit
+            )
+        return self._fixed[key]
+
+    def part_present(self, term: CategoryTerm, part: str) -> bool:
+        """Whether a part is present in every possible member of a category term (stage d10):
+        the presupposition of a class-level part property or count predicate. Fixed present by
+        the fixed test for a term without relative clauses; with one, present in every member
+        of the subject set."""
+        if term.clauses:
+            members = self.members(term)
+            return bool(self.world.column(part)[members].all())
+        return self.fixed(term, part)[0] == 1
 
     # Evaluation ------------------------------------------------------------------------------
 
@@ -1905,11 +1962,23 @@ class Truth:
             ):
                 return VACUOUS_EVENT_TYPE
             return None
+        if predicate.kind == COUNT_KIND and predicate.count is not None:
+            # a count that no entity has of the kind of part (stage d10, the third case of
+            # WM.92): false of every entity, by the world's counts alone
+            counts = self.world.count_column(predicate.label)
+            if not bool((counts == predicate.count.number).any()):
+                return VACUOUS_COUNT
+            return None
         if predicate.kind in PREPOSITIONAL_STATE_KINDS:
             # a pair state, or (stage d9a) a computed state, about a fact that can never hold
             label = predicate.label
             if label in reachability and not reachability.can_true(label):
                 return VACUOUS_PAIR
+            return None
+        if predicate.kind == COUNT_KIND and predicate.count is not None:
+            counts = self.world.count_column(predicate.label)
+            if not bool((counts == predicate.count.number).any()):
+                return VACUOUS_COUNT
             return None
         if predicate.kind == STATE_KIND and not predicate.numeric and level in (STATE, CHANGE):
             label = predicate.label
@@ -2064,6 +2133,16 @@ class Truth:
                     return f"unknown scalar pole {literal.feature!r}"
                 if not literal.positive:
                     return "a scalar pole in a restriction is never negated"
+            elif literal.count is not None:
+                # a counted part noun (stage d8b, stated since stage d10): the count of a rich
+                # kind of part, with a counting determiner
+                if not world.is_count(literal.feature):
+                    return f"{literal.feature!r} is not a count of a kind of part"
+            elif world.is_part_property(literal.feature):
+                # a part noun with an adjective (stage d10): a positive literal, "with long
+                # wings"; "without long wings" would presuppose the wings
+                if not literal.positive:
+                    return "a part property in a restriction is never negated"
             elif world.feature_kind.get(literal.feature) not in (IS, HAS):
                 return f"{literal.feature!r} is not a PROPERTY or PART feature"
         for clause in term.clauses:
@@ -2095,6 +2174,17 @@ class Truth:
     def _predicate_problem(self, predicate: Predicate) -> str:
         world = self.world
         kind, label = predicate.kind, predicate.label
+        if kind == PART_PROPERTY_KIND:
+            if not world.is_part_property(label):
+                return f"{label!r} is not a part property feature"
+            return ""
+        if kind == COUNT_KIND:
+            # a count predicate (stage d10): the exact count, one or more
+            if not world.is_count(label):
+                return f"{label!r} is not a count of a kind of part"
+            if predicate.count is None or predicate.count.operator != EXACT:
+                return "a count predicate says the exact number of parts"
+            return ""
         if kind in FEATURE_KINDS:
             # a place property or part (stage c4c) is a feature of a place
             kind_of = world.feature_kind.get(label) or world.place_feature_kind.get(label)
@@ -2341,6 +2431,21 @@ class Truth:
                     f"{quantifier} needs a fixed test, and a subject with a relative clause has "
                     f"none: it takes the extensional quantifiers"
                 )
+        if kind in PART_KINDS:
+            # a part property or a count (stage d10) presupposes the part: the subject's part
+            # is fixed present, so that no sentence states a part property of a missing part
+            part = (
+                part_and_property(predicate.label)[0]
+                if kind == PART_PROPERTY_KIND
+                else part_of_count(predicate.label)
+            )
+            if not self.part_present(subject, part):
+                return _invalid(
+                    f"{predicate.label} presupposes {part}, which is not fixed present for "
+                    f"{subject}"
+                )
+            if kind == COUNT_KIND and not polarity:
+                return _invalid("a count is stated positively: the number the members have")
         members = self.members(subject)
         if len(members) == 0:
             return _invalid("the subject set is empty")
@@ -2397,13 +2502,24 @@ class Truth:
                 column = self.world.place_capacity(predicate.label)[members]
             elif kind == PROJECTION:
                 column = self.projection(predicate.label)[members]
+            elif kind == COUNT_KIND:
+                # the members with exactly the number of parts (stage d10)
+                assert predicate.count is not None
+                counts = self.world.count_column(predicate.label)[members]
+                column = (counts == predicate.count.number).astype(np.int64)
             elif place:
                 column = self.world.place_column(predicate.label)[members]
             else:
                 column = self.world.column(predicate.label)[members]
             count, total = int(column.sum()), len(members)
             grounding = {"proportion": _number(count / total), "instances": total}
-            if kind in FEATURE_KINDS and not subject.clauses:
+            if kind == COUNT_KIND and not subject.clauses:
+                assert predicate.count is not None
+                fixed_value, fixed_test = self.fixed_count(
+                    subject, predicate.label, predicate.count.number
+                )
+                grounding["fixed"] = fixed_value is not None
+            elif kind in (*FEATURE_KINDS, PART_PROPERTY_KIND) and not subject.clauses:
                 fixed_value, fixed_test = self.fixed(subject, predicate.label)
                 grounding["fixed"] = fixed_value is not None
             grounding["test"] = OBSERVED
@@ -2425,7 +2541,7 @@ class Truth:
             # the implicature: "some" is left out when the language's "all" (or "no") is true
             universal = self.universal(not polarity)
             if universal in NEC_QUANTIFIERS:
-                universal_true = kind in FEATURE_KINDS and fixed_value == (1 if polarity else 0)
+                universal_true = kind in NEC_KINDS and fixed_value == (1 if polarity else 0)
             else:
                 universal_true = asserted == total
             felicitous = not universal_true
@@ -2553,6 +2669,25 @@ class Truth:
         if kind in FEATURE_KINDS:
             value = bool(world.column(label)[index])
             grounding = {"value": int(value), "test": VALUE}
+        elif kind == PART_PROPERTY_KIND:
+            # a part property (stage d10) presupposes the part: no sentence states a part
+            # property of a missing part
+            part = part_and_property(label)[0]
+            if not world.column(part)[index]:
+                return _invalid(f"{subject} has no {part}: {label} presupposes it")
+            value = bool(world.column(label)[index])
+            grounding = {"value": int(value), "test": VALUE}
+        elif kind == COUNT_KIND:
+            # a count (stage d10): the exact number of parts, stated positively of an entity
+            # with the part
+            if not proposition.polarity:
+                return _invalid("a count is stated positively: the number the entity has")
+            assert predicate.count is not None
+            number = int(world.count_column(label)[index])
+            if number == 0:
+                return _invalid(f"{subject} has no {part_of_count(label)}: a count presupposes it")
+            value = number == predicate.count.number
+            grounding = {"value": number, "test": VALUE}
         elif kind == PROJECTION:
             value = bool(self.projection(label)[index])
             grounding = {"value": int(value), "test": VALUE}
@@ -4079,6 +4214,26 @@ class Truth:
         return Evaluation(True, true, true, grounding)
 
 
+def _restriction_keys(term: CategoryTerm) -> tuple[tuple[str, bool], ...]:
+    """A term's restriction as the fixed test reads it: the feature literals as ``(label,
+    value)``, a counted part noun (stage d10) as count threshold keys (``COUNT.PART.3>=2``,
+    :func:`count_key`): "exactly k" as at least k and not at least k + 1, "at least k" as at
+    least k, "at most k" as not at least k + 1; a scalar pole holds nothing."""
+    keys: list[tuple[str, bool]] = []
+    for literal in term.restriction:
+        if literal.pole:
+            continue
+        if literal.count is None:
+            keys.append((literal.feature, literal.positive))
+            continue
+        count = literal.count
+        if count.operator in (EXACT, AT_LEAST):
+            keys.append((count_key(literal.feature, count.number), True))
+        if count.operator in (EXACT, AT_MOST):
+            keys.append((count_key(literal.feature, count.number + 1), False))
+    return tuple(keys)
+
+
 __all__ = [
     "ABLE_NOW",
     "ABOVE",
@@ -4095,6 +4250,10 @@ __all__ = [
     "COMPARISON",
     "COMPARISON_KINDS",
     "COUNTERPART",
+    "COUNT_KIND",
+    "PART_KINDS",
+    "PART_PROPERTY_KIND",
+    "VACUOUS_COUNT",
     "DECREASE",
     "DEFINITION",
     "DIRECTIONS",

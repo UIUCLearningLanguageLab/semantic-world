@@ -18,8 +18,10 @@ from semantic_world.common.boolean import TruthTable, minimal_dnf
 from semantic_world.corpus import Streams
 from semantic_world.corpus.facts import (
     SKIP_MAX_LITERALS,
+    SKIP_NEGATIVE_PART_PROPERTY,
     SKIP_NO_INSTANCE,
     SKIP_NO_WORD,
+    SKIP_PARTS,
     SKIP_REASONS,
     SKIP_THRESHOLD,
     SKIP_UNCONFIRMED,
@@ -27,9 +29,12 @@ from semantic_world.corpus.facts import (
 from semantic_world.corpus.lexicon import THING
 from semantic_world.corpus.propositions import (
     ALL,
+    AT_LEAST,
+    AT_MOST,
     CAN,
     CLASS,
     COMPARISON,
+    COUNT_KIND,
     EXACT,
     HAS,
     INSTANCE,
@@ -39,11 +44,13 @@ from semantic_world.corpus.propositions import (
     NEC_ALL,
     NEC_NO,
     NO,
+    PART_PROPERTY_KIND,
     PROJECTION,
     SOME,
     VERB,
     CategoryTerm,
     Clause,
+    Count,
     Literal,
     Predicate,
     Proposition,
@@ -53,6 +60,16 @@ from semantic_world.corpus.world import SOMEPLACE
 WORLDS = ("tiny", pytest.param("default", marks=pytest.mark.slow), "deep", "still")
 EXTENSIONAL = {"quantifiers": {"universal_words": "extensional"}}
 KIND_OF = {"PROPERTY": IS, "PART": HAS, "EVENTTYPE1": CAN}
+
+
+def count_literal(label: str, threshold: int, value: bool) -> Literal:
+    """The literal a rule statement says for a count threshold (stage d10): "at least k" when
+    the term needs it, "at most k - 1" when it needs its absence, "without the part" at 1."""
+    if value:
+        return Literal(label, True, Count(AT_LEAST, threshold))
+    if threshold > 1:
+        return Literal(label, True, Count(AT_MOST, threshold - 1))
+    return Literal(label.removeprefix("COUNT."), False)
 
 
 def one_place_requirements(folder) -> list[tuple[str, list[str], str]]:
@@ -248,6 +265,8 @@ def test_facts_come_in_the_order_of_the_predicates(cases) -> None:
         IS,
         HAS,
         CAN,
+        PART_PROPERTY_KIND,
+        COUNT_KIND,
         PROJECTION,
         COMPARISON,
         MEMBER,
@@ -258,6 +277,10 @@ def test_facts_come_in_the_order_of_the_predicates(cases) -> None:
     by_kind = Counter(p.kind for p in predicates)
     assert by_kind[IS] == len(facts.features[IS]) and by_kind[HAS] == len(facts.features[HAS])
     assert by_kind[CAN] == len(facts.features[CAN])
+    # the part predicates (stage d10): one per part property with words, and one per count
+    # with a noun and per number the language can say
+    assert by_kind[PART_PROPERTY_KIND] == len(facts.part_properties) > 0
+    assert by_kind[COUNT_KIND] == len(facts.counts) * len(facts.count_numbers) > 0
     assert by_kind[PROJECTION] == len(facts.projections) > 0
     assert by_kind[COMPARISON] == 2 * len(facts.world.scalars)
     assert by_kind[VERB] == len(facts.verbs) * len(facts.categories)
@@ -339,15 +362,22 @@ def test_instance_predicates(cases) -> None:
     # a scalar pole against every category the instance is below
     classes = {p.comparison for p in predicates if p.kind == COMPARISON}
     assert classes == {"CATEGORY.1", "CATEGORY.1.1"}
+    # the part predicates (stage d10): every part property with words, and the instance's own
+    # count of each kind of part with a noun, when the language has a word for the number
+    row = case.world.instances.index("INSTANCE.1.1.1")
+    own_counts = [int(case.world.count_column(c)[row]) for c in facts.counts]
     assert by_kind == {
         IS: len(facts.features[IS]),
         HAS: len(facts.features[HAS]),
         CAN: len(facts.features[CAN]),
+        PART_PROPERTY_KIND: len(facts.part_properties),
+        COUNT_KIND: sum(n in facts.count_numbers for n in own_counts),
         PROJECTION: len(facts.projections),
         COMPARISON: 2 * len(case.world.scalars) * 2,
         MEMBER: len(facts.categories),
         VERB: len(facts.verbs) * (case.world.count - 1),
     }
+    assert by_kind[PART_PROPERTY_KIND] > 0
     assert by_kind[PROJECTION] > 0
     assert all(p.patient != "INSTANCE.1.1.1" for p in predicates if p.kind == VERB)
     near = facts.instance_predicates(
@@ -356,8 +386,17 @@ def test_instance_predicates(cases) -> None:
     assert {p.patient for p in near if p.kind == VERB} == {"INSTANCE.1.1.2", "INSTANCE.2.1.1"}
     positive = facts.instance_facts("INSTANCE.1.1.1")
     negative = facts.instance_facts("INSTANCE.1.1.1", negative=True)
-    # each predicate is true or false of the instance, so it is asserted or denied, never both
-    assert len(positive) + len(negative) == len(predicates)
+    # each predicate is true or false of the instance, so it is asserted or denied, never both;
+    # a part property of a part the instance lacks (stage d10) is neither, and a count is never
+    # denied
+    missing = [
+        p
+        for p in predicates
+        if p.kind == PART_PROPERTY_KIND
+        and not case.world.column(p.label.split(".PARTPROPERTY.")[0])[row]
+    ]
+    assert len(positive) + len(negative) == len(predicates) - len(missing)
+    assert all(f.predicate.kind != COUNT_KIND for f in negative)
     assert not {f.predicate for f in positive} & {f.predicate for f in negative}
 
 
@@ -450,6 +489,9 @@ def test_rule_statements_are_the_terms_of_the_minimal_dnf(cases, name) -> None:
     truth = facts.truth
     expected = dict.fromkeys(SKIP_REASONS, 0)
     terms = 0
+    # the count thresholds of the terms (stage d10): rules.yaml names the count without its
+    # threshold, which the world's terms carry
+    thresholds = {(t.output, t.number): t.counts for t in case.world.rule_terms()}
     for output, inputs, bits in rules:
         if ".PARTPROPERTY." in output:
             continue  # a determined part property (stage d5): stated by no rule statement
@@ -457,17 +499,37 @@ def test_rule_statements_are_the_terms_of_the_minimal_dnf(cases, name) -> None:
         for number, term in enumerate(minimal_dnf(table), start=1):
             terms += 1
             used = [(name, bit) for name, bit in zip(inputs, term, strict=True) if bit is not None]
-            key = (output, number)
-            # a scalar threshold, a count threshold, or a part property (stage d5) in the term:
-            # an input no word states, skipped as a threshold (stage d7, nothing new is said)
+            # a term that needs a kind of part absent and a property of that part present can
+            # never fire, and World.rule_terms drops it (stage d10a)
+            absent = {name for name, bit in used if not bit}
             if any(
-                name.startswith(("SCALARDIM.", "COUNT.")) or ".PARTPROPERTY." in name
-                for name, _ in used
+                ".PARTPROPERTY." in name and bit and name.rsplit(".PARTPROPERTY", 1)[0] in absent
+                for name, bit in used
             ):
+                terms -= 1
+                continue
+            key = (output, number)
+            # a scalar threshold in the term: an input no word states, skipped as a threshold;
+            # a count threshold or a part property (stage d5) is stated since stage d10,
+            # "things with at least two wings can fly", "things with long wings can fly"
+            if any(name.startswith("SCALARDIM.") for name, _ in used):
                 expected[SKIP_THRESHOLD] += 1
+            elif any(".PARTPROPERTY." in name and not bit for name, bit in used):
+                # a part property the term needs false (stage d10): no phrase says it
+                expected[SKIP_NEGATIVE_PART_PROPERTY] += 1
             else:
-                subject = CategoryTerm(THING, tuple(Literal(name, bool(bit)) for name, bit in used))
-                if len(truth.members(subject)) == 0:
+                literals = [
+                    Literal(name, bool(bit)) for name, bit in used if not name.startswith("COUNT.")
+                ]
+                for label, threshold, value in thresholds[key]:
+                    literals.append(count_literal(label, threshold, value))
+                subject = CategoryTerm(THING, tuple(literals))
+                candidate = Proposition(
+                    CLASS, subject, Predicate(KIND_OF[output.split(".")[0]], output), True, NEC_ALL
+                )
+                if not facts.expressible(candidate):
+                    expected[SKIP_NO_WORD] += 1
+                elif len(truth.members(subject)) == 0:
                     expected[SKIP_NO_INSTANCE] += 1
                 else:
                     statement = statements.pop(key)
@@ -515,6 +577,7 @@ def test_the_rule_report_of_the_default_world(cases) -> None:
     assert places["rules"] == world.place_rule_count > 0 and places["stated"] > 0
     assert set(report["skipped"]) == set(places["skipped"]) == set(SKIP_REASONS)
     assert report["skipped"][SKIP_THRESHOLD] > 0 and report["skipped"][SKIP_NO_INSTANCE] > 0
+    assert report["skipped"][SKIP_PARTS] == 0
     for reason in (SKIP_MAX_LITERALS, SKIP_NO_WORD, SKIP_UNCONFIRMED):
         assert report["skipped"][reason] == 0 and places["skipped"][reason] == 0
 
@@ -569,10 +632,12 @@ def test_negated_property_literals_share_one_relative_clause(cases) -> None:
     assert "relative_clauses" not in facts.rule_report["skipped"]
     # only a term that reads a scalar threshold, or that no instance satisfies, stays unstated
     skipped = facts.rule_report["skipped"]
-    assert {reason for reason, count in skipped.items() if count} == {
+    assert {reason for reason, count in skipped.items() if count} <= {
         SKIP_THRESHOLD,
         SKIP_NO_INSTANCE,
+        SKIP_NEGATIVE_PART_PROPERTY,
     }
+    assert skipped[SKIP_THRESHOLD] and skipped[SKIP_NO_INSTANCE]
 
 
 @pytest.mark.slow

@@ -28,16 +28,21 @@ from semantic_world.corpus.propositions import (
     CLASS,
     COMPARATIVE,
     COMPUTED_STATE,
+    COUNT_KIND,
     EVENT,
+    EXACT,
     FEATURE_KINDS,
     INSTANCE,
     NEC_ALL,
     NEC_NO,
     PAIR_STATE,
+    PART_KINDS,
+    PART_PROPERTY_KIND,
     PLACE_EVENT,
     SIMPLE,
     STATE,
     VERB,
+    Count,
     Predicate,
     Proposition,
 )
@@ -54,6 +59,8 @@ from semantic_world.corpus.testsets import (
     LAWLIKE,
     LINK_LEVEL,
     OBJECT,
+    PART_KIND,
+    PART_PROPERTY,
     POLARITY,
     POSSIBLE,
     PREDICATE,
@@ -74,6 +81,10 @@ from semantic_world.corpus.testsets import (
     set_names,
     stated_propositions,
 )
+from semantic_world.corpus.world import is_part_property, part_and_property
+
+COUNTED_LITERAL = re.compile(r"^(COUNT\.PART\.\d+) (==|>=|<=) (\d+)$")
+"""A counted literal of a mention's restriction as a logical form writes it (stage d10a)."""
 
 WORLDS = ("tiny", pytest.param("default", marks=pytest.mark.slow), "deep", "still")
 ALL_SETS = (
@@ -84,9 +95,15 @@ ALL_SETS = (
     "class_quantifier",
     "class_quantifier_lawlike",
     "class_role",
+    "class_part_property",  # stage d10a: the part sets
+    "class_part_property_lawlike",
+    "class_part_kind",
+    "class_part_kind_lawlike",
     "instance_predicate",
     "instance_subject",
     "instance_role",
+    "instance_part_property",
+    "instance_part_kind",
     "instance_comparison_predicate",
     "instance_comparison_role",
     "event_predicate_possible",
@@ -201,6 +218,13 @@ UNFILLED_IN_DEFAULT = (
     # count that every observed pair set meets, such as exactly one partner wherever the
     # profile allows at most one: none in the shipped default run
     "profile_number_lawlike",
+    # a law-like part set (stage d10a, WM.91) needs a part fact with `nec_all` or `nec_no`,
+    # about one part fact in a hundred of the shipped default run, and the instance kind-of-part
+    # set a described participant with two rich kinds of part: rare in a run of a few hundred
+    # documents
+    "class_part_property_lawlike",
+    "class_part_kind_lawlike",
+    "instance_part_kind",
 )
 """The sets of stage c4c that the default world may not fill, and may leave empty in a run of
 a few hundred documents: a role swap of a pair between entities needs a pair fluent between
@@ -375,11 +399,17 @@ def test_a_corpus_without_narratives_has_class_level_sets_only(runs) -> None:
     # the class-level, the causal, the profile, and the link sets need no narrative; the tiny
     # world has few causal statements and one link, so some of its causal and link sets are
     # empty
+    # the class part sets (stage d10a) need a part fact stated by a document, which the tiny
+    # world's 20 documents about categories may not give, and no tiny entity has two rich kinds
+    # of part, so its kind-of-part sets are always empty
+    part_sets = tuple(name for name in ALL_SETS if "_part_" in name)
     assert all(
         (count > 0) == name.startswith("class")
         for name, count in sizes.items()
-        if name not in CAUSAL_SETS + PROFILE_SETS + LINK_SETS and not name.endswith("_lawlike")
+        if name not in CAUSAL_SETS + PROFILE_SETS + LINK_SETS + part_sets
+        and not name.endswith("_lawlike")
     ), sizes
+    assert all(sizes[name] == 0 for name in part_sets if name.startswith("instance"))
     assert any(sizes[name] > 0 for name in LINK_SETS)
     # a law-like class set needs a rule statement with a false counterpart under its change,
     # which the tiny world's few stated rule terms may not give (stage d7b: the subject change
@@ -512,7 +542,13 @@ def test_true_items_are_true_and_false_items_differ_by_one_change(cases, runs, n
             continue
         if test_set.change == PREDICATE:
             assert changed == {"predicate"}
-            assert dataclasses.replace(b.predicate, label=a.predicate.label) == a.predicate
+            if a.predicate.kind == COUNT_KIND:
+                # stage d10a: the predicate change on a count fact swaps the number
+                assert b.predicate.kind == COUNT_KIND and b.predicate.label == a.predicate.label
+                assert b.predicate.count != a.predicate.count
+                assert dataclasses.replace(b.predicate, count=a.predicate.count) == a.predicate
+            else:
+                assert dataclasses.replace(b.predicate, label=a.predicate.label) == a.predicate
         elif test_set.change == SUBJECT:
             assert changed == {"subject"}
             if test_set.level == CLASS:
@@ -542,6 +578,25 @@ def test_true_items_are_true_and_false_items_differ_by_one_change(cases, runs, n
             assert b.predicate.patient in referents
             world = corpus.planner.world
             assert world.is_place(b.predicate.patient) == world.is_place(a.predicate.patient)
+        elif test_set.change in (PART_PROPERTY, PART_KIND):
+            # stage d10a: another property of the same kind of part, or another kind of part
+            # under the same property or number
+            assert changed == {"predicate"}
+            assert a.predicate.kind == b.predicate.kind and a.predicate.kind in PART_KINDS
+            assert b.predicate.label != a.predicate.label
+            if test_set.change == PART_PROPERTY:
+                assert a.predicate.kind == PART_PROPERTY_KIND
+                assert (
+                    part_and_property(a.predicate.label)[0]
+                    == part_and_property(b.predicate.label)[0]
+                )
+            elif a.predicate.kind == COUNT_KIND:
+                assert b.predicate.count == a.predicate.count
+            else:
+                assert (
+                    part_and_property(a.predicate.label)[1]
+                    == part_and_property(b.predicate.label)[1]
+                )
         else:
             # the role, frame, and (stage d9a) paraphrase changes: the arguments exchanged
             assert changed == {"subject", "predicate"}
@@ -990,7 +1045,9 @@ def test_law_like_items_have_sets_of_their_own(cases, runs, name) -> None:
         kind = form["predicate"]["kind"]
         claimed = claimed_value(form)
         uncontradicted = False
-        if claimed is not None and kind in FEATURE_KINDS:
+        # the part property and count facts (stage d10a) are nec items too; a count is
+        # claimed positively, "exactly k"
+        if claimed is not None and kind in FEATURE_KINDS + PART_KINDS:
             count, total = oracle._counts(form)
             uncontradicted = count == (total if claimed else 0)
         assert false.meta["law_like"] is uncontradicted
@@ -999,12 +1056,17 @@ def test_law_like_items_have_sets_of_their_own(cases, runs, name) -> None:
         if uncontradicted:
             law_like_pairs += 1
             # false by the fixed test alone: nothing fixes the value that every instance has
-            assert oracle.fixed(form["subject"], form["predicate"]["label"]) != claimed
+            label = form["predicate"]["label"]
+            if kind == COUNT_KIND:
+                number = int(form["predicate"]["count"]["number"])
+                assert oracle.fixed_count(form["subject"], label, number) != claimed
+            else:
+                assert oracle.fixed(form["subject"], label) != claimed
             assert false.meta["grounding"]["test"] in ("exact", "local")
             # the extensional twin is true, by the engine and by the oracle
             twin = {**form, "quantifier": "all" if form["quantifier"] == NEC_ALL else "no"}
             assert oracle.truth(twin) is True
-        elif claimed is not None and kind in FEATURE_KINDS:
+        elif claimed is not None and kind in FEATURE_KINDS + PART_KINDS:
             decidable += 1  # some instance contradicts the item
     assert decidable > 0
     if name in ("default", "deep"):
@@ -1019,7 +1081,7 @@ def test_law_like_items_are_nec_items(runs) -> None:
     for test_set, _, false in pairs_of(corpus):
         if test_set.kind == LAWLIKE and test_set.level == CLASS:
             assert false.proposition.quantifier in (NEC_ALL, NEC_NO)
-            assert false.proposition.predicate.kind in FEATURE_KINDS
+            assert false.proposition.predicate.kind in FEATURE_KINDS + PART_KINDS
     extensional = runs("default", quantifiers={"universal_words": "extensional"})
     for test_set, _, false in pairs_of(extensional):
         if test_set.level == CLASS and false.proposition.quantifier in (NEC_ALL, NEC_NO):
@@ -1152,9 +1214,19 @@ def test_what_the_documents_state(runs) -> None:
                     modifiers += 1
                     positive = not literal.startswith("not ")
                     feature = literal.removeprefix("not ")
-                    if feature.startswith(("SCALARDIM.", "PLACESCALARDIM.")):
+                    counted = COUNTED_LITERAL.match(feature)
+                    if counted is not None:
+                        # a counted part noun (stage d10a): only the exact count states a fact
+                        if counted.group(2) != "==":
+                            continue
+                        predicate = Predicate(
+                            COUNT_KIND, counted.group(1), count=Count(EXACT, int(counted.group(3)))
+                        )
+                    elif feature.startswith(("SCALARDIM.", "PLACESCALARDIM.")):
                         # a scalar pole, or (stage c4c) a place pole, relative to the noun
                         predicate = Predicate("comparison", feature, comparison=mention["noun"])
+                    elif is_part_property(feature):
+                        predicate = Predicate(PART_PROPERTY_KIND, feature)  # stage d10a
                     else:
                         kind = world.feature_kind.get(feature) or world.place_feature_kind[feature]
                         predicate = Predicate(kind, feature)
@@ -1201,6 +1273,9 @@ def test_what_the_documents_state(runs) -> None:
             elif p.predicate.kind == "comparative":
                 # a comparison of two places (stage c4c), a main clause
                 assert p.predicate.label in world.place_scalars
+                assert world.is_place(p.predicate.patient)
+            elif p.predicate.kind == "place_relation":
+                # a place described as a neighbor (stage d9a), judged true above
                 assert world.is_place(p.predicate.patient)
             else:
                 assert bool(world.place_column(p.predicate.label)[row]) == p.polarity

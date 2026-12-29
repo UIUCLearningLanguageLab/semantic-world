@@ -30,6 +30,7 @@ from semantic_world.corpus.io import OUTPUT_FILES, default_output_dir
 from semantic_world.corpus.lexicon import LEXICON_COLUMNS
 from semantic_world.corpus.planner import Planner
 from semantic_world.corpus.propositions import QUANTIFIERS
+from semantic_world.corpus.readings import COUNT_READINGS
 from semantic_world.corpus.realize import leaves, preorder
 from semantic_world.corpus.stats import (
     cooccurrence,
@@ -257,6 +258,7 @@ def test_documents_jsonl_round_trips_with_the_documented_schema(runs, tmp_path, 
                 "able_now",
                 "causal",
                 "profile",  # a profile statement, in a document about a pair fluent (c5b)
+                *COUNT_READINGS,  # a counting determiner (d8b), on a part noun since d10a
                 *QUANTIFIERS,
             }
 
@@ -404,6 +406,7 @@ def test_the_statistics_count_what_the_documents_hold(runs, tmp_path, name) -> N
         "states",
         "causal",
         "places",
+        "parts",
         "comparisons",
         "quantifiers",
         "tokens",
@@ -592,6 +595,8 @@ def test_the_statistics_count_what_the_documents_hold(runs, tmp_path, name) -> N
         "no_word",
         "no_instance",
         "unconfirmed",
+        "parts",  # stage d10a: a term reading a part, with part_rule_statements off
+        "negative_part_property",  # stage d10a: a term that needs a part property false
     }
     without_word = stats["lexicon"]["event_types_without_word"]
     # since stage a5b, every event type of the tiny world holds for some pairs and not all
@@ -606,15 +611,20 @@ def _clause_depth(tree) -> int:
 @pytest.mark.slow
 def test_ambiguous_sentences_are_counted(runs) -> None:
     plain = runs("default").stats["ambiguity"]
-    # in the default language the only ambiguity is "can", which expresses ABLE and ABLE_NOW
-    # alike (lexicon.can_words: shared): the sentences about an instance with "can"
+    # in the default language the ambiguities are "can", which expresses ABLE and ABLE_NOW
+    # alike (lexicon.can_words: shared), in the sentences about an instance, and (stage d10a)
+    # the bare number word of a with-phrase, read as "exactly" or "at least" (WM.101)
+    sentences = [s for d in runs("default").documents for s in d.sentences]
     with_can = sum(
-        s.proposition.level in ("instance", "able_now") and len(s.readings) > 1
-        for d in runs("default").documents
-        for s in d.sentences
+        s.proposition.level in ("instance", "able_now")
+        and len([r for r in s.readings if r not in COUNT_READINGS]) > 1
+        for s in sentences
     )
     assert plain["ambiguous"] == with_can > 0
     assert plain["ambiguous_share"] == round(with_can / plain["sentences"], 6)
+    # the count readings are counted apart
+    counted = sum(any(r in COUNT_READINGS for r in s.readings) for s in sentences)
+    assert plain["count_ambiguous"] == counted > 0
     # a run with a document about a pair fluent that has a profile statement (stage c5b) reads
     # ``profile`` too; the levels apart from it are these
     assert set(plain["readings"]) - {"profile"} == {
@@ -630,7 +640,8 @@ def test_ambiguous_sentences_are_counted(runs) -> None:
     corpus = runs("default", grammar={"can_rate": {"class": 0.5, "instance": 0.3}})
     block = corpus.stats["ambiguity"]
     counted = sum(
-        s.proposition.level != "class" and len(s.readings) > 1
+        s.proposition.level != "class"
+        and len([r for r in s.readings if r not in COUNT_READINGS]) > 1
         for d in corpus.documents
         for s in d.sentences
     )

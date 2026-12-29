@@ -149,6 +149,8 @@ from semantic_world.corpus.planner import (
     INITIAL_STATE,
     RELATION,
     SITUATIONAL,
+    SUBCATEGORY,
+    TOPIC,
     Document,
     Planner,
 )
@@ -165,23 +167,24 @@ from semantic_world.corpus.propositions import (
     COMPARATIVE,
     COMPARISON,
     COMPUTED_STATE,
+    COUNT_KIND,
     EFFECT,
     EVENT,
     EXACT,
     FEATURE_KINDS,
     FIRST_ARGUMENT,
     HAS,
-    HIGH,
     INSTANCE,
     IS,
     LINK,
-    LOW,
     LOWERS,
     MEMBER,
     MOST,
     NEC_KINDS,
     NEC_QUANTIFIERS,
     PAIR_STATE,
+    PART_KINDS,
+    PART_PROPERTY_KIND,
     PATIENT,
     PLACE_EVENT,
     PLACE_RELATION,
@@ -204,6 +207,7 @@ from semantic_world.corpus.propositions import (
     CategoryTerm,
     Count,
     EventTerm,
+    Literal,
     PairTerm,
     Predicate,
     Proposition,
@@ -218,7 +222,13 @@ from semantic_world.corpus.propositions import (
 from semantic_world.corpus.readings import readings
 from semantic_world.corpus.realize import as_json
 from semantic_world.corpus.renderings import TIMED_OPERATORS, propositional
-from semantic_world.corpus.world import SOMEPLACE, World
+from semantic_world.corpus.world import (
+    SOMEPLACE,
+    World,
+    is_part_property,
+    part_and_property,
+    part_of_count,
+)
 from semantic_world.world.history import History
 from semantic_world.world.runtime import RANGE
 from semantic_world.world.sorts import PLACE_SORT
@@ -266,6 +276,16 @@ did not state, in any frame, at any time point, as a state or as a change; it is
 backward frame, against the role swap in that frame, as the frame sets say theirs. The
 ``paraphrase`` sets restate a sentence of the document, so they test the converse together with
 memory for the sentence; this set tests the converse apart from memory."""
+PART_PROPERTY = "part_property"
+"""The part-property change of the class and instance sets (stage d10, ``WORLD_PHASE_D.md``,
+"Test sets"): the true item says a part property of a category or a referent ("owls have long
+wings"), and the false item another property of the same kind of part ("owls have short
+wings"). The true items are drawn among the part-property facts alone."""
+PART_KIND = "part_kind"
+"""The kind-of-part change of the class and instance sets (stage d10): the true item says a part
+property or a count of a kind of part ("owls have long wings", "dogs have four legs"), and the
+false item the same property or number of another kind of part the subject has ("owls have long
+legs", "dogs have four ears"). The true items are drawn among the part facts alone."""
 CHANGES = (
     PREDICATE,
     SUBJECT,
@@ -280,7 +300,10 @@ CHANGES = (
     NUMBER,
     PARAPHRASE,
     PARAPHRASE_UNSEEN,
+    PART_PROPERTY,
+    PART_KIND,
 )
+PART_CHANGES = (PART_PROPERTY, PART_KIND)
 
 LAWLIKE = "lawlike"
 POSSIBLE = "possible"
@@ -363,8 +386,8 @@ _PATIENCE_PER_PAIR = 6
 of one set and 300 more, and no more than 6 for each pair and 300 more without a new pair."""
 
 LEVEL_CHANGES = {
-    CLASS: (PREDICATE, SUBJECT, QUANTIFIER, ROLE),
-    INSTANCE: (PREDICATE, SUBJECT, ROLE),
+    CLASS: (PREDICATE, SUBJECT, QUANTIFIER, ROLE, PART_PROPERTY, PART_KIND),
+    INSTANCE: (PREDICATE, SUBJECT, ROLE, PART_PROPERTY, PART_KIND),
     INSTANCE_COMPARISON: (PREDICATE, ROLE),
     EVENT: (PREDICATE, SUBJECT, ROLE, OBJECT),
     STATE: (PREDICATE, SUBJECT, ROLE, OBJECT, FRAME, PARAPHRASE, PARAPHRASE_UNSEEN),
@@ -492,6 +515,20 @@ def candidates(
         ]
 
     if change == PREDICATE:
+        if predicate.kind == PART_PROPERTY_KIND:
+            # another property of the same kind of part (stage d10): "short wings" for "long
+            # wings"
+            return with_predicate(_same_part_properties(facts, predicate.label))
+        if predicate.kind == COUNT_KIND:
+            # another number of the same kind of part (stage d10): "four legs" for "three legs"
+            assert predicate.count is not None
+            return [
+                dataclasses.replace(
+                    proposition, predicate=dataclasses.replace(predicate, count=Count(EXACT, n))
+                )
+                for n in facts.count_numbers
+                if n != predicate.count.number
+            ]
         if predicate.kind == PLACE_EVENT:
             return with_predicate(facts.place_verbs)  # another move or act (stage c4c)
         if predicate.kind == PLACE_RELATION:
@@ -573,6 +610,24 @@ def candidates(
             for other in pool_of(instances)
             if other != subject and other != predicate.patient
         ]
+
+    if change == PART_PROPERTY:
+        # the part-property change (stage d10): another property of the same kind of part
+        if predicate.kind != PART_PROPERTY_KIND:
+            return []
+        return with_predicate(_same_part_properties(facts, predicate.label))
+
+    if change == PART_KIND:
+        # the kind-of-part change (stage d10): the same property, or the same number, of
+        # another kind of part
+        if predicate.kind == PART_PROPERTY_KIND:
+            adjective = part_and_property(predicate.label)[1]
+            return with_predicate(
+                [f for f in facts.part_properties if part_and_property(f)[1] == adjective]
+            )
+        if predicate.kind == COUNT_KIND:
+            return with_predicate(facts.counts)
+        return []
 
     if change == QUANTIFIER:
         if proposition.level != CLASS or proposition.quantifier is None:
@@ -888,6 +943,16 @@ def changes_for(proposition: Proposition, facts: Facts | None = None) -> tuple[s
         return tuple(changes)
     if proposition.predicate.kind == COMPARATIVE:
         return (PREDICATE, ROLE)
+    if proposition.predicate.kind in PART_KINDS:
+        # a part property or a count (stage d10): the property or the number swapped (the
+        # predicate change), the subject, the quantifier at the class level, the property
+        # again as its own change, and the kind of part
+        changes = [PREDICATE, SUBJECT]
+        if proposition.level == CLASS:
+            changes.append(QUANTIFIER)
+        if proposition.predicate.kind == PART_PROPERTY_KIND:
+            changes.append(PART_PROPERTY)
+        return (*changes, PART_KIND)
     changes = [PREDICATE, SUBJECT]
     if proposition.level == CLASS:
         changes.append(QUANTIFIER)
@@ -986,11 +1051,74 @@ def stated_propositions(
                     if literal.pole:
                         predicate = Predicate(COMPARISON, literal.feature, comparison=phrase.noun)
                         add(Proposition(INSTANCE, instance, predicate))
+                    elif literal.counted:
+                        # a counted with-phrase (stage d10): the exact count states the count
+                        # fact; "at least" and "at most" state no item's fact
+                        assert literal.count is not None
+                        if literal.count.operator == EXACT:
+                            predicate = Predicate(COUNT_KIND, literal.feature, count=literal.count)
+                            add(Proposition(INSTANCE, instance, predicate))
+                    elif is_part_property(literal.feature):
+                        # a part property in a with-phrase (stage d10), always positive
+                        add(
+                            Proposition(
+                                INSTANCE, instance, Predicate(PART_PROPERTY_KIND, literal.feature)
+                            )
+                        )
                     else:
                         kind = IS if is_property_feature(literal.feature) else HAS
                         predicate = Predicate(kind, literal.feature)
                         add(Proposition(INSTANCE, instance, predicate, literal.positive))
     return stated
+
+
+def stated_combinations(documents: Sequence[Document]) -> set[tuple[str, str | int]]:
+    """Every combination of a kind of part with a part property, or with an exact number, that
+    the documents state (stage d10, ``WORLD_PHASE_D.md``, "Test sets"): in a main clause ("owls
+    have long wings", "the dog had three legs") or in a with-phrase of any noun phrase ("the owl
+    with long wings", "things with three legs"), at either level. A test item about a part
+    carries ``combination_seen``: whether its own combination is among them."""
+    found: set[tuple[str, str | int]] = set()
+    for document in documents:
+        for sentence in document.sentences:
+            predicate = sentence.proposition.predicate
+            if predicate.kind in PART_KINDS:
+                found.add(_combination(predicate))
+            for phrase in sentence.plan.noun_phrases():
+                for literal in phrase.restriction:
+                    combination = _literal_combination(literal)
+                    if combination is not None:
+                        found.add(combination)
+    return found
+
+
+def _combination(predicate: Predicate) -> tuple[str, str | int]:
+    """A part predicate's kind of part with its property, or with its number."""
+    if predicate.kind == COUNT_KIND:
+        assert predicate.count is not None
+        return (part_of_count(predicate.label), predicate.count.number)
+    part, adjective = part_and_property(predicate.label)
+    return (part, adjective)
+
+
+def _literal_combination(literal: Literal) -> tuple[str, str | int] | None:
+    """A with-phrase's kind of part with its property or its exact number, or None."""
+    if literal.counted:
+        assert literal.count is not None
+        if literal.count.operator != EXACT:
+            return None
+        return (part_of_count(literal.feature), literal.count.number)
+    if is_part_property(literal.feature):
+        part, adjective = part_and_property(literal.feature)
+        return (part, adjective)
+    return None
+
+
+def _same_part_properties(facts: Facts, label: str) -> list[str]:
+    """The part properties of the kind of part a part property is about (stage d10), its own
+    among them, in the world's order."""
+    part = part_and_property(label)[0]
+    return [f for f in facts.part_properties if part_and_property(f)[0] == part]
 
 
 def phrase_clause_propositions(plan: SentencePlan) -> list[tuple[NounPhrase, Proposition]]:
@@ -1221,6 +1349,15 @@ class ItemSet:
             record["place_event_pairs"] = sum(
                 true.proposition.predicate.kind == PLACE_EVENT for true, _ in self.pairs
             )
+        if self.level in (CLASS, INSTANCE):
+            # the pairs about a part property or a count (stage d10), and the items among them
+            # whose combination of a kind of part and a property or a number the documents
+            # stated
+            part_items = [item for item in self.items if "combination_seen" in item.meta]
+            record["part_pairs"] = len(part_items) // 2
+            record["part_items_combination_seen"] = sum(
+                item.meta["combination_seen"] for item in part_items
+            )
         if self.level in CAUSAL_LEVELS or self.level in (PROFILE_LEVEL, LINK_LEVEL):
             record["true_statements"] = len({true.meta["statement"] for true, _ in self.pairs})
         return record
@@ -1306,6 +1443,9 @@ class TestSetBuilder:
         self.streams = planner.streams
         self.size = planner.config.test_sets.size
         self.stated = stated_propositions(documents, self.config.test_sets.seen_descriptions)
+        # the combinations of a kind of part with a property or a number the documents state
+        # (stage d10), for the combination_seen mark of the part items
+        self.combinations = stated_combinations(documents)
         # the subjects of the items are the entities among a document's referents; a place is
         # the second argument of a location or a place event item (stage c4c)
         self.narratives = [d for d in documents if d.scenes and self.entity_referents(d)]
@@ -1523,7 +1663,13 @@ class TestSetBuilder:
     ) -> tuple[None, Proposition, bool] | None:
         # only a relation fact and a comparison fact have roles to exchange
         kinds = (RELATION, COMPARISON_KIND) if change == ROLE else CONTENT_KINDS
-        drawn = self.planner.draw_class_fact(rng, kinds)
+        predicate_kinds = None
+        if change in PART_CHANGES:
+            # the part changes (stage d10) are made on the part facts alone: a fact about the
+            # topic or a subcategory with a part property or a count as its predicate
+            kinds = (TOPIC, SUBCATEGORY)
+            predicate_kinds = (PART_PROPERTY_KIND,) if change == PART_PROPERTY else PART_KINDS
+        drawn = self.planner.draw_class_fact(rng, kinds, predicate_kinds)
         return None if drawn is None else (None, drawn[0], drawn[1])
 
     def _draw_instance(
@@ -1543,6 +1689,9 @@ class TestSetBuilder:
             pool = self.facts.instance_facts(instance, polarity, others)
             if change == ROLE:
                 pool = tuple(fact for fact in pool if fact.predicate.kind == VERB)
+            if change in PART_CHANGES:
+                wanted = (PART_PROPERTY_KIND,) if change == PART_PROPERTY else PART_KINDS
+                pool = tuple(fact for fact in pool if fact.predicate.kind in wanted)
             if pool:
                 return document, pool[int(rng.integers(len(pool)))], False
         return None
@@ -1832,6 +1981,10 @@ class TestSetBuilder:
                 if paraphrased is not None:
                     meta["paraphrase_of"] = paraphrased[0]
                     meta["document_frame"] = paraphrased[1]
+            if proposition.predicate.kind in PART_KINDS:
+                # whether the item's combination of a kind of part and a property, or a number,
+                # appeared in the documents (stage d10), in a main clause or a with-phrase
+                meta["combination_seen"] = _combination(proposition.predicate) in self.combinations
             meta["grounding"] = proposition.grounding
             items.append(Item(record, meta, proposition))
         if level in (PROFILE_LEVEL, LINK_LEVEL):
@@ -1905,10 +2058,10 @@ class TestSetBuilder:
                 return mentions.noun_phrase(rng, instance, pronoun=False, **options)
 
             assert isinstance(proposition.subject, str)
-            avoid: tuple[str, ...] = (predicate.label,)
-            if predicate.kind == COMPARATIVE:
-                # no pole modifier on the dimension the sentence compares
-                avoid = (f"{predicate.label}.{HIGH}", f"{predicate.label}.{LOW}")
+            # no modifier on what the sentence states: no pole modifier on the dimension a
+            # comparative compares, and (stage d10) no with-phrase on the kind of part a part
+            # property or a count is about
+            avoid = self.facts.avoided_features(predicate)
             if proposition.level == EVENT:
                 subject = phrase(proposition.subject)
             else:
@@ -1961,7 +2114,13 @@ class TestSetBuilder:
             elif proposition.timed:
                 said = timed_predication(proposition, target)
             else:
-                said = Predication(predicate.kind, predicate.label, proposition.polarity, target)
+                said = Predication(
+                    predicate.kind,
+                    predicate.label,
+                    proposition.polarity,
+                    target,
+                    count=predicate.count,  # a count's number (stage d10)
+                )
             plan = SentencePlan(subject, said)
         if plan.proposition() != proposition:
             raise CorpusError(f"the plan of a test item of {name} says another proposition")

@@ -125,6 +125,7 @@ from semantic_world.corpus.propositions import (
     COMPUTED_PAIR_PREFIXES,
     COMPUTED_STATE,
     COUNT_FORMS,
+    COUNT_KIND,
     COUNT_MARK,
     DECREASE,
     EFFECT,
@@ -147,6 +148,7 @@ from semantic_world.corpus.propositions import (
     NO,
     OPERATORS,
     PAIR_STATE,
+    PART_PROPERTY_KIND,
     PARTNERS,
     PATIENT,
     PLACE_EVENT,
@@ -203,6 +205,8 @@ from semantic_world.corpus.world import (
     SAME_PREFIX,
     SOMEPLACE,
     World,
+    is_part_property,
+    part_of_count,
 )
 from semantic_world.world.runtime import RANGE
 
@@ -615,6 +619,12 @@ def _predication(
         return body if polarity else Not(body)
     if kind in (STATE_KIND, *PREPOSITIONAL_STATE_KINDS):
         raise RenderingError(f"the fluent {label} is stated at a time point of a scene")
+    if kind == COUNT_KIND:
+        # a count (stage d10): EXACTLY(3, PART.4, REF.1), the number of parts of a kind
+        count = Count.from_json(predicate["count"])
+        if count.operator != EXACT or not polarity:
+            raise RenderingError("a count predicate says the exact number of parts, positively")
+        return Counted(EXACT, count.number, part_of_count(label), subject)
     if kind == COMPARISON:
         comparison = _pole(label, subject, predicate.get("class"), z)
         return comparison if polarity else Not(comparison)
@@ -1067,6 +1077,9 @@ def _kind(world: World, label: str) -> str:
         return MEMBER
     if world.is_event_type(label):
         return world.event_kind(label)
+    if is_part_property(label):
+        # a part property feature of the whole (stage d10), before the part prefix
+        return PART_PROPERTY_KIND
     for prefix, kind in (
         (PROPERTY_PREFIX, IS),
         (PART_PREFIX, HAS),
@@ -1122,7 +1135,11 @@ def _read_term(world: World, variable: str, parts: tuple[Any, ...]) -> CategoryT
         else:
             positive = not isinstance(part, Not)
             atom = part if positive else part.body
-            if _kind(world, atom.label) == MEMBER:
+            if atom.label in (THING, SOMEPLACE):
+                # a generic noun stands alone in the restrictor when the term has no literal
+                # (a rule statement about an unconditional capacity, "things can swim")
+                category = atom.label
+            elif _kind(world, atom.label) == MEMBER:
                 category = atom.label
             else:
                 literals.append(Literal(atom.label, positive))
@@ -1337,6 +1354,16 @@ def proposition_of(
     if isinstance(main, Quantified) and _is_profile(main):
         return _profile_proposition(main)
     if isinstance(main, Quantified) and isinstance(main.scope, Counted):
+        if main.scope.label.startswith(PART_PREFIX):
+            # a count of parts at the class level (stage d10), "dogs have four legs"
+            variable = main.scope.argument
+            subject = _read_term(
+                world, variable, tuple(p for p in main.restrictor if _mentions(p, variable))
+            )
+            predicate = Predicate(
+                COUNT_KIND, f"{COUNT_MARK}{main.scope.label}", count=main.scope.count
+            )
+            return Proposition(CLASS, subject, predicate, True, main.quantifier)
         return _counted_profile_proposition(main)
     if isinstance(main, Quantified):
         scope = main.scope
@@ -1364,6 +1391,13 @@ def proposition_of(
         )
     polarity = not isinstance(main, Not)
     body = main if polarity else main.body
+    if isinstance(body, Counted):
+        # a count of an instance's parts (stage d10), "the dog had three legs"
+        if not body.label.startswith(PART_PREFIX) or body.side is not None:
+            raise RenderingError("a count about an instance counts the parts of a kind")
+        subject = names.get(body.argument, body.argument)
+        predicate = Predicate(COUNT_KIND, f"{COUNT_MARK}{body.label}", count=body.count)
+        return Proposition(INSTANCE, subject, predicate, polarity)
     if isinstance(body, Comparison):
         return _comparison_proposition(body, polarity, names)
     if isinstance(body, Timed):

@@ -729,21 +729,33 @@ def draw_links(
     config: Any,
     rng: np.random.Generator,
     explicit: Links = EMPTY,
+    dead: Iterable[str] = (),
 ) -> tuple[Links, dict[str, int]]:
-    """The links of a world (WM.82), from ``world:links``: after the event file's links
-    (``explicit``, labeled first), each pair fluent between entities is scoped with probability
-    ``scope_share`` (one draw per pair fluent in label order, when the world has a location
-    fluent; the location fluent uniformly when there are several), then ``inclusions``
-    inclusions and ``exclusions`` exclusions are drawn among the pair fluents between entities
-    (two uniform draws each, the first and the second), each drawn again when the profiles or
-    the earlier links refuse it (a symmetric pair fluent in an asymmetric one, a link given
-    already, a cycle, a pair fluent on both sides of an exclusion), or when an inclusion's
-    including pair fluent has the initial rate 0 (the included pair fluent would start with no
-    pairs), up to ``MAX_TRIES``; with
-    fewer than two pair fluents between entities none is drawn. Returns the links and the
-    counts of the draws (``scopes``, ``inclusions``, ``exclusions``, ``inclusions_redrawn``,
-    ``exclusions_redrawn``, ``inclusions_failed``, ``exclusions_failed``). With every setting at
-    0 nothing is drawn."""
+    """The links of a world (WM.82), from ``world:links``, in one go: the scopes
+    (:func:`draw_scopes`), then the inclusions and the exclusions
+    (:func:`draw_inclusions_and_exclusions`) over the pair fluents between entities other than
+    ``dead``. The generator draws the two halves apart, around the effects (Jon's ruling
+    WM.203); this function is the two halves together, for a draw with nothing between them.
+    Returns the links and the counts of the draws (``scopes``, ``inclusions``, ``exclusions``,
+    ``inclusions_redrawn``, ``exclusions_redrawn``, ``inclusions_failed``, ``exclusions_failed``,
+    and ``dead_excluded``, the candidates the effects-only reading left out). With every
+    setting at 0 nothing is drawn."""
+    links, stats = draw_scopes(pair_fluents, config, rng, explicit)
+    return draw_inclusions_and_exclusions(pair_fluents, config, rng, links, stats, dead)
+
+
+def draw_scopes(
+    pair_fluents: PairFluents,
+    config: Any,
+    rng: np.random.Generator,
+    explicit: Links = EMPTY,
+) -> tuple[Links, dict[str, int]]:
+    """The first half of the link draw (WM.82), from ``world:links``: after the event file's
+    links (``explicit``, labeled first), each pair fluent between entities is scoped with
+    probability ``scope_share`` (one draw per pair fluent in label order, when the world has a
+    location fluent; the location fluent uniformly when there are several). Returns the links
+    and the counts of the draws, with the inclusion and exclusion counts at 0 for
+    :func:`draw_inclusions_and_exclusions` to fill."""
     stats = {
         "scopes": 0,
         "inclusions": 0,
@@ -752,6 +764,7 @@ def draw_links(
         "exclusions_redrawn": 0,
         "inclusions_failed": 0,
         "exclusions_failed": 0,
+        "dead_excluded": 0,
     }
     between = [f for f in pair_fluents if not f.location]
     locations = [f for f in pair_fluents if f.location]
@@ -777,16 +790,54 @@ def draw_links(
                 continue  # the file scoped it already
             found.append(candidate)
             stats["scopes"] += 1
+    return Links(found), stats
+
+
+def wants_inclusions_or_exclusions(config: Any) -> bool:
+    """Whether the link settings ask for an inclusion or an exclusion, so that the second half
+    of the link draw runs (after the effects, WM.203)."""
+    return int(getattr(config, "inclusions", 0)) > 0 or int(getattr(config, "exclusions", 0)) > 0
+
+
+def draw_inclusions_and_exclusions(
+    pair_fluents: PairFluents,
+    config: Any,
+    rng: np.random.Generator,
+    links: Links,
+    stats: Mapping[str, int],
+    dead: Iterable[str] = (),
+) -> tuple[Links, dict[str, int]]:
+    """The second half of the link draw (WM.82), from ``world:links`` after the scopes:
+    ``inclusions`` inclusions and ``exclusions`` exclusions are drawn among the pair fluents
+    between entities that the effects-only reading of the reachability analysis finds can hold
+    (every one but ``dead``, Jon's ruling WM.203, as WM.110 reads it for the form-2 rule
+    inputs), two uniform draws each, the first and the second, each drawn again when the
+    profiles or the earlier links refuse it (a symmetric pair fluent in an asymmetric one, a
+    link given already, a cycle, a pair fluent on both sides of an exclusion), or when an
+    inclusion's including pair fluent has the initial rate 0 (the included pair fluent would
+    start with no pairs), up to ``MAX_TRIES``; with fewer than two candidates none is drawn.
+    Returns the links, after ``links``, and the counts of the draws added to ``stats``
+    (``dead_excluded`` counts the pair fluents between entities left out). With both counts at
+    0 nothing is drawn and the generator is untouched."""
+    stats = dict(stats)
+    dead = set(dead)
+    between = [f for f in pair_fluents if not f.location]
+    candidates = [f for f in between if f.label not in dead]
+    found = list(links)
+    by_label = {f.label: f for f in pair_fluents}
+    facts: dict[str, ComputedFact] = {}
+    if wants_inclusions_or_exclusions(config):
+        stats["dead_excluded"] = len(between) - len(candidates)
     for kind, count_key in ((INCLUSION, "inclusions"), (EXCLUSION, "exclusions")):
         wanted = int(getattr(config, count_key, 0))
-        if wanted <= 0 or len(between) < 2:
+        if wanted <= 0 or len(candidates) < 2:
             if wanted > 0:
                 stats[f"{count_key}_failed"] += wanted
             continue
         for _ in range(wanted):
             for _attempt in range(MAX_TRIES):
-                first = between[int(rng.integers(len(between)))]
-                second = between[int(rng.integers(len(between)))]
+                first = candidates[int(rng.integers(len(candidates)))]
+                second = candidates[int(rng.integers(len(candidates)))]
                 if first.label == second.label:
                     stats[f"{count_key}_redrawn"] += 1
                     continue
@@ -842,6 +893,9 @@ __all__ = [
     "INCLUSION",
     "INITIAL_PAIRS_PART",
     "LINKS_STREAM",
+    "draw_inclusions_and_exclusions",
+    "draw_scopes",
+    "wants_inclusions_or_exclusions",
     "LINK_KIND",
     "LINK_KINDS",
     "LINK_PREFIX",

@@ -269,7 +269,7 @@ def test_every_false_comparison_item_is_false_by_the_oracle(cases, runs, name) -
 def test_the_comparison_sets_are_in_the_layout(runs) -> None:
     corpus = runs("tiny")
     names = [s.name for s in corpus.test_sets]
-    index = names.index("instance_role")
+    index = names.index("instance_part_kind")  # the last instance set (stage d10a)
     assert names[index + 1 : index + 3] == [
         "instance_comparison_predicate",
         "instance_comparison_role",

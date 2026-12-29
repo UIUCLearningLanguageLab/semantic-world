@@ -362,15 +362,21 @@ def test_the_generated_sentences_cover_the_grammar(cases, plans) -> None:
     assert labels == {
         "S", "NP-SBJ", "NP-OBJ", "NP-PRD", "VP", "AP", "PP", "RC",
         "N", "V", "A", "Det", "P", "Conj", "Rel", "AUX", "Neg",
+        "Num",  # a counting determiner on a part noun (stages d8b and d10a)
     }  # fmt: skip
     # every function word of the language is used, apart from the pronoun, which the planner
     # of the documents brings in
     # "it" needs a document, "become" a change of a fluent (test_corpus_states.py),
     # "before" a causal statement (test_corpus_causal.py), and "them" a causal statement
     # about a pair literal (stage c5a, test_corpus_class_pairs.py)
-    # the number and count words of stage d8a are used by no sentence until stage d8b
-    unused = {x.gloss for x in lexicon.function_lexemes if x.gloss in NUMBER_WORDS + COUNT_WORDS}
-    assert unused
+    # the number and count words of stage d8a are used by the counting determiners on part
+    # nouns since stages d8b and d10a; the plans use some of them, and the world's largest
+    # typical count bounds the number words a sentence can use
+    number_words = {
+        x.gloss for x in lexicon.function_lexemes if x.gloss in NUMBER_WORDS + COUNT_WORDS
+    }
+    assert function_words & number_words
+    unused = number_words - function_words
     assert function_words == {x.gloss for x in lexicon.function_lexemes} - unused - {
         "it",
         "become",

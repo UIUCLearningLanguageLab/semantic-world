@@ -73,6 +73,7 @@ from semantic_world.corpus.propositions import (
     NEC_ALL,
     NEC_NO,
     NO,
+    PART_KINDS,
     PLACE_EVENT,
     PLACE_RELATION,
     SOME,
@@ -80,8 +81,10 @@ from semantic_world.corpus.propositions import (
     VERB,
     CategoryTerm,
 )
+from semantic_world.corpus.readings import COUNT_READINGS
 from semantic_world.corpus.realize import leaves, token_parts
 from semantic_world.corpus.renderings import formula
+from semantic_world.corpus.world import is_part_property, part_and_property, part_of_count
 
 WORLDS = (
     "tiny",
@@ -384,6 +387,17 @@ class Described:
                 high = sd > 0 and column[row] >= mean + self.z * sd
                 low = sd > 0 and column[row] <= mean - self.z * sd
                 if not (high if side == "HIGH" else low):
+                    return False
+            elif literal.counted:
+                # a counted with-phrase (stage d10): the count column against the number
+                assert literal.count is not None
+                if not literal.count.holds(int(world.count_column(literal.feature)[row])):
+                    return False
+            elif ".PARTPROPERTY." in literal.feature:
+                # a part property (stage d10): its bit, gated by the part
+                part = literal.feature.split(".PARTPROPERTY.")[0]
+                value = bool(world.column(literal.feature)[row]) and bool(world.column(part)[row])
+                if value != literal.positive:
                     return False
             else:
                 value = bool(world.column(literal.feature)[row])
@@ -726,7 +740,13 @@ def test_the_document_mix_and_lengths(cases, corpora) -> None:
             # the default world has enough to say about almost every topic: a feature document
             # about a feature that few rule statements read can run short
             short_encyclopedic += len(document.sentences) < limits.min
-    assert short_encyclopedic <= 0.01 * sum(types[kind] for kind in ENCYCLOPEDIC)
+    # about one in a hundred (0.76% of the shipped run's 4,984 on December 29, 2026, most of
+    # them about a pair fluent that never holds), with a sampling margin for the sample size
+    encyclopedic = sum(types[kind] for kind in ENCYCLOPEDIC)
+    assert (
+        short_encyclopedic
+        <= 0.01 * encyclopedic + 3 * standard_error(0.01, encyclopedic) * encyclopedic
+    )
     # one type alone
     only = {"documents": {"mix": {"situational": 1.0}}}
     _, documents = corpora("tiny", 30, **only)
@@ -818,6 +838,8 @@ def test_feature_documents(corpora) -> None:
                 topic in facts.place_features[IS] + facts.place_features[HAS]
                 or topic in facts.place_verbs
                 or topic in facts.pair_prepositions
+                # or (stage d10a) a shared part property: checked in test_corpus_stage_d10.py
+                or topic in facts.part_adjectives
             )
             continue
         if topic in facts.verbs:
@@ -838,9 +860,20 @@ def test_feature_documents(corpora) -> None:
                 continue
             assert kind != "fluent"  # a fluent document holds causal statements only
             if proposition.rule is not None:
-                # a sufficient condition for the topic, or something the topic makes possible
+                # a sufficient condition for the topic, or something the topic makes possible;
+                # a document about a kind of part (stage d10a) takes the rules that read its
+                # count or one of its part properties too ("things with at least two wings")
                 restriction = [x.feature for x in proposition.subject.restriction]
-                assert topic == proposition.predicate.label or topic in restriction
+                about_part = [
+                    part_and_property(f)[0] if is_part_property(f) else part_of_count(f)
+                    for f in restriction
+                    if is_part_property(f) or f.startswith("COUNT.")
+                ]
+                assert (
+                    topic == proposition.predicate.label
+                    or topic in restriction
+                    or topic in about_part
+                )
                 rules += 1
                 with_rules.add(document.label)
             else:
@@ -1088,6 +1121,11 @@ def test_restricted_subjects_come_from_the_proposition_layer(cases, corpora) -> 
             proposition = sentence.proposition
             if proposition.rule is not None or proposition.causal:
                 continue
+            if proposition.predicate.kind in PART_KINDS:
+                # a part fact whose subject is the members with the part ("dogs with tails
+                # have long tails", stage d10a) carries that literal whatever the rate: it is
+                # part of the fact, not a draw (test_corpus_stage_d10.py)
+                continue
             for term in (proposition.subject, proposition.predicate.patient):
                 if term is not None and term.restriction:
                     found.append((planner, proposition, term))
@@ -1115,8 +1153,13 @@ def test_restricted_subjects_come_from_the_proposition_layer(cases, corpora) -> 
         for phrase in sentence.plan.noun_phrases():
             if phrase.kind == CLASS_NP and sentence.proposition.rule is None:
                 # a causal subject's modifiers are the condition of a conditional statement
-                # (stage b3b), from the proposition layer too
-                assert not phrase.restriction or sentence.proposition.causal
+                # (stage b3b), from the proposition layer too, and a part fact's subject is
+                # the members with the part (stage d10a)
+                assert (
+                    not phrase.restriction
+                    or sentence.proposition.causal
+                    or sentence.proposition.predicate.kind in PART_KINDS
+                )
 
 
 @pytest.mark.slow
@@ -1244,8 +1287,10 @@ def test_readings_in_documents(corpora) -> None:
     for _, sentence in sentences_of(documents):
         proposition = sentence.proposition
         level = proposition.level
+        # a bare number word in a with-phrase (stage d10a) adds the count readings at the end
+        level_readings = tuple(r for r in sentence.readings if r not in COUNT_READINGS)
         if level in (INSTANCE, ABLE_NOW) and proposition.predicate.kind in (CAN, VERB, PLACE_EVENT):
-            assert sentence.readings == ("capacity", "able_now")
+            assert level_readings == ("capacity", "able_now")
             with_can += 1
             continue
         if proposition.causal:
@@ -1256,7 +1301,7 @@ def test_readings_in_documents(corpora) -> None:
             assert sentence.readings[0] == "profile"
         else:
             assert sentence.readings[0] == kinds[level]
-        rest = sentence.readings[1:]
+        rest = level_readings[1:]
         assert not (set(rest) & levels)
         if level != CLASS:
             assert not rest
@@ -1295,21 +1340,23 @@ def test_readings_in_documents(corpora) -> None:
         if proposition.profile:
             true_reading = "profile"
         assert true_reading in sentence.readings
+        # a bare number word in a with-phrase (stage d10a) adds the count readings at the end
+        level_readings = tuple(r for r in sentence.readings if r not in COUNT_READINGS)
         if level == ABLE_NOW:
-            assert sentence.readings == ("capacity", "able_now")
+            assert level_readings == ("capacity", "able_now")
             ambiguous[level] += 1
             continue
-        if len(sentence.readings) > 1 and level != CLASS:
-            assert sentence.readings in (("capacity", "event"), ("capacity", "able_now"))
+        if len(level_readings) > 1 and level != CLASS:
+            assert level_readings in (("capacity", "event"), ("capacity", "able_now"))
             ambiguous[level] += 1
         predicate = sentence.proposition.predicate
         if level == EVENT:
-            assert len(sentence.readings) == 2
+            assert len(level_readings) == 2
         if level == INSTANCE and predicate.kind in (CAN, VERB) and sentence.proposition.polarity:
             verbal = [
                 p for p in clause_propositions(sentence.plan) if p.predicate.kind not in (CAN, VERB)
             ]
-            assert len(sentence.readings) == (1 if verbal else 2)
+            assert len(level_readings) == (1 if verbal else 2)
     assert ambiguous[EVENT] > 100 and ambiguous[INSTANCE] > 20 and ambiguous[CLASS] == 0
     counts = reading_counts(documents)
     assert counts["ambiguous"] == sum(ambiguous.values())

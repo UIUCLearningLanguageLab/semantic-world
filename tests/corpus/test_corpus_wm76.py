@@ -294,7 +294,25 @@ def test_pair_states_leave_out_the_pair_fluents_that_can_never_hold(worlds, name
     for fluent in silent:
         assert fluent in facts.pair_prepositions and fluent in facts.named
         statements = facts.causal_statements(pair_fluent=fluent)
-        assert statements, f"{fluent} has a preposition and no causal statement"
+        if not statements:
+            # since the link-draw fix of stage d10a (WM.203) a pair fluent that never holds
+            # may be read by form-2 computed literals alone ("NOT SOME.PAIRFL.3.WITH.PART.27"),
+            # which no causal statement states (stage d9b): then its preposition is a word
+            # that no sentence uses (stage d10a's open question 7)
+            definition = world.definition
+            uses = [
+                literal
+                for label in facts.causal_event_types
+                for record in [definition.event_type(label)]
+                for literal in (
+                    *record.precondition,
+                    *(lit for effect in record.effects for lit in (effect.condition or ())),
+                )
+                if literal.pair and literal.pair_fluent == fluent
+            ]
+            assert uses, f"{fluent} has a preposition and no causal statement"
+            assert all(literal.kind == "with" for literal in uses), uses
+            continue
         for statement in statements:
             assert oracle.truth(form_of(statement)) is True
 

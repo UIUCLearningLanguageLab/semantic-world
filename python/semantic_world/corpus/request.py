@@ -42,7 +42,13 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from semantic_world.corpus.config import Config
-from semantic_world.corpus.lexicon import ADJECTIVE, INTRANSITIVE_VERB, NOUN, TRANSITIVE_VERB
+from semantic_world.corpus.lexicon import (
+    ADJECTIVE,
+    INTRANSITIVE_VERB,
+    NOUN,
+    PART_NOUN,
+    TRANSITIVE_VERB,
+)
 from semantic_world.corpus.realize import COMPARATIVE, PAST, PLURAL, PROGRESSIVE, token_parts
 from semantic_world.corpus.world import World
 
@@ -73,15 +79,21 @@ def affix_items(config: Config) -> list[dict[str, str]]:
 
 def takes(config: Config) -> dict[str, list[str]]:
     """For each part of speech, the affixes that its lexemes' words must be able to take, by the
-    grammar settings alone. A part of speech that takes no affix is left out. Part nouns are
-    never inflected; an adjective takes the comparative affix, when the comparative is one."""
+    grammar settings alone. A part of speech that takes no affix is left out. A part noun takes
+    the plural under a counting determiner ("three legs", stage d10a) as a noun does; an
+    adjective takes the comparative affix, when the comparative is one."""
     morphology = config.grammar.morphology
     affixes = {item["gloss"] for item in affix_items(config)}
     noun = [PLURAL] if PLURAL in affixes else []
     verb = [PLURAL] if PLURAL in affixes and morphology.agreement else []
     verb += [gloss for gloss in (PAST, PROGRESSIVE) if gloss in affixes]
     adjective = [COMPARATIVE] if COMPARATIVE in affixes else []
-    wanted = {NOUN: noun, **{pos: list(verb) for pos in VERBS}, ADJECTIVE: adjective}
+    wanted = {
+        NOUN: noun,
+        PART_NOUN: list(noun),
+        **{pos: list(verb) for pos in VERBS},
+        ADJECTIVE: adjective,
+    }
     return {pos: glosses for pos, glosses in wanted.items() if glosses}
 
 

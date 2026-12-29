@@ -100,6 +100,7 @@ never changes them.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -127,6 +128,7 @@ from semantic_world.corpus.lexicon import (
 )
 from semantic_world.corpus.propositions import (
     AT_LEAST,
+    COUNT_KIND,
     EFFECT,
     EVENT_KINDS,
     EXACT,
@@ -137,19 +139,21 @@ from semantic_world.corpus.propositions import (
     NEC_NO,
     NO,
     PAIR_STATE,
+    PART_PROPERTY_KIND,
     PLACE_RELATION,
     PRECONDITION,
     PREPOSITIONAL_STATE_KINDS,
     PROFILE,
     STATE_KIND,
     Count,
+    Literal,
     backward_concept,
 )
 from semantic_world.corpus.propositions import COMPARATIVE as COMPARATIVE_KIND
 from semantic_world.corpus.propositions import PAST as PAST_TENSE
 from semantic_world.corpus.propositions import PROGRESSIVE as PROGRESSIVE_ASPECT
 from semantic_world.corpus.streams import Streams
-from semantic_world.corpus.world import World
+from semantic_world.corpus.world import World, is_part_property, part_and_property, part_of_count
 
 PLURAL = "PLURAL"
 PAST = "PAST"
@@ -407,22 +411,31 @@ class _Builder:
             # a counting determiner (stage d8b, WM.90), where a determiner stands
             parts = self.place(parts, self.count_words(phrase.count), self.order.determiner)
         phrases: list[Tree] = []
-        for literal in phrase.with_phrases:
+        for part_label, literals in _with_phrase_groups(phrase.with_phrases):
             if phrases:
                 phrases.append(self.function("Conj", "and"))
-            adposition = self.function("P", "with" if literal.positive else "without")
-            if literal.count is not None:
-                # a counted part noun (stage d8b), "with at least two wings": the count's words
-                # where a determiner stands, and the part noun in the plural above one
-                plural = literal.count.number != 1 and self.morphology.number.enabled
-                marks = (PLURAL,) if plural else ()
-                inner = self.place(
-                    [self.word("N", literal.part, marks)],
-                    self.count_words(literal.count),
-                    self.order.determiner,
-                )
-            else:
-                inner = [self.word("N", literal.feature)]
+            positive = all(x.positive for x in literals)
+            adposition = self.function("P", "with" if positive else "without")
+            counts = [x for x in literals if x.count is not None]
+            adjectives = [
+                part_and_property(x.feature)[1] for x in literals if is_part_property(x.feature)
+            ]
+            # a with-phrase holds a part noun with an adjective, a number, or both (stage d10),
+            # "with three long legs": the count's words (stage d8b) where a determiner stands,
+            # the adjectives where an adjective stands, and the part noun in the plural above
+            # one when counted
+            plural = bool(counts) and counts[0].count.number != 1 and self.morphology.number.enabled  # type: ignore[union-attr]
+            inner = [self.word("N", part_label, (PLURAL,) if plural else ())]
+            if adjectives:
+                if self.realizer.settings.adjective_order_fixed:
+                    adjectives.sort(key=lambda a: self.realizer.adjective_rank[a])
+                else:
+                    adjectives = [adjectives[int(i)] for i in self.rng.permutation(len(adjectives))]
+                group = ["AP", *(self.word("A", a) for a in adjectives)]
+                inner = self.place(inner, [group], self.order.adjective)
+            if counts:
+                assert counts[0].count is not None
+                inner = self.place(inner, self.count_words(counts[0].count), self.order.determiner)
             preposition = self.order.adposition == "preposition"
             phrases.append(
                 ["PP", adposition, *inner] if preposition else ["PP", *inner, adposition]
@@ -662,6 +675,28 @@ class _Builder:
             if not polarity:
                 part = self.place(part, [self.function("Det", "no")], self.order.determiner)
             head = ["NP-PRD", *part]
+        elif kind == PART_PROPERTY_KIND:
+            # a part property (stage d10): "has long wings", the part noun with the shared
+            # adjective as the predicate noun phrase, "has no long wings" when negative
+            auxiliary = "have" if plural and agree else "has"
+            part_label, adjective = part_and_property(predication.label)
+            part = [self.word("N", part_label)]
+            group = ["AP", self.word("A", adjective)]
+            part = self.place(part, [group], self.order.adjective)
+            if not polarity:
+                part = self.place(part, [self.function("Det", "no")], self.order.determiner)
+            head = ["NP-PRD", *part]
+        elif kind == COUNT_KIND:
+            # a count (stage d10): "has three legs", the number's words where a determiner
+            # stands and the part noun in the plural above one
+            assert predication.count is not None
+            auxiliary = "have" if plural and agree else "has"
+            number_plural = predication.count.number != 1 and self.morphology.number.enabled
+            part = [
+                self.word("N", part_of_count(predication.label), (PLURAL,) if number_plural else ())
+            ]
+            part = self.place(part, self.count_words(predication.count), self.order.determiner)
+            head = ["NP-PRD", *part]
         elif kind == MEMBER:
             auxiliary = "are" if plural and agree else "is"
             negated = not polarity
@@ -741,3 +776,22 @@ def tree_depth(tree: Tree) -> int:
 def as_json(tree: Any) -> Any:
     """A tree as plain nested lists, for ``documents.jsonl``."""
     return [tree[0], *(c if isinstance(c, str) else as_json(c) for c in tree[1:])]
+
+
+def _with_phrase_groups(literals: Sequence[Literal]) -> list[tuple[str, list[Literal]]]:
+    """The with-phrases of a noun phrase grouped by their kind of part (stage d10), in the
+    order of first mention: a count literal and the part property literals on the same part
+    are said in one phrase, "with three long legs", and a plain part literal, positive or
+    negative, in its own."""
+    groups: dict[str, list[Literal]] = {}
+    plain: list[tuple[str, list[Literal]]] = []
+    for literal in literals:
+        if literal.count is not None:
+            part = literal.part
+        elif is_part_property(literal.feature):
+            part = part_and_property(literal.feature)[0]
+        else:
+            plain.append((literal.feature, [literal]))
+            continue
+        groups.setdefault(part, []).append(literal)
+    return list(groups.items()) + plain

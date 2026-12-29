@@ -420,7 +420,13 @@ def test_the_preference_order_is_fixed_for_the_language(cases) -> None:
     rules = rules_of(case)
     facts = case.facts()
     scalars = sorted({pole.rsplit(".", 1)[0] for pole in facts.poles})
-    assert sorted(rules.preference) == sorted(facts.features[IS] + facts.features[HAS]) + scalars
+    # since stage d10a (mention.part_modifiers) the part properties and the counts join the
+    # preference, in blocks by kind of part, from a stream of their own
+    parts = sorted(facts.part_properties + facts.counts)
+    assert (
+        sorted(rules.preference)
+        == sorted(facts.features[IS] + facts.features[HAS] + tuple(parts)) + scalars
+    )
     assert rules_of(case).preference == rules.preference
     other = MentionRules(case.config(seed=2), facts, Streams(2))
     assert other.preference != rules.preference

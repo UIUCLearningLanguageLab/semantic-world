@@ -149,12 +149,24 @@ MAX_FIX_ROUNDS = 20
 # ---------------------------------------------------------------------------------------------
 
 
-RuleReplacement = Callable[
-    [Sequence[Effect], set[str]], "tuple[Fluents, Mapping[str, np.ndarray]] | None"
-]
-"""The second draw of the form-2 rule inputs (stage d2 follow-up): given every effect known
-after the effects are drawn and the pair fluents that can never hold, the fluents with the
-rules replaced and the derived fluents' new initial values, or None when nothing changed."""
+@dataclass(frozen=True)
+class Replacement:
+    """What the second draws between the effects and the preconditions return (the stage d2
+    follow-up, WM.110; stage d10, WM.203): the fluents with the form-2 rule inputs replaced and
+    the derived fluents' new initial values, and, when the inclusions and exclusions were drawn
+    then, the links with them and the pair fluents with their initial pairs drawn again under
+    the links (None for either when unchanged)."""
+
+    fluents: Fluents
+    derived_initial: Mapping[str, np.ndarray]
+    pair_fluents: PairFluents | None = None
+    links: Links | None = None
+
+
+RuleReplacement = Callable[[Sequence[Effect], set[str]], "Replacement | None"]
+"""The second draws between the effects and the preconditions: given every effect known after
+the effects are drawn and the pair fluents that the effects-only reading finds can never hold,
+a :class:`Replacement`, or None when nothing changed."""
 
 
 def prefixed(expr: Expr, role: str) -> Expr:
@@ -3190,7 +3202,13 @@ class _Dynamics:
                 if names & pair_literal_names(other, self.pair_fluents[other.pair_fluent]):
                     self.pair_stats["pair_conditions_rejected_named"] += 1
                     return False
-            if key in fixed_pair_literals(draft.precondition, self.pair_fluents, draft.roles):
+            fixed = fixed_pair_literals(draft.precondition, self.pair_fluents, draft.roles)
+            if fixed_value_of(lit, fluent, fixed) is not None:
+                # the value the precondition fixes, by the literal's own key or by what it
+                # reads (``fixed_value_of``, the reading of ``fixed_condition_problem`` that
+                # the final check holds, WM.68): a VIA literal over a functional row fixed to
+                # its own second argument is fixed false too (stage d10; found at seed 2 of
+                # the heavy links world once the link draw moved its other draws)
                 self.pair_stats["pair_conditions_rejected_fixed"] += 1
                 return False
         return True
@@ -3886,8 +3904,19 @@ class _Dynamics:
             # derived fluents' initial values through the achievable values
             replaced = self.rule_replacement(self.all_effects(), self.dead_pair_fluents())
             if replaced is not None:
-                self.fluents, derived_initial = replaced
-                self._set_initial_values(derived_initial)
+                self.fluents = replaced.fluents
+                if replaced.pair_fluents is not None or replaced.links is not None:
+                    # the inclusions and exclusions drawn after the effects (stage d10, Jon's
+                    # ruling WM.203), with the linked pair fluents' initial pairs drawn again
+                    # under them: the compiled literals and effects of the links are read from
+                    # here on, by the preconditions, the conditions, and compile_link_effects
+                    if replaced.pair_fluents is not None:
+                        self.pair_fluents = replaced.pair_fluents
+                        self.pool = computed_pool(self.statics, self.places, self.pair_fluents)
+                    if replaced.links is not None:
+                        self.links = replaced.links
+                    self.link_facts = link_facts(self.links, self.pool)
+                self._set_initial_values(replaced.derived_initial)
         self.draw_preconditions()
         for draft in self.drafts.values():
             self.resolve_preconditions(draft)

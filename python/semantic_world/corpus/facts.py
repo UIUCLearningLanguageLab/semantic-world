@@ -91,6 +91,8 @@ from semantic_world.corpus.lexicon import Lexicon, function_word_glosses, world_
 from semantic_world.corpus.propositions import (
     AGENT,
     ALL,
+    AT_LEAST,
+    AT_MOST,
     BACKWARD_PARTNERS,
     CAN,
     CAUSAL_KINDS,
@@ -99,20 +101,26 @@ from semantic_world.corpus.propositions import (
     COMPARISON,
     COMPUTED_STATE,
     COUNT_FORMS,
+    COUNT_KIND,
+    COUNT_MARK,
     EFFECT,
     EFFECT_DIRECTIONS,
     EVENT,
+    EXACT,
     FIRST_ARGUMENT,
     HAS,
+    HIGH,
     INSTANCE,
     IS,
     LINK,
+    LOW,
     MEMBER,
     NEC_ALL,
     NEC_NO,
     NEGATIVE_ORDER,
     NO,
     PAIR_STATE,
+    PART_PROPERTY_KIND,
     PLACE_EVENT,
     PLACE_RELATION,
     POSITIVE_ORDER,
@@ -129,6 +137,7 @@ from semantic_world.corpus.propositions import (
     CategoryTerm,
     Clause,
     Condition,
+    Count,
     EventTerm,
     Literal,
     PairTerm,
@@ -136,6 +145,7 @@ from semantic_world.corpus.propositions import (
     Proposition,
     Truth,
     backward_concept,
+    count_word_concepts,
     effect_states,
     is_pair_literal_label,
     is_some_label,
@@ -151,6 +161,9 @@ from semantic_world.corpus.world import (
     THING,
     RuleTerm,
     World,
+    is_part_property,
+    part_and_property,
+    part_of_count,
 )
 from semantic_world.world.links import EXCLUSION as EXCLUSION_LINK
 from semantic_world.world.runtime import RANGE
@@ -164,12 +177,21 @@ SKIP_NO_INSTANCE = "no_instance"
 """No instance satisfies the term, so the statement would be vacuous."""
 SKIP_UNCONFIRMED = "unconfirmed"
 """The cone is too large to enumerate, and the local test does not confirm the statement."""
+SKIP_PARTS = "parts"
+"""The term reads a part property or a count threshold, and ``propositions.part_rule_statements``
+is off (stage d10); before the stage such a term was skipped as a threshold."""
+SKIP_NEGATIVE_PART_PROPERTY = "negative_part_property"
+"""The term needs a part property to be false (stage d10): the gated feature is false of a thing
+without the part and of a thing whose part lacks the property, and the language has no phrase
+for that disjunction (a with-phrase states a part property only positively)."""
 SKIP_REASONS = (
     SKIP_THRESHOLD,
+    SKIP_NEGATIVE_PART_PROPERTY,
     SKIP_MAX_LITERALS,
     SKIP_NO_WORD,
     SKIP_NO_INSTANCE,
     SKIP_UNCONFIRMED,
+    SKIP_PARTS,
 )
 
 _POSITIVE_OPTIONS = tuple((q, True) for q in POSITIVE_ORDER)
@@ -311,6 +333,34 @@ class Facts:
         report. Kept apart from ``verbs``, which the relation facts, the causal statements, the
         blocked sentences, and the test sets draw from."""
         self.place_projections = of_type("place_patient_projection")
+        # Stage d10: the parts. The shared part properties' adjectives with a word, the gated
+        # part property features whose part has a noun and whose adjective has a word, and the
+        # counts of the rich kinds of part whose part has a noun; the numbers a count can state
+        # are those the language's words say exactly ("only one" always, the bare number word
+        # when ``quantifiers.numbers.expresses`` is ``exact``).
+        self.part_adjectives = of_type("part_property")
+        """The shared part properties (``PARTPROPERTY.<m>``) that have an adjective: the topics
+        of the feature documents about parts."""
+        self.part_properties = tuple(
+            f
+            for f in world.part_properties
+            if part_and_property(f)[0] in self.features[HAS]
+            and part_and_property(f)[1] in self.part_adjectives
+        )
+        """The gated part property features (``PART.<n>.PARTPROPERTY.<m>``) that the language
+        can state: a part property predicate, or a with-phrase with an adjective."""
+        self.counts = tuple(
+            label for label in world.count_labels if part_of_count(label) in self.features[HAS]
+        )
+        """The counts (``COUNT.PART.<n>``) whose part has a noun: what a count predicate, or a
+        counted with-phrase, is about."""
+        numbers = range(1, world.largest_count + 1)
+        if config.quantifiers.numbers_expresses != EXACT:
+            numbers = range(1, min(1, world.largest_count) + 1)  # "only one" alone says exactly
+        self.count_numbers: tuple[int, ...] = tuple(
+            n for n in numbers if all(c in self.named for c in count_word_concepts(Count(EXACT, n)))
+        )
+        """The numbers an exact count can state with the language's words."""
         self.level = {label: info.level for label, info in world.category.items()}
         self.place_level = {label: info.level for label, info in world.place_category.items()}
         self._class_facts: dict[tuple, tuple[Proposition, ...]] = {}
@@ -355,6 +405,50 @@ class Facts:
         """Whether every concept the proposition needs has a word."""
         return all(label in self.named for label in proposition.concepts(self.world))
 
+    def restates_part(self, term: CategoryTerm, predicate: Predicate) -> bool:
+        """Whether a class-level fact about a term would say again, or contradict, what the
+        term's restriction says of a kind of part (stage d10): the kind of part itself after a
+        with-phrase about a property or a count of it ("birds with long wings have wings"), the
+        same part property ("birds with long wings have long wings"), or a count of a kind of
+        part the restriction counts ("birds with two wings have two wings"). A with-phrase that
+        names the part, or counts it, before a property of it ("dogs with tails have long
+        tails", "birds with two wings have long wings") states something, and so does a count
+        after a property. A plain part literal is left as it was before this stage ("birds with
+        wings have wings" was a candidate, and the corpus with the part settings off is the
+        corpus of before)."""
+        for literal in term.restriction:
+            if literal.counted:
+                if predicate.kind == COUNT_KIND and predicate.label == literal.feature:
+                    return True
+                named = part_of_count(literal.feature)
+            elif is_part_property(literal.feature):
+                if predicate.kind == PART_PROPERTY_KIND and predicate.label == literal.feature:
+                    return True
+                named = part_and_property(literal.feature)[0]
+            else:
+                continue
+            if predicate.kind == HAS and predicate.label == named:
+                return True
+        return False
+
+    def avoided_features(self, predicate: Predicate) -> tuple[str, ...]:
+        """The features a mention of a sentence's subject must not state as a modifier, because
+        the sentence says them: the predicate's own label; for a comparative, the poles of its
+        dimension; and (stage d10) for a part property or a count, its kind of part ("the owl
+        with wings had long wings"), and for a kind of part, its count and its part properties
+        ("the dog with three legs had legs")."""
+        label = predicate.label
+        if predicate.kind == COMPARATIVE:
+            return (f"{label}.{HIGH}", f"{label}.{LOW}")
+        if predicate.kind == COUNT_KIND:
+            return (label, part_of_count(label))
+        if predicate.kind == PART_PROPERTY_KIND:
+            return (label, part_and_property(label)[0])
+        if predicate.kind == HAS:
+            properties = tuple(p for p in self.part_properties if part_and_property(p)[0] == label)
+            return (label, f"{COUNT_MARK}{label}", *properties)
+        return (label,)
+
     # Class level -----------------------------------------------------------------------------
 
     def class_predicates(
@@ -385,6 +479,8 @@ class Facts:
             ]
             return predicates
         predicates = [Predicate(kind, f) for kind in (IS, HAS, CAN) for f in self.features[kind]]
+        if self.config.propositions.part_class_facts:
+            predicates += self.part_predicates()
         predicates += [Predicate(PROJECTION, p) for p in self.projections]
         if category != THING:
             comparison = self.comparison_class(category)
@@ -400,18 +496,38 @@ class Facts:
                 predicates.append(Predicate(VERB, verb, CategoryTerm(patient)))
         return predicates
 
+    def part_predicates(self, instance: str | None = None) -> list[Predicate]:
+        """The predicates about parts (stage d10): a part property predicate for every gated
+        part property the language can state, and a count predicate for every count and every
+        number the words say exactly; for an instance, the one count it has of each kind of
+        part, when it has the part at all."""
+        predicates = [Predicate(PART_PROPERTY_KIND, f) for f in self.part_properties]
+        for label in self.counts:
+            if instance is None:
+                numbers: tuple[int, ...] = self.count_numbers
+            else:
+                index = self.truth.instance_index[instance]
+                number = int(self.world.count_column(label)[index])
+                numbers = (number,) if number in self.count_numbers else ()
+            predicates += [Predicate(COUNT_KIND, label, count=Count(EXACT, n)) for n in numbers]
+        return predicates
+
     def class_fact(
         self, subject: CategoryTerm, predicate: Predicate, negative: bool = False
     ) -> Proposition | None:
         """The strongest true proposition that the language can state, asserting a predicate of
         a subject, or denying it with ``negative``; None when there is none. A scalar pole takes
-        no quantifier; membership takes a universal."""
+        no quantifier; membership takes a universal; a count (stage d10) is never negated."""
         if predicate.kind == COMPARISON:
             options: tuple[tuple[str | None, bool], ...] = ((None, not negative),)
         elif predicate.kind == COMPARATIVE:
             if negative:
                 return None  # a comparative is never negated: it is said the other way round
             options = ((None, True),)
+        elif predicate.kind == COUNT_KIND:
+            if negative:
+                return None  # a count says the number the members have
+            options = _POSITIVE_OPTIONS
         elif predicate.kind == MEMBER:
             options = ((NEC_NO, True), (NO, True)) if negative else ((NEC_ALL, True), (ALL, True))
         else:
@@ -470,6 +586,8 @@ class Facts:
         (every other instance, or ``patients``)."""
         index = self.truth.instance_index[instance]
         predicates = [Predicate(kind, f) for kind in (IS, HAS, CAN) for f in self.features[kind]]
+        if self.config.propositions.part_descriptions:
+            predicates += self.part_predicates(instance)
         predicates += [Predicate(PROJECTION, p) for p in self.projections]
         path = [c for c in self.truth.paths[index] if c in self.named]
         predicates += [Predicate(COMPARISON, p, comparison=c) for p in self.poles for c in path]
@@ -617,6 +735,24 @@ class Facts:
                 count = int(world.column(feature)[members].sum())
                 if 0 < count < len(members):
                     options += [Literal(feature), Literal(feature, False)]
+            if self.config.propositions.part_class_facts:
+                # the part literals (stage d10): a part property, positive, "owls with long
+                # wings", and an exact count, "dogs with three legs", that some members satisfy
+                # and not all
+                for feature in self.part_properties:
+                    if feature in stated:
+                        continue
+                    count = int(world.column(feature)[members].sum())
+                    if 0 < count < len(members):
+                        options.append(Literal(feature))
+                for label in self.counts:
+                    if label in stated:
+                        continue
+                    counts = world.count_column(label)[members]
+                    for number in self.count_numbers:
+                        count = int((counts == number).sum())
+                        if 0 < count < len(members):
+                            options.append(Literal(label, True, Count(EXACT, number)))
             for pole in self.poles:
                 if pole in stated:
                     continue
@@ -857,12 +993,13 @@ class Facts:
 
     def rule_statements_reading(self, feature: str) -> tuple[Proposition, ...]:
         """The rule statements in which a feature appears in the restriction: what the feature
-        makes possible."""
+        makes possible. For a kind of part (stage d10), the statements that read its count or
+        one of its part properties too ("things with at least two wings can fly")."""
         return tuple(
             p
             for p in self.rule_statements()
             if isinstance(p.subject, CategoryTerm)
-            and any(literal.feature == feature for literal in p.subject.restriction)
+            and any(_reads(literal, feature) for literal in p.subject.restriction)
         )
 
     def _build_rule_statements(self) -> tuple[Proposition, ...]:
@@ -912,7 +1049,22 @@ class Facts:
         if term.threshold:
             skipped[SKIP_THRESHOLD] += 1
             return None
+        if term.reads_parts and not self.config.propositions.part_rule_statements:
+            skipped[SKIP_PARTS] += 1
+            return None
+        if any(not value and is_part_property(label) for label, value in term.literals):
+            skipped[SKIP_NEGATIVE_PART_PROPERTY] += 1
+            return None
         literals = tuple(Literal(label, value) for label, value in term.literals)
+        # a count threshold (stage d10, WM.90): "at least k" when the term needs it, "at most
+        # k - 1" when the term needs its absence; k is at least 2, since the taxonomy's
+        # thresholds leave out its smallest count (features.count_thresholds)
+        for label, threshold, value in term.counts:
+            assert threshold >= 2, (label, threshold)
+            if value:
+                literals += (Literal(label, True, Count(AT_LEAST, threshold)),)
+            else:
+                literals += (Literal(label, True, Count(AT_MOST, threshold - 1)),)
         if cap is not None and len(literals) > cap:
             skipped[SKIP_MAX_LITERALS] += 1
             return None
@@ -1492,3 +1644,13 @@ class Facts:
         if not pool:
             return None
         return pool[int(rng.integers(len(pool)))]
+
+
+def _reads(literal: Literal, feature: str) -> bool:
+    """Whether a literal of a restriction reads a feature: the feature itself, or (stage d10)
+    for a kind of part its count or one of its part properties."""
+    if literal.feature == feature:
+        return True
+    if literal.count is not None:
+        return literal.part == feature
+    return is_part_property(literal.feature) and part_and_property(literal.feature)[0] == feature
