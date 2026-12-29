@@ -357,6 +357,20 @@ class PropositionsConfig:
     fluent's weight of 1 (the stage d9a follow-up, WM.197). 1, the default: each computed fact is
     one candidate beside each fluent, pole, and pair fluent (WM.E566). 0: no computed state or
     change is drawn, while the state sets keep their computed items."""
+    computed_causal_statements: bool
+    """Whether the causal statements with a computed literal are made (stage d9b, WM.79): "things
+    that go to places are next to them before". Off, the computed literals of the preconditions
+    make no statement, as before the stage."""
+    ending_statements: bool
+    """Whether the automatic ending of a move is stated as an effect (stage d9b, WM.82): "things
+    that go to places become near no things". Off, the endings make no statement."""
+    link_statements: bool
+    """Whether the links between pair fluents are stated in the documents about pair fluents
+    (stage d9b, WM.82): "things that hold things are near them". Off, no link is stated."""
+    adjacency_facts: bool
+    """Whether the adjacency of two categories of places is a class-level fact (stage d9b,
+    WM.83): "most deserts are next to meadows". Off, the documents about places say nothing of
+    their neighbors at the class level."""
     restriction_rate: float
     """The probability that the subject of a class-level fact in an encyclopedic document takes
     a restriction ("red penguins")."""
@@ -379,6 +393,10 @@ class PropositionsConfig:
             "computed_states": self.computed_states,
             "neighbor_statements": self.neighbor_statements,
             "computed_state_weight": self.computed_state_weight,
+            "computed_causal_statements": self.computed_causal_statements,
+            "ending_statements": self.ending_statements,
+            "link_statements": self.link_statements,
+            "adjacency_facts": self.adjacency_facts,
         }
 
 
@@ -891,6 +909,10 @@ def _read_propositions(node: _Node) -> PropositionsConfig:
         computed_states=node.bool("computed_states", True),
         neighbor_statements=node.bool("neighbor_statements", True),
         computed_state_weight=node.number("computed_state_weight", 1.0, min=0),
+        computed_causal_statements=node.bool("computed_causal_statements", True),
+        ending_statements=node.bool("ending_statements", True),
+        link_statements=node.bool("link_statements", True),
+        adjacency_facts=node.bool("adjacency_facts", True),
         restriction_rate=node.probability("restriction_rate", 0.1),
         event_tense=event_tense,
     )

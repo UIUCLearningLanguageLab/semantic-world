@@ -37,6 +37,7 @@ from semantic_world.corpus.grammar import INSTANCE_NP, NounPhrase
 from semantic_world.corpus.lexicon import PHASE_D_TYPES
 from semantic_world.corpus.planner import (
     CAUSAL,
+    LINK_SECTION,
     PARTICIPANTS,
     PROFILE_SECTION,
     RELATION,
@@ -58,6 +59,7 @@ from semantic_world.corpus.propositions import (
     NEC_QUANTIFIERS,
     NO,
     PLACE_EVENT,
+    PLACE_RELATION,
     PROJECTION,
     QUANTIFIERS,
     SOME,
@@ -467,6 +469,18 @@ def test_documents_about_places_and_pair_fluents(cases, runs, name) -> None:
                     else:
                         assert predicate.patient.category in planner._siblings[topic]
                     assert subject.category in facts.categories
+                elif predicate.kind == PLACE_RELATION:
+                    # an adjacency fact (stage d9b): the topic as the subject or as the patient,
+                    # and another category of places on the other side; its contrast says the
+                    # same of a sibling of the topic
+                    assert sentence.section in (RELATION, "contrast")
+                    sides = (subject.category, predicate.patient.category)
+                    if sentence.section == RELATION:
+                        assert topic in sides
+                    else:
+                        assert any(side in planner._siblings[topic] for side in sides)
+                    assert truth.is_place_term(subject)
+                    assert truth.is_place_term(predicate.patient)
                 else:
                     # about the topic, a subcategory, or a sibling (a contrast, a comparison)
                     assert truth.is_place_term(subject)
@@ -501,6 +515,14 @@ def test_documents_about_places_and_pair_fluents(cases, runs, name) -> None:
                     assert proposition.grounding["can_hold"] is True
                     assert all(p.profile for p in seen), "the profile statements come first"
                     assert "profile" in sentence.readings
+                elif proposition.link:
+                    # a link statement (stage d9b): after the profile statements, before the
+                    # causal statements, about the topic's pairs
+                    assert sentence.section == LINK_SECTION and subject.pair_fluent == topic
+                    assert proposition in facts.link_statements(topic)
+                    assert proposition.grounding["can_hold"] is True
+                    assert all(p.profile or p.link for p in seen), "the links come next"
+                    assert "profile" in sentence.readings
                 else:
                     assert proposition.causal and sentence.section == CAUSAL
                     assert pair_fluent_of_label(predicate.label) == topic
@@ -511,8 +533,10 @@ def test_documents_about_places_and_pair_fluents(cases, runs, name) -> None:
             profile = facts.profile_statements(topic)
             assert [p for p in seen if p.profile] == list(profile)
             assert len(seen) == len(set(seen))
+            links = facts.link_statements(topic)
+            assert [p for p in seen if p.link] == list(links)[: len([p for p in seen if p.link])]
             causal = facts.causal_statements(pair_fluent=topic)
-            assert len(seen) == min(document.drawn_length, len(profile) + len(causal))
+            assert len(seen) == min(document.drawn_length, len(profile) + len(links) + len(causal))
     # every kind of topic appears in a run of this size
     assert all(topics[kind] > 0 for kind in ("place_category", "place_event", "pair_fluent"))
     assert topics["place_feature"] > 0

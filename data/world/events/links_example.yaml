@@ -1,0 +1,57 @@
+# A worked example of the three kinds of link between pair fluents between entities that can
+# all hold (stage d9b of phase (d), WM.82). Over abstract labels, on the tiny world with one
+# location fluent (PAIRFL.4, which the configuration's pair_fluents.locations makes): PAIRFL.1
+# ("leads") is asymmetric and functional, PAIRFL.2 ("is ahead of") asymmetric, PAIRFL.3
+# ("trails") general, and the file's links include PAIRFL.1 in PAIRFL.2 (whoever leads another
+# is ahead of it), scope PAIRFL.2 to the location fluent (an entity is ahead of another only at
+# the same place), and exclude PAIRFL.1 and PAIRFL.3 from each other (whoever leads another does
+# not trail it). No pair fluent carries, so every drawn move ends every pair of the mover on
+# PAIRFL.2 with the origin scope, and with it, through the inclusion, every pair on PAIRFL.1
+# (WM.115). EVENTTYPE2.1.1 ("take the lead") adds PAIRFL.1(agent, patient) and gains the compiled
+# literals of the inclusion and the exclusion; EVENTTYPE2.1.2 ("give up the lead") needs the
+# pair and deletes it; EVENTTYPE2.2.1 ("overtake") adds PAIRFL.2(agent, patient) and gains the
+# scope's literal; EVENTTYPE2.2.2 ("fall behind") adds PAIRFL.3(agent, patient) and gains the
+# exclusion's literal. The corpus states on this world what no shipped world can show at seed 1
+# (the standing rule of WM.198): a link statement in the backward frame ("things that things
+# lead are behind them"), an exclusion whose two pair fluents can both hold (the default world's
+# exclusion is of a pair fluent that never holds, an empty truth under WM.92), and the automatic
+# ending of a scoped pair fluent that does not carry ("things that go to places become ahead of
+# no things"), since in the default world every move carries the attachment's group along and
+# keeps the group's pairs. Event types not listed are sampled. Use it with the tiny world:
+# data/world/tiny_links.yaml names it as event_types.event_file, relative to the configuration
+# file's folder.
+
+pair_fluents:
+  PAIRFL.1:                                                                # leads
+    symmetry: asymmetric
+    functional: true
+    initial_rate: 0.2
+  PAIRFL.2:                                                                # is ahead of
+    symmetry: asymmetric
+    functional: false
+    initial_rate: 0.3
+  PAIRFL.3:                                                                # trails
+    symmetry: general
+    functional: false
+    initial_rate: 0.2
+links:
+  LINK.1: {kind: inclusion, first: PAIRFL.1, second: PAIRFL.2}
+  LINK.2: {kind: scope, first: PAIRFL.2, second: PAIRFL.4}
+  LINK.3: {kind: exclusion, first: PAIRFL.1, second: PAIRFL.3}
+event_types:
+  EVENTTYPE2.1.1:                                                          # take the lead
+    requirement: "TRUE"
+    precondition: "TRUE"
+    effects: ["PAIRFL.1(agent, patient) := 1"]
+  EVENTTYPE2.1.2:                                                          # give up the lead
+    requirement: "TRUE"
+    precondition: "PAIRFL.1(agent, patient)"
+    effects: ["PAIRFL.1(agent, patient) := 0"]
+  EVENTTYPE2.2.1:                                                          # overtake
+    requirement: "TRUE"
+    precondition: "TRUE"
+    effects: ["PAIRFL.2(agent, patient) := 1"]
+  EVENTTYPE2.2.2:                                                          # fall behind
+    requirement: "TRUE"
+    precondition: "TRUE"
+    effects: ["PAIRFL.3(agent, patient) := 1"]

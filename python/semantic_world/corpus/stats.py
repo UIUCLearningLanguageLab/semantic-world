@@ -87,6 +87,7 @@ from semantic_world.corpus.planner import (
     COMPARATIVE_STRENGTH,
     EVENT_SECTION,
     INITIAL_STATE,
+    LINK_SECTION,
     PARTICIPANTS,
     PLACE_COMPARATIVE,
     PLACE_DESCRIPTION,
@@ -129,6 +130,8 @@ from semantic_world.corpus.propositions import (
     VERB,
     CategoryTerm,
     EventTerm,
+    is_computed_pair_label,
+    is_pair_label,
     is_same_label,
     is_some_label,
     is_someof_label,
@@ -426,6 +429,8 @@ def _places(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
         "membership_sentences": kinds[MEMBER],
         "nec_sentences": sum(s.proposition.quantifier in NEC_QUANTIFIERS for s in about),
         "relation_sentences": len(relations),
+        # the adjacency of two categories of places (stage d9b, WM.83)
+        "adjacency_sentences": kinds[PLACE_RELATION],
     }
 
 
@@ -496,7 +501,11 @@ def _states(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
     # move literal, a profile's literal, another pair literal, or a fluent)
     truth = planner.truth
     computed = [s for s in sentences if s.proposition.predicate.kind == COMPUTED_STATE]
-    neighbors = sum(s.proposition.predicate.kind == PLACE_RELATION for s in sentences)
+    # the neighbor descriptions (stage d9a), not the class-level adjacency facts of stage d9b
+    neighbors = sum(
+        s.proposition.predicate.kind == PLACE_RELATION and s.proposition.level == INSTANCE
+        for s in sentences
+    )
     causes: Counter[str] = Counter()
     for s in sentences:
         p = s.proposition
@@ -576,12 +585,20 @@ def _causal(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
     pair_sentences = [s for s in sentences if s.proposition.predicate.pair_literal]
     labels = Counter(
         "same" if is_same_label(p.predicate.label)
+        else "computed" if is_computed_pair_label(p.predicate.label)
+        else "ending" if p.predicate.kind == EFFECT
         else "some" if is_some_label(p.predicate.label)
         else "someof" if is_someof_label(p.predicate.label)
         else "pair"
         for p in statements
         if p.predicate.pair_literal
+        and (p.predicate.kind != EFFECT or not is_pair_label(p.predicate.label))
     )  # fmt: skip
+    labels["pair"] += sum(
+        p.predicate.pair_literal and p.predicate.kind == EFFECT and is_pair_label(p.predicate.label)
+        for p in statements
+    )
+    link_statements = planner.facts.link_statements()
     return {
         "causal_sentences": len(sentences),
         "effect_sentences": kinds[EFFECT],
@@ -596,6 +613,9 @@ def _causal(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
             "same": labels["same"],
             "some": labels["some"],
             "someof": labels["someof"],
+            # the computed literals and the automatic endings (stage d9b)
+            "computed": labels["computed"],
+            "ending": labels["ending"],
         },
         "place_event_statements": sum(p.subject.place_event(planner.world) for p in statements),
         "pair_literal_sentences": len(pair_sentences),
@@ -615,6 +635,18 @@ def _causal(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
         # the profile statements that the documents about pair fluents state (stage c5b)
         "profile_sentences": sum(
             s.section == PROFILE_SECTION for d in documents for s in d.sentences
+        ),
+        # the link statements (stage d9b, WM.82): those the language can make, by the kind of
+        # link they state, and the sentences of the documents about pair fluents
+        "link_statements": {
+            "inclusion": sum(p.polarity for p in link_statements),
+            "exclusion": sum(not p.polarity for p in link_statements),
+        },
+        "link_sentences": sum(s.section == LINK_SECTION for d in documents for s in d.sentences),
+        "backward_link_sentences": sum(
+            s.section == LINK_SECTION and s.frame == BACKWARD
+            for d in documents
+            for s in d.sentences
         ),
     }
 

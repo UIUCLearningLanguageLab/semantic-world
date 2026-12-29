@@ -38,7 +38,7 @@ NEW_KINDS = {"computed", "link", "place_coordinate", "part_property", "count"}
 (``SAME.PAIRFL.k``, a computed fact since stage d1, is the exception: the corpus stated it in
 phase (c))."""
 NEW_LABELS = re.compile(
-    r"\b(CHAIN\.|LINK\.|(?<![A-Z]\.)PLACECOORDINATE\.|COUNT\.PART\.|"
+    r"\b(CHAIN\.|(?<![A-Z]\.)PLACECOORDINATE\.|COUNT\.PART\.|"
     r"PART\.\d+\.PARTPROPERTY\.|SOME\.PAIRFL\.\d+\.WITH\.|SOMEOF\.PAIRFL\.\d+\.WITH\.)"
 )
 """The labels of those kinds, and the poles of the coordinates (not a coordinate named inside
@@ -46,8 +46,10 @@ a computed fact's label, such as ``VIA.PAIRFL.5.HIGHER.PLACECOORDINATE.3``, whic
 states), as they would appear in a
 document's logical form, a test item, or a lexeme, that no sentence states yet: since stage d9a
 the computed facts of forms 1 and 3 (``PARTNERS``, ``VIA``, ``VIAOF``) are stated
-(``test_corpus_stage_d9a.py``), and the chain facts, the links, the coordinates, the counts, the
-part properties, and the form-2 facts wait for stages d9b to d11."""
+(``test_corpus_stage_d9a.py``), since stage d9b the links (``test_corpus_stage_d9b.py``; a link
+statement's grounding names the link symbols it re-reads), and the chain facts, the
+coordinates, the counts, the part properties, and the form-2 facts wait for stages d10 and
+d11."""
 
 
 def _new_symbols(definition) -> set[str]:
@@ -67,8 +69,8 @@ def test_no_sentence_or_item_names_a_new_symbol(cases, runs, name) -> None:
     assert new, "the test needs a world with symbols of the new kinds"
     # since stage d8a the lexicon has words for some of the new symbols (the computed facts
     # with a pair reading, the adjacency relation, the part properties, the arrangement facts);
-    # stage d9a states the computed facts of forms 1 and 3, and no sentence or item uses the
-    # others yet
+    # stage d9a states the computed facts of forms 1 and 3, stage d9b the links, and no
+    # sentence or item uses the others yet
     lexicon = corpus.planner.lexicon
     old_lexemes = {
         x.concept for x in lexicon.lexemes if lexicon.concept(x.concept).type not in PHASE_D_TYPES

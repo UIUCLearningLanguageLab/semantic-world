@@ -3,11 +3,11 @@
 One test compares the figures of the tiny world and corpus, regenerated in memory into a
 temporary folder, with the snapshot (the fast tier), and one the figures of the default world and
 corpus (the slow tier); the ``tiny_pairs`` (stage c2b), ``tiny_place_chain`` (stage c3a),
-``tiny_carry`` (stage d3b), ``tiny_assembly`` (stage d5b), and ``tiny_link_ending`` (the stage
-d9a follow-up) worlds are compared the same way, without a corpus. The snapshot is rewritten on
-purpose by ``python -m semantic_world.figures snapshot``, which reads ``runs/`` and prints what
-moved; the tests never read ``runs/``. The baselines of the off settings in the same file are
-checked by ``tests/world/test_world_off_settings.py``.
+``tiny_carry`` (stage d3b), ``tiny_assembly`` (stage d5b), ``tiny_link_ending`` (the stage d9a
+follow-up), and ``tiny_links`` (stage d9b) worlds are compared the same way, without a corpus.
+The snapshot is rewritten on purpose by ``python -m semantic_world.figures snapshot``, which
+reads ``runs/`` and prints what moved; the tests never read ``runs/``. The baselines of the off
+settings in the same file are checked by ``tests/world/test_world_off_settings.py``.
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ WORLD_NAMES = [
     "tiny_carry",
     "tiny_assembly",
     "tiny_link_ending",
+    "tiny_links",
 ]
 
 

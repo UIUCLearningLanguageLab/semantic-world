@@ -32,6 +32,7 @@ from semantic_world.corpus.propositions import (
     NEC_QUANTIFIERS,
     PAIR_STATE,
     PLACE_EVENT,
+    PLACE_RELATION,
     STATE,
     VERB,
     CategoryTerm,
@@ -204,11 +205,16 @@ def test_entity_topics_draw_capacity_facts_about_places_as_agents(cases, name) -
                 drawn = planner._first_fact(rng, agent_side, negative, stated_events)
                 assert drawn is not None and drawn.predicate.kind == PLACE_EVENT
                 assert drawn.subject == term
-    # a category of places is still the agent of nothing, and the patient of the same facts
+    # a category of places is the agent of nothing but the adjacency facts (stage d9b), and
+    # the patient of the same facts and of the adjacency facts
     for place in facts.place_categories:
-        assert planner._relation_candidates(CategoryTerm(place), True) == []
         assert all(
-            predicate.kind == PLACE_EVENT and predicate.patient == CategoryTerm(place)
+            subject == CategoryTerm(place) and predicate.kind == PLACE_RELATION
+            for subject, predicate in planner._relation_candidates(CategoryTerm(place), True)
+        )
+        assert all(
+            predicate.kind in (PLACE_EVENT, PLACE_RELATION)
+            and predicate.patient == CategoryTerm(place)
             for _, predicate in planner._relation_candidates(CategoryTerm(place), False)
         )
 

@@ -165,6 +165,7 @@ from semantic_world.corpus.propositions import (
     Proposition,
     Truth,
     backward_concept,
+    is_computed_pair_label,
     is_same_label,
     is_some_label,
     is_someof_label,
@@ -201,7 +202,20 @@ and of two places."""
 PROFILE_SECTION = "profile"
 """The section of a profile statement (stage c5b), in a document about a pair fluent, before
 its causal statements."""
-TEMPLATE = (MEMBERSHIP, DEFINING, CHARACTERISTIC, RARER, RELATION, RULE, PROFILE_SECTION, CAUSAL)
+LINK_SECTION = "link"
+"""The section of a link statement (stage d9b, WM.82), in a document about a pair fluent, after
+its profile statements and before its causal statements."""
+TEMPLATE = (
+    MEMBERSHIP,
+    DEFINING,
+    CHARACTERISTIC,
+    RARER,
+    RELATION,
+    RULE,
+    PROFILE_SECTION,
+    LINK_SECTION,
+    CAUSAL,
+)
 """The sections of an encyclopedic document, in the order of the template."""
 TOPIC = "topic"
 SUBCATEGORY = "subcategory"
@@ -719,14 +733,24 @@ class Planner:
                 self.frames["backward_only"] += 1
                 return BACKWARD
             return FORWARD
+        if fact.link:
+            # a link statement (stage d9b) is backward at the rate when its predicate's symbol
+            # is a pair fluent with a backward word that is not symmetric: "things that things
+            # hold are carried by them"
+            label = predicate.label
+            if not self.has_frames(label) or self.world.symmetric(label):
+                return FORWARD
+            chosen = BACKWARD if frames.random() < self.config.lexicon.backward_rate else FORWARD
+            self.frames[f"{chosen}_by_rate"] += 1
+            return chosen
         if not (fact.causal and predicate.pair_literal):
             return FORWARD
         label = predicate.label
         if is_someof_label(label):
             self.frames["backward_only"] += 1
             return BACKWARD
-        if is_some_label(label) or is_same_label(label):
-            return FORWARD
+        if is_some_label(label) or is_same_label(label) or is_computed_pair_label(label):
+            return FORWARD  # a computed fact has no backward word (stage d9b)
         assert isinstance(fact.subject, EventTerm)
         swapped = dataclasses.replace(fact.subject, role=other_role(fact.subject.role))
         if (
@@ -748,6 +772,8 @@ class Planner:
 
     def _section(self, fact: Proposition) -> str:
         kind = fact.predicate.kind
+        if fact.link:
+            return LINK_SECTION
         if fact.profile:
             return PROFILE_SECTION
         if fact.causal:
@@ -756,7 +782,7 @@ class Planner:
             return RULE
         if kind == MEMBER:
             return MEMBERSHIP
-        if kind in (VERB, PLACE_EVENT):
+        if kind in (VERB, PLACE_EVENT, PLACE_RELATION):
             return RELATION
         if kind in (COMPARISON, COMPARATIVE) or fact.quantifier == MOST:
             return CHARACTERISTIC
@@ -922,14 +948,27 @@ class Planner:
         if facts.is_place_category(topic.category):
             # a category of places (stage c5b) is the patient of the place event types with a
             # verb, with a category of entities as the agent ("owls can go to deserts"), and
-            # the agent of nothing
+            # the agent of nothing; since stage d9b (WM.83) it is next to, and is what another
+            # category of places is next to, when the adjacency relation has a preposition
+            relation = self._adjacency
             if as_agent:
-                return []
-            return [
+                if relation is None:
+                    return []
+                return [
+                    (topic, Predicate(PLACE_RELATION, relation, CategoryTerm(other)))
+                    for other in facts.place_categories
+                ]
+            found: list[tuple[CategoryTerm, Predicate]] = [
                 (CategoryTerm(other), Predicate(PLACE_EVENT, verb, topic))
                 for verb in facts.place_verbs
                 for other in facts.categories
             ]
+            if relation is not None:
+                found += [
+                    (CategoryTerm(other), Predicate(PLACE_RELATION, relation, topic))
+                    for other in facts.place_categories
+                ]
+            return found
         pairs = [(verb, other) for verb in facts.verbs for other in facts.categories]
         if as_agent:
             # the facts about the two-place event types ("owls eat mice"), and (Jon's ruling 1
@@ -1094,14 +1133,23 @@ class Planner:
             return None
         return kinds[int(rng.choice(len(kinds), p=counts / counts.sum()))]
 
+    @property
+    def _adjacency(self) -> str | None:
+        """The adjacency relation between places when a class-level fact can be about it
+        (stage d9b, WM.83): it has a preposition, and ``propositions.adjacency_facts`` is on."""
+        if not self.config.propositions.adjacency_facts:
+            return None
+        return self.facts.place_relation
+
     def _has_relations(self, topic: str) -> bool:
         """Whether a category has relation facts to state at all: for a category of places
-        (stage c5b), the place event types with a verb and a category of entities as the agent;
-        for a category of entities, the two-place event types with a word, or (Jon's ruling 1
-        of WM.76) the place event types with a verb and a category of places as the patient."""
+        (stage c5b), the place event types with a verb and a category of entities as the agent,
+        or (stage d9b) the adjacency relation with a preposition; for a category of entities,
+        the two-place event types with a word, or (Jon's ruling 1 of WM.76) the place event
+        types with a verb and a category of places as the patient."""
         places = bool(self.facts.place_verbs)
         if self.facts.is_place_category(topic):
-            return bool(places and self.facts.categories)
+            return bool(places and self.facts.categories) or self._adjacency is not None
         return bool(self.facts.verbs or (places and self.facts.place_categories))
 
     def _category_document(self, kind: str, rngs: dict[str, np.random.Generator]) -> _Draft:
@@ -1179,6 +1227,7 @@ class Planner:
         rules: list[Proposition] = []
         causal: list[Proposition] = []
         profiles: list[Proposition] = []
+        links: list[Proposition] = []
         topic_kind = VERB
         if is_pair:
             # a document about a pair fluent (``WORLD_PHASE_C.md``, "Feature documents about a
@@ -1186,6 +1235,7 @@ class Planner:
             # about the event types that add it, delete it, and need it, its SAME and SOME
             # statements among them
             profiles = list(facts.profile_statements(topic))
+            links = list(facts.link_statements(topic))
             causal = list(facts.causal_statements(pair_fluent=topic))
         elif is_fluent:
             causal = list(facts.causal_statements(fluent=topic))
@@ -1237,10 +1287,14 @@ class Planner:
             left = [r for r in rules if self._key(r) not in stated]
             causal_left = [c for c in causal if self._key(c) not in stated]
             profiles_left = [c for c in profiles if self._key(c) not in stated]
+            links_left = [c for c in links if self._key(c) not in stated]
             fact: Proposition | None
             if profiles_left:
                 # the profile statement of a pair fluent comes first (stage c5b)
                 fact = profiles_left[0]
+            elif links_left:
+                # then its link statements (stage d9b, WM.82), in link order
+                fact = links_left[0]
             elif statements_only:
                 # a document about a fluent, or about a pair fluent, holds causal statements
                 # alone, one per sentence, until it reaches its length or has stated every

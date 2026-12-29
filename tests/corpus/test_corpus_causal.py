@@ -59,6 +59,7 @@ from semantic_world.corpus.propositions import (
     EventTerm,
     Predicate,
     Proposition,
+    is_computed_pair_label,
     is_pair_label,
     is_pair_literal_label,
     is_same_label,
@@ -557,15 +558,20 @@ def test_false_causal_items_are_false_under_nec_and_observed_marks_agree(cases, 
                 if "condition" in form["subject"]:
                     record_entry["condition"] = form["subject"]["condition"]
                 label = form["predicate"]["label"]
-                if is_pair_label(label) or is_same_label(label):
-                    # a pair or SAME (stage c5b): the role of the literal's second argument
+                if is_pair_label(label) or is_same_label(label) or is_computed_pair_label(label):
+                    # a pair or SAME (stage c5b), or a computed fact (stage d9b): the role of
+                    # the literal's second argument
                     other = PATIENT if form["subject"]["role"] == AGENT else AGENT
                     record_entry["second"] = other
                 assert "causal" not in form and item.meta["causal"] == record_entry
                 assert item.input["document"] is None
                 # a base fluent or a numeric fluent, or (since stage c5b) a pair literal: a
                 # pair fluent, SAME on one, or SOME of one, with a preposition
-                if is_pair_literal_label(label):
+                if is_computed_pair_label(label):
+                    # a computed literal (stage d9b): a fact with a preposition
+                    assert label in facts.computed_prepositions
+                    pair_items += 1
+                elif is_pair_literal_label(label):
                     assert pair_fluent_of_label(label) in facts.pair_prepositions
                     pair_items += 1
                 else:
@@ -1000,7 +1006,8 @@ def test_feature_documents_about_event_types_and_fluents(runs) -> None:
             # a document about a pair fluent (stage c5b): statements alone, its profile
             # statement and the causal statements whose literal reads it
             topics["pair_fluent"] += 1
-            assert all(s.proposition.profile for s in others)
+            # its profile statements and, since stage d9b, its link statements
+            assert all(s.proposition.profile or s.proposition.link for s in others)
             assert all(pair_fluent_of_label(s.proposition.predicate.label) == topic for s in causal)
             statements = facts.causal_statements(pair_fluent=topic)
             profile = facts.profile_statements(topic)

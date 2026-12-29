@@ -169,10 +169,12 @@ from semantic_world.corpus.propositions import (
     EVENT,
     EXACT,
     FEATURE_KINDS,
+    FIRST_ARGUMENT,
     HAS,
     HIGH,
     INSTANCE,
     IS,
+    LINK,
     LOW,
     LOWERS,
     MEMBER,
@@ -182,6 +184,7 @@ from semantic_world.corpus.propositions import (
     PAIR_STATE,
     PATIENT,
     PLACE_EVENT,
+    PLACE_RELATION,
     PRECONDITION,
     PREPOSITIONAL_STATE_KINDS,
     PROFILE,
@@ -292,6 +295,12 @@ CAUSAL_LEVELS = (CAUSAL_EFFECT, CAUSAL_PRECONDITION)
 """The two causal "levels" of the test sets: their items are class-level propositions, and the
 sets are named by the kind of statement."""
 _CAUSAL_KIND = {CAUSAL_EFFECT: EFFECT, CAUSAL_PRECONDITION: PRECONDITION}
+LINK_LEVEL = "link"
+"""The builder's level of the link sets (stage d9b, ``WORLD_PHASE_D.md``, "Test sets"): the link
+statements of the world, class-level propositions, enumerated as the profile statements are.
+``link_predicate`` says the statement with another symbol as its predicate, ``link_subject``
+about another pair fluent, and ``link_form`` with the other kind of link (an inclusion for an
+exclusion, and the reverse: the polarity flipped)."""
 PROFILE_LEVEL = "profile"
 """The builder's level of the profile sets (stage c5b, ``WORLD_PHASE_C.md``, "Test sets"): the
 profile statements of the world, class-level propositions, enumerated as the causal statements
@@ -315,6 +324,7 @@ ITEM_LEVELS = (
     CAUSAL_EFFECT,
     CAUSAL_PRECONDITION,
     PROFILE_LEVEL,
+    LINK_LEVEL,
 )
 """The levels that have test sets, in file order (a change is stated in documents only)."""
 TRUE_ITEM = "true_item"
@@ -363,6 +373,7 @@ LEVEL_CHANGES = {
     CAUSAL_EFFECT: (PREDICATE, POLARITY, EVENT_SWAP, ROLE, CONDITION),
     CAUSAL_PRECONDITION: (PREDICATE, POLARITY, EVENT_SWAP, ROLE),
     PROFILE_LEVEL: (PREDICATE, FORM, NUMBER),
+    LINK_LEVEL: (PREDICATE, SUBJECT, FORM),
 }
 """The changes that can apply at each level: only a class-level proposition has a quantifier,
 the ``able_now`` sets take a predicate swap and a subject swap, the state sets those and (stage
@@ -441,6 +452,8 @@ def candidates(
 
     if isinstance(subject, EventTerm):
         return _causal_candidates(facts, proposition, change)
+    if predicate.kind == LINK:
+        return _link_candidates(facts, proposition, change)
     if isinstance(subject, PairTerm) or predicate.kind == PROFILE:
         return _profile_candidates(facts, proposition, change)
     world = facts.world
@@ -481,6 +494,8 @@ def candidates(
     if change == PREDICATE:
         if predicate.kind == PLACE_EVENT:
             return with_predicate(facts.place_verbs)  # another move or act (stage c4c)
+        if predicate.kind == PLACE_RELATION:
+            return []  # the one adjacency relation (stage d9b) has no other to swap with
         if predicate.kind == COMPUTED_STATE:
             # another computed fact with a preposition toward the same sort of second argument
             # (stage d9a): a fact toward places for a fact toward places, between entities for
@@ -645,6 +660,14 @@ def _causal_candidates(facts: Facts, proposition: Proposition, change: str) -> l
             # fluent the event type cannot have
             if is_same_label(predicate.label):
                 fluents: Sequence[str] = facts.same_prepositions
+            elif is_computed_pair_label(predicate.label):
+                # a computed literal (stage d9b) swaps with another computed fact with a
+                # preposition whose second argument has the same sort, so that both items read
+                # the same role
+                second = world.signature(predicate.label)[1]
+                fluents = tuple(
+                    f for f in facts.computed_prepositions if world.signature(f)[1] == second
+                )
             elif is_some_label(predicate.label):
                 fluents = tuple(f"{SOME_PREFIX}{f}" for f in facts.entity_pair_prepositions)
             elif is_someof_label(predicate.label):
@@ -756,6 +779,33 @@ def _profile_candidates(facts: Facts, proposition: Proposition, change: str) -> 
     return []
 
 
+def _link_candidates(facts: Facts, proposition: Proposition, change: str) -> list[Proposition]:
+    """The candidates of a link statement (stage d9b): another symbol with a word as the
+    predicate (``predicate``), another pair fluent between entities with a preposition as the
+    subject (``subject``), or the other kind of link, the polarity flipped (``form``)."""
+    subject, predicate = proposition.subject, proposition.predicate
+    assert isinstance(subject, PairTerm)
+    if change == PREDICATE:
+        # another symbol of the same notation (a pair fluent, SAME, or a computed fact), so
+        # that the two items of a pair are written alike
+        return [
+            dataclasses.replace(proposition, predicate=dataclasses.replace(predicate, label=label))
+            for label in facts.link_symbols
+            if label != predicate.label
+            and label != subject.pair_fluent
+            and notation(label) == notation(predicate.label)
+        ]
+    if change == SUBJECT:
+        return [
+            dataclasses.replace(proposition, subject=PairTerm(fluent, FIRST_ARGUMENT))
+            for fluent in facts.entity_pair_prepositions
+            if fluent != subject.pair_fluent and fluent != predicate.label
+        ]
+    if change == FORM:
+        return [dataclasses.replace(proposition, polarity=not proposition.polarity)]
+    return []
+
+
 def falsify(
     facts: Facts,
     proposition: Proposition,
@@ -810,6 +860,8 @@ def changes_for(proposition: Proposition, facts: Facts | None = None) -> tuple[s
     """The kinds of change that can apply to a proposition at all. ``facts`` tells whether a
     pair state's arguments can be exchanged (stage c4c); without it a pair state takes no role
     swap."""
+    if proposition.predicate.kind == LINK:
+        return (PREDICATE, SUBJECT, FORM)  # a link statement (stage d9b)
     if isinstance(proposition.subject, PairTerm):
         return (PREDICATE, FORM)
     if proposition.predicate.kind == PLACE_EVENT and proposition.level == CLASS:
@@ -1169,7 +1221,7 @@ class ItemSet:
             record["place_event_pairs"] = sum(
                 true.proposition.predicate.kind == PLACE_EVENT for true, _ in self.pairs
             )
-        if self.level in CAUSAL_LEVELS or self.level == PROFILE_LEVEL:
+        if self.level in CAUSAL_LEVELS or self.level in (PROFILE_LEVEL, LINK_LEVEL):
             record["true_statements"] = len({true.meta["statement"] for true, _ in self.pairs})
         return record
 
@@ -1203,6 +1255,11 @@ def _kinds(level: str, change: str) -> tuple[str, ...]:
     if level == PROFILE_LEVEL:
         # the other form is never observed (stage c5b): a pair of a symmetric pair fluent holds
         # both ways, and a pair of an asymmetric one never does, and the mark needs a pair
+        return (_ORDINARY,) if change == FORM else (_ORDINARY, LAWLIKE)
+    if level == LINK_LEVEL:
+        # the other kind of link is never observed (stage d9b): where a pair of the first
+        # symbol holds, the second holds (an inclusion) or does not (an exclusion), and the
+        # mark needs a pair
         return (_ORDINARY,) if change == FORM else (_ORDINARY, LAWLIKE)
     return (_ORDINARY,)
 
@@ -1306,7 +1363,7 @@ class TestSetBuilder:
         """The test sets of one level and one change. True items are drawn until every set has
         ``test_sets.size`` pairs, or the draws run out. A true item is used once. The causal
         sets are enumerated instead (:meth:`_causal_group`)."""
-        if level in CAUSAL_LEVELS or level == PROFILE_LEVEL:
+        if level in CAUSAL_LEVELS or level in (PROFILE_LEVEL, LINK_LEVEL):
             return self._causal_group(level, change)
         rng = self.streams.substream("tests", f"{level}_{change}")
         aspects = self.streams.substream("grammar", f"tests:{level}_{change}:aspect")
@@ -1395,6 +1452,8 @@ class TestSetBuilder:
         # the same way over the profile statements
         if level == PROFILE_LEVEL:
             pool = self.facts.profile_statements()
+        elif level == LINK_LEVEL:
+            pool = self.facts.link_statements()
         else:
             pool = self.facts.causal_statements(kind=_CAUSAL_KIND[level])
         for true in pool:
@@ -1427,6 +1486,8 @@ class TestSetBuilder:
         """The ``observed`` mark of a false causal statement or (stage c5b) of a false profile
         statement: it held in every case the corpus's scenes show, and they show at least
         one."""
+        if proposition.link:
+            return self.truth.link_observed(proposition)
         if proposition.profile:
             return self.truth.profile_observed(proposition)
         return self.truth.observed(proposition)
@@ -1748,6 +1809,8 @@ class TestSetBuilder:
                 meta["causal"] = self._causal_record(proposition)
             elif level == PROFILE_LEVEL:
                 meta["observed"] = not truth and self.truth.profile_observed(proposition)
+            elif level == LINK_LEVEL:
+                meta["observed"] = not truth and self.truth.link_observed(proposition)
             elif level in (EVENT, ABLE_NOW):
                 meta["possible"] = proposition.grounding["able"]
             elif level == STATE:
@@ -1771,8 +1834,8 @@ class TestSetBuilder:
                     meta["document_frame"] = paraphrased[1]
             meta["grounding"] = proposition.grounding
             items.append(Item(record, meta, proposition))
-        if level == PROFILE_LEVEL:
-            # the true profile statement that the pair tests, on both items, for grouping
+        if level in (PROFILE_LEVEL, LINK_LEVEL):
+            # the true profile or link statement that the pair tests, on both items, for grouping
             for item in items:
                 item.meta["statement"] = items[0].input["propositional"]
         if level in CAUSAL_LEVELS:

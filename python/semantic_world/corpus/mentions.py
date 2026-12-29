@@ -81,11 +81,13 @@ from semantic_world.corpus.propositions import (
     HAS,
     HIGH,
     IS,
+    LINK,
     LOW,
     MEMBER,
     PLACE_EVENT,
     PRECONDITION,
     PROFILE,
+    SECOND_ARGUMENT,
     SIMPLE,
     STATE_KIND,
     SYMMETRIC,
@@ -97,6 +99,7 @@ from semantic_world.corpus.propositions import (
     Predicate,
     Proposition,
     direction_pole,
+    is_computed_pair_label,
     is_part_feature,
     is_property_feature,
     is_same_label,
@@ -192,6 +195,21 @@ def plan_for(
         quantifier = proposition.quantifier
         determiner = None if bare or quantifier is None else WORD_OF[quantifier]
         subject = class_phrase(proposition.subject, determiner, facts.world)
+        if proposition.link:
+            # a link statement (stage d9b, WM.82): the pairs' first arguments as the subject
+            # ("things that are near things") and the second symbol's preposition with the
+            # bound pronoun; in the backward frame (WM.80) the pairs' second arguments ("things
+            # that things hold") and the backward word ("are carried by them")
+            term = proposition.subject
+            assert isinstance(term, PairTerm)
+            if frame == BACKWARD:
+                term = PairTerm(term.pair_fluent, SECOND_ARGUMENT)
+                subject = class_phrase(term, determiner, facts.world)
+            return SentencePlan(
+                subject,
+                Predication(LINK, predicate.label, proposition.polarity, them(), frame=frame),
+                quantifier,
+            )
         if proposition.profile and predicate.counted_profile:
             # a one-partner profile statement (stage d8b, WM.90): the bare generic noun, the
             # preposition or the backward word, and the counted generic noun of the pair
@@ -229,7 +247,11 @@ def plan_for(
                     frame=BACKWARD if is_someof_label(predicate.label) else FORWARD,
                 )
             else:
-                if frame == BACKWARD and not is_same_label(predicate.label):
+                if (
+                    frame == BACKWARD
+                    and not is_same_label(predicate.label)
+                    and not is_computed_pair_label(predicate.label)
+                ):
                     # the backward frame: the other role is the subject, and the statement is
                     # about the same pair, read from its second argument
                     swapped = dataclasses.replace(term, role=other_role(term.role))

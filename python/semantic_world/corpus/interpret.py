@@ -71,6 +71,7 @@ from semantic_world.corpus.grammar import (
     Predication,
     RelativeClause,
     SentencePlan,
+    pair_term_of,
 )
 from semantic_world.corpus.histories import is_time_key
 from semantic_world.corpus.lexicon import (
@@ -97,6 +98,7 @@ from semantic_world.corpus.propositions import (
     EXACT,
     HAS,
     IS,
+    LINK,
     MEMBER,
     NEC_ALL,
     NEC_NO,
@@ -253,8 +255,15 @@ class _Reader:
         if predication.kind in CAUSAL_KINDS:
             # a causal statement: the subject's relative clause names the event
             return SentencePlan(self.bound_subject(subject), predication, NEC_ALL)
+        if predication.kind == PROFILE and subject.clause is not None:
+            # a profile statement (stage c5a), or (stage d9b) a link statement, which has the
+            # same shape with another symbol's preposition, or a subject relative: nec_all, as
+            # the definition guarantees both
+            term = pair_term_of(subject)
+            if term.first or predication.label != term.pair_fluent:
+                predication = dataclasses.replace(predication, kind=LINK)
+            return SentencePlan(subject, predication, NEC_ALL)
         if predication.kind == PROFILE:
-            # a profile statement (stage c5a): nec_all, as the definition guarantees it
             return SentencePlan(subject, predication, NEC_ALL)
         quantifier = self.quantifier if subject.kind == CLASS_NP else None
         if (
@@ -414,7 +423,14 @@ class _Reader:
                 previous: str | None = None
                 for verb_phrase in verb_phrases:
                     target = self.child(verb_phrase, "NP-OBJ")
-                    predication, previous = self.predication(verb_phrase, target, kind, previous)
+                    # a prepositional predicate in a subject relative (stage d9b): "things that
+                    # are near things", the subject of a link statement
+                    preposition = self.pair_preposition(verb_phrase)
+                    if preposition is not None and target is None:
+                        target = self.standard_object(verb_phrase)
+                    predication, previous = self.predication(
+                        verb_phrase, target, kind, previous, preposition, clause=True
+                    )
                     if predication.kind == IS and not predication.polarity:
                         literals.append(Literal(predication.label, False))
                     else:
@@ -431,13 +447,15 @@ class _Reader:
         previous: str | None,
         preposition: str | None = None,
         gap: bool = False,
+        clause: bool = False,
     ) -> tuple[Predication, str | None]:
         """The predication of a verb phrase, and the gloss of its auxiliary. ``previous`` is the
         auxiliary of the verb phrase before it in a joined relative clause. ``preposition`` is
         the concept of the pair fluent's preposition when the sentence has a ``PP`` of one
         (stage c4b): the verb phrase is then a pair state, the copula or ``become`` with the
         preposition's object. ``gap`` says the verb phrase is that of an object relative, whose
-        head is the object (stage c5a)."""
+        head is the object (stage c5a); ``clause`` that it is one of a subject relative (stage
+        d9b)."""
         auxiliary_node = self.child(node, "AUX")
         auxiliary = None if auxiliary_node is None else self.gloss(auxiliary_node)
         polarity = self.child(node, "Neg") is None
@@ -448,11 +466,11 @@ class _Reader:
             # a prepositional predicate (stage c4b): a pair state at the time point the record
             # gives, with the copula, or a pair change with become; since stage d9a a computed
             # state the same way, and the adjacency between two places, static, with the copula
-            if subject_kind == CLASS_NP:
-                return self.class_preposition(node, preposition, auxiliary, polarity, target, gap)
-            if target is None:
-                raise GrammarError(f"the preposition {preposition} has no object")
             if is_place_relation_label(preposition):
+                # the adjacency between two places (stage d9a), or (stage d9b) between the
+                # places of two categories: static, with the copula
+                if target is None:
+                    raise GrammarError(f"the preposition {preposition} has no object")
                 if auxiliary not in ("is", "are"):
                     raise GrammarError("the adjacency between places is stated with the copula")
                 if self.event[id(node)] is not None:
@@ -461,6 +479,12 @@ class _Reader:
                     Predication(PLACE_RELATION, preposition, polarity, self.noun_phrase(target)),
                     auxiliary,
                 )
+            if subject_kind == CLASS_NP:
+                return self.class_preposition(
+                    node, preposition, auxiliary, polarity, target, gap, clause
+                )
+            if target is None:
+                raise GrammarError(f"the preposition {preposition} has no object")
             report = self.event[id(node)]
             if report is None or not is_time_key(report[0]):
                 raise GrammarError(
@@ -605,13 +629,25 @@ class _Reader:
         polarity: bool,
         target: Tree | None,
         gap: bool,
+        clause: bool = False,
     ) -> tuple[Predication, str | None]:
         """A pair fluent's preposition with a category as the subject (stage c5a). In an
         object relative, with the head as its object, it is the restrictor of a profile
-        statement ("things that things are near"). In the main clause it is an effect
-        (``become``), a precondition (the copula and ``before``), or a profile statement (the
-        copula alone), with the bound pronoun or a quantified generic noun as its object."""
+        statement ("things that things are near"); in a subject relative, with the bare generic
+        noun as its object, the restrictor of a link statement (stage d9b, "things that are
+        near things"). In the main clause it is an effect (``become``), a precondition (the
+        copula and ``before``), or a profile or link statement (the copula alone), with the
+        bound pronoun or a quantified generic noun as its object."""
         label, frame = self.frame_of(preposition)
+        if clause:
+            if auxiliary not in ("is", "are") or target is None:
+                raise GrammarError(
+                    f"the preposition {preposition} in a subject relative is said with the "
+                    "copula, and has an object"
+                )
+            return Predication(
+                PAIR_STATE, label, polarity, self.noun_phrase(target), frame=frame
+            ), (auxiliary)
         if gap:
             if auxiliary not in ("is", "are") or not polarity or target is not None:
                 raise GrammarError(

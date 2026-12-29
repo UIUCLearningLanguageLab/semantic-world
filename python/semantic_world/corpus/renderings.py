@@ -137,6 +137,7 @@ from semantic_world.corpus.propositions import (
     INSTANCE,
     IS,
     LABEL_KEY,
+    LINK,
     LOW,
     LOWERS,
     MEMBER,
@@ -173,6 +174,7 @@ from semantic_world.corpus.propositions import (
     Proposition,
     comparison_class_of,
     event_of,
+    is_computed_pair_label,
     is_event_variable,
     is_numeric,
     is_pair_label,
@@ -186,6 +188,7 @@ from semantic_world.corpus.propositions import (
     pole_operator,
     scene_of,
 )
+from semantic_world.corpus.propositions import FIRST_ARGUMENT as FIRST_ROLE
 from semantic_world.corpus.world import (
     CATEGORY_PREFIX,
     FLUENT_PREFIX,
@@ -680,8 +683,9 @@ def _causal(form: dict[str, Any]) -> Formula:
         else:
             restrictor.append(body)
     label = predicate[LABEL_KEY]
-    if is_pair_label(label) or is_same_label(label):
-        # a pair literal (stage c5a): the statement's role first, then the other participant
+    if is_pair_label(label) or is_same_label(label) or is_computed_pair_label(label):
+        # a pair literal (stage c5a), or a computed literal (stage d9b): the statement's role
+        # first, then the other participant
         other = other_role(role)
         if other not in variables:
             raise RenderingError(f"{event_type} has one participant, and {label} relates two")
@@ -730,6 +734,23 @@ def _profile(form: dict[str, Any]) -> Formula:
     return (Quantified(form["quantifier"], (Atom(label, ("VAR.2", "VAR.1")),), scope),)
 
 
+def _link(form: dict[str, Any]) -> Formula:
+    """The formula of a link statement (stage d9b, WM.82): ``NEC(ALL(PAIRFL.2(VAR.1, VAR.2),
+    SAME.PAIRFL.5(VAR.1, VAR.2)))`` for an inclusion or a scope, and with ``NOT`` in the scope
+    for an exclusion. ``VAR.1`` is the subject, the first argument of the restrictor's pair."""
+    predicate = form["predicate"]
+    label = predicate[LABEL_KEY]
+    subject = form["subject"]
+    if "pair" not in subject or subject.get("role") != FIRST_ROLE:
+        raise RenderingError("a link statement is about the pairs' first arguments")
+    if subject["pair"] == label:
+        raise RenderingError("a link relates two symbols")
+    scope: Any = Atom(label, ("VAR.1", "VAR.2"))
+    if not form["polarity"]:
+        scope = Not(scope)
+    return (Quantified(form["quantifier"], (Atom(subject["pair"], ("VAR.1", "VAR.2")),), scope),)
+
+
 def formula(form: dict[str, Any], referents: str = "local", descriptions: str = MARKED) -> Formula:
     """The formula of a JSON logical form. ``referents`` is ``local``, for the referent labels
     of the document (``R.1``), or ``instance``, for the taxonomy's instance labels.
@@ -744,6 +765,8 @@ def formula(form: dict[str, Any], referents: str = "local", descriptions: str = 
     if form["level"] == CLASS:
         if predicate["kind"] == PROFILE:
             return _profile(form)
+        if predicate["kind"] == LINK:
+            return _link(form)
         if "head" in form["subject"] or predicate["kind"] in CAUSAL_OPERATORS:
             return _causal(form)
         if predicate["kind"] in (COMPARISON, COMPARATIVE):
@@ -1195,17 +1218,22 @@ def _causal_proposition(main: Quantified) -> Proposition:
     value = not isinstance(scope.body, Not)
     atom = scope.body if value else scope.body.body
     role = role_of(atom.arguments[0])
-    two = is_pair_label(atom.label) or is_same_label(atom.label)
+    two = (
+        is_pair_label(atom.label) or is_same_label(atom.label) or is_computed_pair_label(atom.label)
+    )
     if len(atom.arguments) != (2 if two else 1):
         raise RenderingError(
             f"{atom.label} takes {'two arguments' if two else 'one argument'} in a causal statement"
         )
     if two and role_of(atom.arguments[1]) == role:
         raise RenderingError(f"{atom.label} relates the two participants of the event")
-    if (is_some_label(atom.label) or is_someof_label(atom.label)) and scope.operator != (
-        CAUSAL_OPERATORS[PRECONDITION]
+    if (
+        (is_some_label(atom.label) or is_someof_label(atom.label))
+        and scope.operator != CAUSAL_OPERATORS[PRECONDITION]
+        and value
     ):
-        raise RenderingError(f"{atom.label} is a precondition: no effect sets it")
+        # the one effect on SOME is the automatic ending (stage d9b), which is negative
+        raise RenderingError(f"{atom.label} is a precondition, or an ending: no effect adds it")
     if scope.operator in _DIRECTION_OF_EFFECT_OPERATOR:
         predicate = Predicate(
             EFFECT, atom.label, direction=_DIRECTION_OF_EFFECT_OPERATOR[scope.operator]
@@ -1261,12 +1289,28 @@ def _profile_proposition(main: Quantified) -> Proposition:
     positive = not isinstance(main.scope, Not)
     atom = main.scope if positive else main.scope.body
     if (
+        isinstance(atom, Atom)
+        and atom.label != pair.label
+        and atom.arguments == pair.arguments
+        and len(atom.arguments) == 2
+    ):
+        # a link statement (stage d9b): another symbol over the same two arguments, negated
+        # for an exclusion
+        return Proposition(
+            CLASS,
+            PairTerm(pair.label, FIRST_ROLE),
+            Predicate(LINK, atom.label),
+            positive,
+            main.quantifier,
+        )
+    if (
         not isinstance(atom, Atom)
         or atom.label != pair.label
         or atom.arguments != (pair.arguments[1], pair.arguments[0])
     ):
         raise RenderingError(
-            "a profile statement says the pair of its restrictor the other way round"
+            "a profile statement says the pair of its restrictor the other way round, and a "
+            "link statement another symbol over the same arguments"
         )
     form = SYMMETRIC if positive else ASYMMETRIC
     return Proposition(
@@ -1302,9 +1346,10 @@ def proposition_of(
         subject_variable = atom.arguments[0]
         kind = _kind(world, atom.label)
         patient = None
-        if kind in (VERB, PLACE_EVENT):
-            # a relation fact: a two-place event type, or (stage c5b) a place event type with
-            # a category of places as its patient
+        if kind in (VERB, PLACE_EVENT, PLACE_RELATION):
+            # a relation fact: a two-place event type, (stage c5b) a place event type with a
+            # category of places as its patient, or (stage d9b) the adjacency of two
+            # categories of places
             variable = atom.arguments[1]
             patient = _read_term(
                 world, variable, tuple(p for p in main.restrictor if _mentions(p, variable))

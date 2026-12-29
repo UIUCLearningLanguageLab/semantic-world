@@ -132,6 +132,7 @@ from semantic_world.corpus.propositions import (
     EXACT,
     HAS,
     IS,
+    LINK,
     MEMBER,
     NEC_NO,
     NO,
@@ -591,12 +592,13 @@ class _Builder:
             head = None
             assert predication.object is not None
             target = self.prepositional(predication.label, predication.object, predication.backward)
-        elif kind in (EFFECT, PRECONDITION, PROFILE) and predication.prepositional:
+        elif kind in (EFFECT, PRECONDITION, PROFILE, LINK) and predication.prepositional:
             # a pair literal at the class level (stage c5a): become (an effect) or the copula
             # (a precondition, with "before", or a profile statement), and the preposition with
             # the bound pronoun or a quantified generic noun as a PP, where an object stands;
             # since stage d8b a counted generic noun (a one-partner profile statement) and the
-            # backward word (the backward frame)
+            # backward word (the backward frame); since stage d9b a link statement, the copula
+            # with the second symbol's preposition and the bound pronoun
             auxiliary = "become" if kind == EFFECT else ("are" if plural and agree else "is")
             negated = not polarity
             head = None
