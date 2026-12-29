@@ -102,6 +102,7 @@ from semantic_world.corpus.planner import (
 from semantic_world.corpus.propositions import (
     ABLE_NOW,
     ALL_PROFILE_FORMS,
+    ARRANGEMENT,
     AT_LEAST,
     AT_MOST,
     BLOCKING_REASONS,
@@ -587,6 +588,7 @@ def _states(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
     # move literal, a profile's literal, another pair literal, or a fluent)
     truth = planner.truth
     computed = [s for s in sentences if s.proposition.predicate.kind == COMPUTED_STATE]
+    arrangements = [s for s in sentences if s.proposition.predicate.kind == ARRANGEMENT]
     # the neighbor descriptions (stage d9a), not the class-level adjacency facts of stage d9b
     neighbors = sum(
         s.proposition.predicate.kind == PLACE_RELATION and s.proposition.level == INSTANCE
@@ -644,6 +646,9 @@ def _states(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
         "frames": {key: planner.frames[key] for key in sorted(planner.frames)},
         "computed_state_sentences": sum(s.proposition.level == STATE for s in computed),
         "computed_change_sentences": sum(s.proposition.level == CHANGE for s in computed),
+        # the arrangement nouns (stage d10b): "was a spear", "became a spear"
+        "arrangement_state_sentences": sum(s.proposition.level == STATE for s in arrangements),
+        "arrangement_change_sentences": sum(s.proposition.level == CHANGE for s in arrangements),
         "neighbor_sentences": neighbors,
         "result_pair_changes_by_cause": {
             cause: causes[cause] for cause in ("own", "carried", "scope", "link", "unrecorded")

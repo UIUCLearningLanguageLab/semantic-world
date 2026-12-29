@@ -113,6 +113,7 @@ from semantic_world.corpus.propositions import (
     ABOVE,
     AGENT,
     ALL,
+    ARRANGEMENT,
     ASYMMETRIC,
     AT_LEAST,
     AT_MOST,
@@ -574,7 +575,8 @@ def _predication(
                 raise RenderingError(f"a change of {label} with a direction is a change")
             operator = CHANGE_OPERATORS[predicate["direction"]]
             return Timed(operator, scene, time, tense, Atom(label, (subject,)))
-        if kind == STATE_KIND:
+        if kind in (STATE_KIND, ARRANGEMENT):
+            # an arrangement noun (stage d10b) states the fact's atom, as the adjective does
             atom = Atom(label, (subject,))
             return Timed(
                 TIMED_OPERATORS[level], scene, time, tense, atom if polarity else Not(atom)
@@ -617,7 +619,7 @@ def _predication(
             atom = Atom(label, (subject,))
         body = Timed(TIMED_OPERATORS[level], scene, time, tense, atom)
         return body if polarity else Not(body)
-    if kind in (STATE_KIND, *PREPOSITIONAL_STATE_KINDS):
+    if kind in (STATE_KIND, ARRANGEMENT, *PREPOSITIONAL_STATE_KINDS):
         raise RenderingError(f"the fluent {label} is stated at a time point of a scene")
     if kind == COUNT_KIND:
         # a count (stage d10): EXACTLY(3, PART.4, REF.1), the number of parts of a kind

@@ -64,7 +64,7 @@ that every one of its verb phrases allows:
 from __future__ import annotations
 
 from semantic_world.corpus.config import Config
-from semantic_world.corpus.lexicon import ABLE_NOW_WORD, BEFORE_WORD, Lexicon
+from semantic_world.corpus.lexicon import ABLE_NOW_WORD, BEFORE_WORD, Lexicon, arrangement_of
 from semantic_world.corpus.propositions import (
     ALL,
     COUNTERPART,
@@ -307,6 +307,16 @@ class _Reader:
         concept = self.lexicon.lexeme(token_parts(self.token(noun))[0]).concept
         return concept.startswith((CATEGORY_PREFIX, PLACE_CATEGORY_PREFIX))
 
+    def names_an_arrangement(self, verb_phrase: Tree) -> bool:
+        """Whether the verb phrase's predicate noun is the noun of an arrangement fact (stage
+        d10b), ``BOOLFL.<n>.NOUN``."""
+        nominal = self.child(verb_phrase, "NP-PRD")
+        noun = None if nominal is None else self.child(nominal, "N")
+        if noun is None:
+            return False
+        concept = self.lexicon.lexeme(token_parts(self.token(noun))[0]).concept
+        return arrangement_of(concept) is not None
+
     def walk(self, node: Tree) -> set[str]:
         """The readings that every verb phrase below a node allows."""
         allowed = {CAPACITY, EVENT, STATE, ABLE_NOW}
@@ -333,6 +343,10 @@ class _Reader:
             auxiliary_gloss = previous
         if verb is None:
             adjective = self.child(node, "A")
+            if self.names_an_arrangement(node):
+                # the noun of an arrangement fact after the copula or become (stage d10b),
+                # "it was a spear": a fluent's value at a time point, as its adjective is
+                return {STATE}
             if adjective is None and self.child(node, "NP-PRD") is None:
                 # a verb phrase with no predicate word of its own: the copula or become with a
                 # prepositional phrase, a pair state at a time point (stage c4b), or (stage

@@ -34,6 +34,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import itertools
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -1150,7 +1151,15 @@ class World:
         for group in open_groups + count_groups:
             rows *= len(group) + 1
         if rows > 2**cone_limit:
-            return self._fixed_local(side, node, base, held, target, cone_limit)
+            # the restriction's count literals go into the local test as thresholds held as
+            # given (stage d10b, Jon's ruling WM.208), so that a fact whose subject counts a
+            # part is not judged without the count
+            given_counts = {
+                item.key: value for item, value in filters if isinstance(item, CountThreshold)
+            }
+            return self._fixed_local(
+                side, node, base, held, target, cone_limit, given_counts=given_counts
+            )
 
         grid = settings_array(len(open_features))
         if open_groups or count_groups:
@@ -1292,31 +1301,69 @@ class World:
         held: np.ndarray,
         feature,
         cone_limit: int,
+        given_counts: Mapping[str, int] | None = None,
     ) -> tuple[int | None, str]:
         """The local test, for a cone too large to enumerate: the taxonomy generator's test on a
         copy of the category in which the held features are defining. Literals on determined
-        features are left out, which can only miss a fixed feature."""
+        features are left out, which can only miss a fixed feature. The restriction's count
+        literals (``given_counts``, by the literal's key, stage d10b, WM.208) are passed to the
+        taxonomy's test as thresholds held as given, and a positive one holds its part present
+        when the part is free, since a thing with at least two wings has wings."""
         features = side.features
         rules = side.rules
-        if feature.free:
+        if feature.free and feature.gate is None:
             index = side.free_index[feature.label]
             return (int(base[index]) if held[index] else None), LOCAL
-        roles = np.where(held, Role.DEFINING_NEW, Role.UNDIAGNOSTIC).astype(np.int8)
-        scalars = np.zeros(features.scalar_count) if category is None else category.scalars
+        # a free part property (a free feature with a gate) falls through to the stand-in,
+        # whose test reads its gated value: the raw bit held 1 fixes nothing while the part
+        # varies, since the gated value is 0 wherever the part is absent (stage d10b, found by
+        # the agreement test of WM.208)
+        given_counts = dict(given_counts or {})
+        roles_held = held
         # the counts (stage d5): the category's, which ``compute`` gates by the setting's part
         # bits; none for the generic noun, whose count thresholds the local test leaves open
         counts = (
             np.zeros(len(features.count_labels), dtype=np.int64)
             if category is None or category.counts.size == 0
-            else category.counts
+            else category.counts.copy()
         )
+        if given_counts:
+            # the stand-in's count of each part the restriction counts is one that satisfies
+            # every held threshold on it, so that its computed values agree with the bits the
+            # taxonomy's test holds; a restriction that no count satisfies has no member
+            base = base.copy()
+            roles_held = held.copy()
+            bounds: dict[int, list[int]] = {}
+            for key, value in given_counts.items():
+                count_label, _, threshold = key.partition(">=")
+                part = features[part_of_count(count_label)]
+                column = features.count_labels.index(count_label)
+                low, high = bounds.setdefault(column, [1, max(features.count_values)])
+                if value:
+                    bounds[column] = [max(low, int(threshold)), high]
+                    if part.free:
+                        index = side.free_index[part.label]
+                        base[index] = 1
+                        roles_held[index] = True
+                else:
+                    bounds[column] = [low, min(high, int(threshold) - 1)]
+            for column, (low, high) in bounds.items():
+                if low > high:
+                    return None, LOCAL
+                counts[column] = int(min(max(int(counts[column]), low), high))
+        roles = np.where(roles_held, Role.DEFINING_NEW, Role.UNDIAGNOSTIC).astype(np.int8)
+        scalars = np.zeros(features.scalar_count) if category is None else category.scalars
         values = rules.compute(base[None, :], scalars[None, :], counts[None, :])[0]
         if category is None:
             stand_in = Category(THING, (), 0, None, base, values, roles, scalars=scalars)
-            fixed, _ = fixed_by_rule(rules, stand_in, cone_limit, scalars=None)
+            fixed, _ = fixed_by_rule(
+                rules, stand_in, cone_limit, scalars=None, held_counts=given_counts
+            )
         else:
             stand_in = dataclasses.replace(category, free_values=base, values=values, roles=roles)
-            fixed, _ = fixed_by_rule(rules, stand_in, cone_limit, side.scalars)
+            fixed, _ = fixed_by_rule(
+                rules, stand_in, cone_limit, side.scalars, held_counts=given_counts
+            )
         return (int(values[feature.position]) if fixed[feature.position] else None), LOCAL
 
     # Rules -----------------------------------------------------------------------------------

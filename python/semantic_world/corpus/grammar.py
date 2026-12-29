@@ -98,6 +98,7 @@ from semantic_world.corpus.propositions import (
     ABLE_NOW,
     AGENT,
     ALL,
+    ARRANGEMENT,
     ASPECTS,
     ASYMMETRIC,
     AT_LEAST,
@@ -1534,6 +1535,7 @@ def _check_predication(
         PROJECTION,
         VERB,
         STATE_KIND,
+        ARRANGEMENT,
         PAIR_STATE,
         COMPUTED_STATE,
         PLACE_RELATION,
@@ -1571,7 +1573,7 @@ def _check_predication(
         )
     if in_clause and predication.time is not None:
         raise GrammarError("a relative clause is never about a time point")
-    timed_kinds = (STATE_KIND, *PREPOSITIONAL_STATE_KINDS) + (
+    timed_kinds = (STATE_KIND, ARRANGEMENT, *PREPOSITIONAL_STATE_KINDS) + (
         (COMPARISON, COMPARATIVE) if predication.numeric else ()
     )
     if (kind in timed_kinds) != (predication.time is not None and kind not in EVENT_KINDS):
@@ -1580,10 +1582,18 @@ def _check_predication(
             "point belongs to a fluent, a pair fluent, a numeric pole or comparative, or to what "
             "was possible then (able_now)"
         )
-    if predication.become and kind not in (STATE_KIND, *PREPOSITIONAL_STATE_KINDS):
+    if predication.become and kind not in (STATE_KIND, ARRANGEMENT, *PREPOSITIONAL_STATE_KINDS):
         raise GrammarError(
-            "only a change of a fluent, of a pair, or of a computed fact says become"
+            "only a change of a fluent, of an arrangement, of a pair, or of a computed fact "
+            "says become"
         )
+    if kind == ARRANGEMENT:
+        # an arrangement noun (stage d10b, WM.87): the copula or become and the noun of an
+        # arrangement fact, "the stick was a spear", with no object
+        if predication.object is not None:
+            raise GrammarError("an arrangement noun takes no object")
+        if predication.label not in world.arrangement_facts:
+            raise GrammarError(f"{predication.label} is not an arrangement fact")
     if predication.backward and kind != PAIR_STATE:
         raise GrammarError(
             "only a pair fluent's preposition has a backward frame: a computed fact and the "

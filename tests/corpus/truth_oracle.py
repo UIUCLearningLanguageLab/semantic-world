@@ -81,7 +81,6 @@ from __future__ import annotations
 
 import itertools
 import json
-import math
 import re
 from pathlib import Path
 from typing import Any
@@ -140,6 +139,26 @@ class Oracle:
         self.sorts = Sorts.from_record(self.record["sorts"])
         self.signatures = {label: tuple(s["signature"]) for label, s in self.symbols.items()}
         self.rules = {r["output"]: r for r in self.record["rules"]}
+        # the arrangement facts (stage d10b, WM.87): the derived fluents whose rule reads a
+        # form-2 literal on the attachment pair fluent, from the host's side; what an
+        # arrangement noun states ("the stick was a spear")
+        attachment = [
+            s["label"]
+            for s in self.record["symbols"]
+            if s["kind"] == "pair_fluent" and s.get("attachment")
+        ]
+        self.arrangement_facts = {
+            r["output"]
+            for r in self.record["rules"]
+            if attachment
+            and any(
+                self.record["literals"][i]["kind"] == "with"
+                and str(self.record["literals"][i]["fact"]).startswith(
+                    f"SOMEOF.{attachment[0]}.WITH."
+                )
+                for i in r["inputs"]
+            )
+        }
         self.literals = self.record["literals"]
         self.event_types = {e["label"]: e for e in self.record["event_types"]}
         self.base_fluents = [
@@ -263,15 +282,17 @@ class Oracle:
         self.generative = {
             row["label"]: dict(row.items()) for row in generative.iter_rows(named=True)
         }
-        # the defining values (``categories_defining.csv``): for a free part property, the
-        # gated value where the taxonomy's own test fixes it (0 where the raw bit is defining
-        # 0 or the part is fixed absent), else NaN (stage d10)
-        defining_values = pl.read_csv(
-            folder / "taxonomy" / "categories_defining.csv", infer_schema_length=None
-        )
-        self.defining_values = {
-            row["label"]: dict(row.items()) for row in defining_values.iter_rows(named=True)
-        }
+        # the raw bits of the free part properties (``part_bits.csv``, stage d10b, WM.214):
+        # the generative file carries their gated values, which hide the bit of a category
+        # without the part, so the taxonomy writes the bits in a table of their own, one row
+        # per category; a taxonomy without free part properties writes none
+        self.part_bits: dict[str, dict[str, int]] = {}
+        part_bits_file = folder / "taxonomy" / "part_bits.csv"
+        if part_bits_file.is_file():
+            for row in pl.read_csv(part_bits_file, infer_schema_length=None).iter_rows(named=True):
+                self.part_bits[str(row["label"])] = {
+                    str(k): int(v) for k, v in row.items() if k != "label"
+                }
         config = yaml.safe_load((folder / "taxonomy" / "config.yaml").read_text(encoding="utf-8"))
         self.drift = config["scalars"]["drift"]["values"]
         self.instance_drift = config["scalars"]["instance_drift"]
@@ -665,28 +686,6 @@ class Oracle:
             below.extend(self.children.get(child, []))
         return True
 
-    def _raw_bit_from_instances(self, category: str, feature: str) -> int | None:
-        """The raw bit of a free part property that is defining at a category, read from the
-        instances below the category that have the part (stage d10a): an instance keeps its
-        leaf's defining bits, and the entity table gates the bit by the part, so an instance
-        with the part shows the bit. The instances under a category below that has the
-        property as a trait of its own (``defining_new`` or ``characteristic``) are left out,
-        since that category draws the bit again. None when no instance shows the bit, or the
-        instances disagree."""
-        part = self.gate[feature]
-        bits: set[int] = set()
-        for label in self.labels:
-            path = self.path[label]
-            if category not in path:
-                continue
-            below = path[: path.index(category)]
-            if any(feature in self.trait.get(c, ()) for c in below):
-                continue
-            row = self.row[label]
-            if int(self.column[part][row]) == 1:
-                bits.add(int(self.column[feature][row]))
-        return bits.pop() if len(bits) == 1 else None
-
     def fixed(self, term: dict[str, Any], feature: str) -> int | None:
         """The value that every possible member of a category term has on a feature, or None
         when the feature varies, or when no setting satisfies the restriction. Every setting of
@@ -711,32 +710,14 @@ class Oracle:
         held: dict[str, int] = {}
         if category not in GENERIC_NOUNS:
             for f in self.defining[category]:
-                value = int(self.generative[category][f])
                 if f in self.gate:
                     # a free part property (stage d5) whose raw bit the roles file marks as
-                    # defining: the generative file carries its gated value, which is the raw
-                    # bit when it is 1 or when the part's generative value is 1; where both
-                    # are 0 the raw bit is read from the defining file, which fixes 0 where the
-                    # raw bit is defining 0, and is left open where that file has NaN (stage
-                    # d10, after WM.E525); ``_value`` gates the held bit by the part's value
-                    if value == 0 and int(self.generative[category][self.gate[f]]) == 0:
-                        fixed_value = self.defining_values[category][f]
-                        if isinstance(fixed_value, str):
-                            fixed_value = None if fixed_value == "NaN" else float(fixed_value)
-                        if fixed_value is None or (
-                            isinstance(fixed_value, float) and math.isnan(fixed_value)
-                        ):
-                            # the raw bit is defining 1 and the part varies, so the gated
-                            # value is open and no table writes the bit (stage d10a): it is
-                            # read from the instances below that have the part, whose gated
-                            # value is the raw bit, leaving out those under a category that
-                            # draws the bit again; without such an instance the bit stays open
-                            bit = self._raw_bit_from_instances(category, f)
-                            if bit is None:
-                                continue
-                            fixed_value = bit
-                        value = int(fixed_value)
-                held[f] = value
+                    # defining: the generative file carries its gated value, so the bit is
+                    # read from the taxonomy's own table of raw bits (stage d10b, WM.214);
+                    # ``_value`` gates the held bit by the part's value
+                    held[f] = self.part_bits[category][f]
+                    continue
+                held[f] = int(self.generative[category][f])
         filters: list[tuple[str, int]] = []
         count_filters: list[tuple[str, int, int]] = []
         for literal in term["restriction"]:
@@ -1204,6 +1185,12 @@ class Oracle:
         time = int(form["time"].split(".")[1])
         predicate = form["predicate"]
         entity = form["subject"]["instance"]
+        if predicate["kind"] == "arrangement":
+            # an arrangement noun (stage d10b): the arrangement fact's value, as its adjective
+            # states it; a noun of anything else is invalid
+            if predicate["label"] not in self.arrangement_facts:
+                return None  # type: ignore[return-value]
+            return self.fluent_at(scene, time, entity, predicate["label"]) == form["polarity"]
         if predicate["kind"] == "computed_state":
             # a computed state (stage d9a): the computed fact of form 1 or 3, evaluated over
             # the replayed pairs and the static relation, from the definition's record
@@ -1254,6 +1241,8 @@ class Oracle:
         time = int(form["time"].split(".")[1])
         entity, fluent = form["subject"]["instance"], form["predicate"]["label"]
         direction = form["predicate"].get("direction")
+        if form["predicate"]["kind"] == "arrangement" and fluent not in self.arrangement_facts:
+            return None  # type: ignore[return-value]
         if form["predicate"]["kind"] == "computed_state":
             # a computed change (stage d9a): the fact lacked the stated value at the time point
             # and has it at the next, whatever changed the pairs it reads

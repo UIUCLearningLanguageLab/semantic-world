@@ -25,6 +25,7 @@ intervals between the thresholds on one count as it does for the scalars.
 from __future__ import annotations
 
 import itertools
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -161,6 +162,7 @@ def fixed_by_rule(
     category: Category,
     cone_limit: int = CONE_ENUMERATION_LIMIT,
     scalars: ScalarsConfig | None = None,
+    held_counts: Mapping[str, int] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Which determined features are fixed by rule at a category, and which test decided.
 
@@ -175,6 +177,12 @@ def fixed_by_rule(
     intervals between its thresholds, so two literals on one scalar are never given an impossible
     combination, and the same for the count thresholds on one count. The enumeration is exact
     when it has at most ``2 ** cone_limit`` rows.
+
+    ``held_counts`` (stage d10b, Jon's ruling WM.208) gives count thresholds held as given, by
+    the literal's key (``COUNT.PART.3>=2``): the bits of "the count with the part is at least
+    k", 1 or 0, as a restriction of the corpus's fixed test fixes them ("things with at least
+    two wings"). A held count threshold is not judged from the category's typical count. Empty
+    by default, so that the taxonomy's own test is unchanged.
     """
     features = rules.features
     free_index = {f.label: i for i, f in enumerate(features.free)}
@@ -184,6 +192,15 @@ def fixed_by_rule(
     test = np.zeros(len(features), dtype=np.int8)
     scalars_fixed = scalars is not None and scalars.fixed_below(category.level)
     exception_rate = features.count_exception_rate
+    given_counts: Mapping[str, int] = held_counts or {}
+    # the parts whose count threshold is held true are present (WM.208): the exact test keeps
+    # only the settings with the part, and the local test holds the part at 1
+    present_parts = {
+        c.part.label
+        for rule in rules.rules
+        for c in rule.inputs
+        if isinstance(c, CountThreshold) and given_counts.get(c.key)
+    }
 
     def literal_is_fixed(t: Threshold) -> bool:
         return scalars_fixed
@@ -213,7 +230,10 @@ def fixed_by_rule(
         return None
 
     def count_value(c: CountThreshold) -> int | None:
-        """The value of a count threshold when it is fixed at the category, else None."""
+        """The value of a count threshold when it is fixed at the category, else None. A
+        threshold held as given (``held_counts``) has the given value."""
+        if c.key in given_counts:
+            return int(given_counts[c.key])
         has = part_value(c.part)
         if has is None:
             return None
@@ -229,7 +249,10 @@ def fixed_by_rule(
 
     def count_bits(c: CountThreshold) -> int:
         """The bits of "at least k with the part" of a fixed count threshold (0 when the part
-        is fixed absent; the gate gives the literal its value)."""
+        is fixed absent; the gate gives the literal its value), or the given bits of a count
+        threshold held as given."""
+        if c.key in given_counts:
+            return int(given_counts[c.key])
         return int(category.typical[c.column] >= c.threshold) if part_value(c.part) else 0
 
     # the free part properties, at their parts' layers: fixed when their gated value is
@@ -281,8 +304,21 @@ def fixed_by_rule(
                 chosen = intervals[interval_index, gi]
                 for j, t in enumerate(group):
                     literal_values[t.key] = (chosen > j).astype(np.uint8)
-            out = evaluate_feature(output, free_values, features, by_output, {}, literal_values)
-            if out.min() == out.max():
+            cache: dict[str, np.ndarray] = {}
+            out = evaluate_feature(output, free_values, features, by_output, cache, literal_values)
+            # a count threshold held true says the part is present (WM.208): only the settings
+            # with the part count, since the literal's column is gated by the part
+            keep = np.ones(rows, dtype=bool)
+            for c in count_literals:
+                if given_counts.get(c.key):
+                    keep &= (
+                        evaluate_feature(
+                            c.part, free_values, features, by_output, cache, literal_values
+                        )
+                        == 1
+                    )
+            kept = out[keep]
+            if kept.size and kept.min() == kept.max():
                 fixed[output.position] = True
                 test[output.position] = FIXED_EXACT
             _fix_part_properties_of(output, features, fixed, test, part_property_value)
@@ -308,6 +344,8 @@ def fixed_by_rule(
                     held[k] = value
                 else:
                     open_inputs.append(k)
+            elif feature.free and feature.label in present_parts:
+                held[k] = 1
             elif feature.free and defining[free_index[feature.label]]:
                 held[k] = category.free_values[free_index[feature.label]]
             elif not feature.free and fixed[feature.position]:

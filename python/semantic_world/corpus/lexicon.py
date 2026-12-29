@@ -455,6 +455,11 @@ def backward_of(concept: str) -> str | None:
     return concept[: -len(BACKWARD_SUFFIX)] if concept.endswith(BACKWARD_SUFFIX) else None
 
 
+def arrangement_noun(fact: str) -> str:
+    """The concept of an arrangement fact's noun (``BOOLFL.9`` gives ``BOOLFL.9.NOUN``)."""
+    return f"{fact}{NOUN_SUFFIX}"
+
+
 def arrangement_of(concept: str) -> str | None:
     """The arrangement fact of an arrangement noun's concept (``BOOLFL.9.NOUN`` gives
     ``BOOLFL.9``), or None for any other label."""

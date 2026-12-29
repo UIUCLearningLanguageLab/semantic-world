@@ -190,6 +190,10 @@ INSTANCE.1.1.1,CATEGORY.1.1,0,1,0,0,0,1,0,0,...
 
 Only in a run with rich kinds of part (stage d5a): one row per category, with its label and its typical count of each rich kind (`COUNT.PART.<n>`), whether or not the category has the part. An instance's count is its leaf's typical count, one fewer at the exception rate, or 0 without the part.
 
+### `part_bits.csv`
+
+Only in a run with free part properties (stage d10b, Jon's ruling WM.214): one row per category, with its label and the raw generative bit of every free part property (`PART.<n>.PARTPROPERTY.<m>`), in the order of `features.csv`. The raw bit is the value before the gating by the part: the category files carry the gated value, which equals the bit where the part is present and is 0 where it is absent, so a bit that is defining 1 at a category without the part appears in no other table. The corpus's truth oracle reads this table in place of reconstructing the bit from the instances.
+
 ### `categories_generative.csv`, `categories_defining.csv`, `categories_mean.csv`
 
 The three vectors for every category, with the ISA columns, every PROPERTY and PART feature (free and determined), and the scalars. The category files keep both kinds of feature because they describe categories, not world inputs. In the defining file, `NaN` marks features that vary among the category's members. The word-form pipeline reads `categories_generative.csv` as its meanings.

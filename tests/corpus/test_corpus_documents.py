@@ -80,6 +80,7 @@ from semantic_world.corpus.propositions import (
     STATE,
     VERB,
     CategoryTerm,
+    stated_fact,
 )
 from semantic_world.corpus.readings import COUNT_READINGS
 from semantic_world.corpus.realize import leaves, token_parts
@@ -242,7 +243,8 @@ def test_the_propositional_rendering_parses_back_to_the_logical_form(corpora, na
         assert parsed == formula(form, mode)
         # and to the proposition, which the JSON logical form gives too: the two agree
         names = document.referents if mode == "local" else None
-        assert proposition_of(parsed, planner.world, names) == sentence.proposition
+        # the arrangement noun's rendering is the fact's (stage d10b): one fact, two wordings
+        assert proposition_of(parsed, planner.world, names) == stated_fact(sentence.proposition)
         assert Proposition.from_json(form) == sentence.proposition
         assert form["id"] == sentence.proposition.id
         assert form["grounding"] == sentence.proposition.grounding

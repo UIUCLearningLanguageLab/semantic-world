@@ -130,11 +130,13 @@ from semantic_world.corpus.mentions import (
     RelativeClauses,
     comparative_plan,
     happened,
+    part_of_modifier,
     plan_for,
     timed_predication,
 )
 from semantic_world.corpus.propositions import (
     ABLE_NOW,
+    ARRANGEMENT,
     BACKWARD_PARTNERS,
     CAN,
     CHANGE,
@@ -417,15 +419,21 @@ def content_words(plan: SentencePlan) -> int:
     limits. Function words are not counted, so the count does not depend on the grammar. A
     part property (stage d10a) is two content words, its adjective and its part noun, as a
     modifier ("with long wings") and as a predicate ("has long wings"); a count is one, the part
-    noun, since the number and count words are function words."""
+    noun, since the number and count words are function words; the count and the properties of
+    one kind of part share one part noun in a with-phrase (stage d10b)."""
 
     def phrase(noun_phrase: NounPhrase | None) -> int:
         if noun_phrase is None:
             return 0
         # a pronoun, "it" or the bound pronoun "them" (stage c5a), is a function word
         pronoun = noun_phrase.pronoun or noun_phrase.bound_pronoun
-        count = (0 if pronoun else 1) + len(noun_phrase.restriction)
+        count = 0 if pronoun else 1
+        # the with-phrases of one kind of part are one phrase with one part noun (stage
+        # d10a), "with three long legs": the noun once, and an adjective per part property
+        parts = {part_of_modifier(literal) for literal in noun_phrase.restriction}
+        count += len(parts - {None})
         count += sum(is_part_property(literal.feature) for literal in noun_phrase.restriction)
+        count += sum(part_of_modifier(literal) is None for literal in noun_phrase.restriction)
         if noun_phrase.clause is not None:
             count += phrase(noun_phrase.clause.agent)
             count += sum(predication(p) for p in noun_phrase.clause.predications)
@@ -1779,6 +1787,9 @@ class Planner:
         truth, world = self.truth, self.world
         predicates = [Predicate(STATE_KIND, f) for f in self.facts.fluents]
         predicates += self.facts.numeric_pole_predicates()
+        # an arrangement noun (stage d10b, WM.87): "the stick was a spear", one candidate per
+        # arrangement fact with a noun, beside the fact's adjective
+        predicates += self.facts.arrangement_predicates()
         mentioned = list(mentions.referents)
         others = [p for p in mentioned if p in scene.participants and p != participant]
         mentioned_places = [q for q in mentioned if world.is_place(q) and q in (scene.places or ())]
@@ -1895,14 +1906,21 @@ class Planner:
         participants = [event.agent]
         if event.patient is not None and not event.place:
             participants.append(event.patient)
+        # an arrangement fact (stage d10b, WM.87) is a candidate twice, as its adjective and
+        # as its noun ("the stick became a spear"), when its noun has a word and the setting is
+        # on; a fact with a noun and no adjective is a candidate as the noun alone
+        nouns = {p.label for p in self.facts.arrangement_predicates()}
         for entity in participants:
-            for fluent in self._derived_fluents:
+            for fluent in dict.fromkeys(self._derived_fluents + tuple(sorted(nouns))):
                 before = truth.fluent_value(scene.label, step, entity, fluent)
                 after = truth.fluent_value(scene.label, step + 1, entity, fluent)
                 if before != after and truth.made_by(
                     scene.label, step, entity, fluent, event.label
                 ):
-                    candidates.append((entity, Predicate(STATE_KIND, fluent), after))
+                    if fluent in named:
+                        candidates.append((entity, Predicate(STATE_KIND, fluent), after))
+                    if fluent in nouns:
+                        candidates.append((entity, Predicate(ARRANGEMENT, fluent), after))
         # the computed changes (stage d9a): one candidate per changed argument and computed
         # fact, whatever the number of second arguments whose value moved, the second argument
         # drawn after, as in the initial states (WM.E566)

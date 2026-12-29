@@ -1,0 +1,50 @@
+# The tiny world with the arrangement example's attachment pair fluent, arrangement fact, and
+# explicit event types (stage d10b, under Jon's ruling WM.198): the tiny taxonomies, 1 pair fluent
+# between entities (PAIRFL.1, attached to, marked as the attachment pair fluent by the event file,
+# which gives its profile and scopes it), 1 location fluent (PAIRFL.2, made by the configuration
+# with the fixed profile), 4 fluents of which the derived one (BOOLFL.4) is the arrangement fact,
+# whose rule the file gives over a common property, 2 place event types drawn as moves and acts
+# (stage c3b), and no generated links or carry modes beyond the file's. It differs from
+# tiny_assembly.yaml in the property the arrangement fact reads (PROPERTY.2, had by two thirds of
+# the entities, where PROPERTY.1 is had by one in twelve), in the attachment's initial rate (0.1),
+# and in the event type that makes a host ready again, so that the arrangement fact becomes true
+# in the episodes and the corpus states "the stick became a spear" as a result sentence, which no
+# shipped corpus and no earlier example world makes (tests/corpus/test_corpus_stage_d10b.py).
+# Everything else is tiny.yaml's, with the phase (d) settings written out at the values they had
+# before stage d7b, as the other example worlds write them.
+
+name: tiny_arrangement
+seed: 1
+taxonomy: {config: data/taxonomy/tiny_relations.yaml}
+places: {taxonomy: {config: data/taxonomy/places_tiny.yaml}, habitat_strength: 2, space: null}
+place_event_types: {count: 2, constraint_families: {patient: 1, cross: 1, key_lock: 1}, density: [0.05, 0.5], vertical_rules: 0, act_rules: 0}
+
+fluents:
+  count: 4
+
+event_types:
+  unary: {count: 4}
+  binary:
+    features: {count: 4, expected_true: 2}
+    taxonomy: {superordinates: 2, depth: 2, branching: 2}
+  preconditions: {computed_share: 0}
+  effects: {computed_share: 0}
+  event_file: events/arrangement_example.yaml
+
+pair_fluents:
+  count: 1
+  locations: 1
+  links: {scope_share: 0, inclusions: 0, exclusions: 0}   # the file's scope is the link
+  carry: {conditional_share: 0, conditional_rules: 0}               # the file's carry mode is the carry mode
+  backward_functional_rate: 0
+  with_share: 0
+  acyclic_share: 0
+  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3, partners: 0.05, chain: 0}
+  chain_rules: 0
+
+parts:
+  requirement_rules: 0                        # the parts of the tiny taxonomy stay out of this world's requirements
+  requirement_weights: {part_property: 0, count: 0}
+  attachment: 1                               # the attachment pair fluent (WM.84): the file's marked PAIRFL.1
+  arrangement_rules: 1                        # the arrangement facts (WM.99): the file's BOOLFL.4 is one
+  arrangement_preconditions: 1                # their readers (WM.99): the file's EVENTTYPE1.1 is one

@@ -21,7 +21,7 @@ import pytest
 import yaml
 
 from semantic_world.taxonomy.generate import generate as generate_taxonomy
-from semantic_world.taxonomy.io import OUTPUT_FILES, PARTS_FILE
+from semantic_world.taxonomy.io import OUTPUT_FILES, PART_BITS_FILE, PARTS_FILE
 from semantic_world.taxonomy.similarity import pair_similarity
 from semantic_world.world.capacities import CAPACITIES_FILE, CAPACITY_ROLES_FILE
 from semantic_world.world.config import Config, config_from_mapping, load_config
@@ -395,7 +395,7 @@ def test_relation_files_load_with_the_expected_columns(
     # Nothing of the taxonomy's old relation output survives in either folder.
     taxonomy_folder = tiny_folder / "taxonomy"
     assert sorted(p.name for p in taxonomy_folder.iterdir()) == sorted(
-        set(OUTPUT_FILES) | {"rule_matrices.json", DERIVED_DIR, PARTS_FILE}
+        set(OUTPUT_FILES) | {"rule_matrices.json", DERIVED_DIR, PARTS_FILE, PART_BITS_FILE}
     )
     for name in RETIRED_FILES:
         assert not (taxonomy_folder / name).exists(), name

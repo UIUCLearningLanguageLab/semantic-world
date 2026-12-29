@@ -620,39 +620,27 @@ class MentionRules:
         self.world = facts.world
         scalars = tuple(dict.fromkeys(pole.rsplit(".", 1)[0] for pole in facts.poles))
         attributes = facts.features[IS] + facts.features[HAS] + scalars
-        order = streams.substream("mentions", "preference").permutation(len(attributes))
-        self.preference: tuple[str, ...] = tuple(attributes[int(i)] for i in order)
+        if self.settings.part_modifiers:
+            attributes += facts.counts + facts.part_properties
+        self.preference: tuple[str, ...] = ranked_attributes(streams, "preference", attributes)
         """PROPERTY features, PART features, and scalar dimensions, in the order they are
         tried; since stage d10, at ``mention.part_modifiers``, the part properties and the
-        counts too ("the owl with long wings", "the dog with three legs")."""
-        if self.settings.part_modifiers:
-            # the attributes of one kind of part, its count first and then its part properties
-            # in label order, take one place in the order together, drawn from a part of the
-            # stream of their own, so that with the setting off the order is the order of
-            # before, and so that a count that narrows the referents without picking one out
-            # is tried next with the properties of the same part, "the dog with three long
-            # legs", one with-phrase
-            parts_rng = streams.substream("mentions", "part_preference")
-            preference = list(self.preference)
-            blocks: dict[str, list[str]] = {}
-            for attribute in facts.counts:
-                blocks.setdefault(part_of_count(attribute), []).append(attribute)
-            for attribute in facts.part_properties:
-                blocks.setdefault(part_and_property(attribute)[0], []).append(attribute)
-            for part in sorted(blocks, key=lambda p: int(p.rsplit(".", 1)[1])):
-                position = int(parts_rng.integers(len(preference) + 1))
-                preference[position:position] = blocks[part]
-            self.preference = tuple(preference)
+        counts too ("the owl with long wings", "the dog with three legs"). Since stage d10b
+        (Jon's ruling WM.210) every attribute's place is a rank keyed to its label, so that the
+        order of the others is the same with the part modifiers on and off; the attributes of
+        one kind of part still make one with-phrase ("with three long legs"), since the
+        with-phrases are merged by part when the modifiers are chosen, not by adjacency."""
         # The preference order of the places' attributes (stage c4b): place properties and
-        # place parts, drawn from a part of the stream of its own, so that the entities' order
-        # is what it was.
+        # place parts, keyed in the same way under a name of their own, so that the entities'
+        # order is what it is without places.
         # Since stage c4c (Jon's ruling 2 of WM.73) the place scalars too, whose poles tell a
         # place apart as an entity's poles do, relative to the noun's category of places.
         place_attributes = (
             facts.place_features[IS] + facts.place_features[HAS] + facts.place_scalars
         )
-        order = streams.substream("mentions", "place_preference").permutation(len(place_attributes))
-        self.place_preference: tuple[str, ...] = tuple(place_attributes[int(i)] for i in order)
+        self.place_preference: tuple[str, ...] = ranked_attributes(
+            streams, "place_preference", place_attributes
+        )
         """Place properties, place parts, and place scalars, in the order they are tried to tell
         a place apart from the other places of a document's scenes."""
 
@@ -1071,6 +1059,18 @@ def part_of_modifier(literal: Literal) -> str | None:
     if is_part_feature(literal.feature):
         return literal.feature
     return None
+
+
+def ranked_attributes(streams: Streams, name: str, attributes: Sequence[str]) -> tuple[str, ...]:
+    """The attributes in the order of a rank drawn once for each from the ``mentions`` stream
+    under ``<name>:<label>`` (stage d10b, Jon's ruling WM.210, as WM.184 keyed the adjectives'
+    order to their labels): an attribute keeps its place whatever the other attributes are, so
+    that a setting that adds attributes to the order, such as ``mention.part_modifiers``,
+    leaves the order of the others as it was."""
+    ranks = {
+        a: float(streams.substream("mentions", f"{name}:{a}").uniform(0, 1)) for a in attributes
+    }
+    return tuple(sorted(attributes, key=lambda a: (ranks[a], a)))
 
 
 def with_phrase_count(literals: Sequence[Literal]) -> int:

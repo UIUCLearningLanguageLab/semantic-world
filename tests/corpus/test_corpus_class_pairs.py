@@ -100,6 +100,7 @@ from semantic_world.corpus.renderings import (
 from semantic_world.corpus.request import wordform_request
 from semantic_world.corpus.streams import Streams
 from semantic_world.corpus.testsets import CAUSAL_LEVELS
+from semantic_world.corpus.world import is_part_property
 
 WORLDS = ("tiny", pytest.param("default", marks=pytest.mark.slow))
 HAND_WORLDS = ("tiny_pairs", "tiny_place_chain")
@@ -1092,6 +1093,11 @@ def _fits(oracle, phrase: NounPhrase, referent: str, z: float) -> bool:
                 "operator": operator,
                 "class": phrase.noun,
             }
+        elif literal.count is not None:
+            # a count in a with-phrase (stage d10a), "with three legs": exact and positive
+            said = {"kind": "count", "label": feature, "count": literal.count.to_json()}
+        elif is_part_property(feature):
+            said = {"kind": "part_property", "label": feature}
         else:
             kind = "part" if "PART." in feature else "property"
             said = {"kind": kind, "label": feature}

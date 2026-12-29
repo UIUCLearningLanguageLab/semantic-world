@@ -597,6 +597,7 @@ def test_the_statistics_count_what_the_documents_hold(runs, tmp_path, name) -> N
         "unconfirmed",
         "parts",  # stage d10a: a term reading a part, with part_rule_statements off
         "negative_part_property",  # stage d10a: a term that needs a part property false
+        "empty_restriction",  # stage d10b, WM.212: a term whose every literal was skipped
     }
     without_word = stats["lexicon"]["event_types_without_word"]
     # since stage a5b, every event type of the tiny world holds for some pairs and not all

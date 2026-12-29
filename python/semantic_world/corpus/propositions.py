@@ -162,7 +162,7 @@ from semantic_world.corpus.histories import (
     time_index,
     time_label,
 )
-from semantic_world.corpus.lexicon import BACKWARD_SUFFIX, NUMBER_WORDS
+from semantic_world.corpus.lexicon import BACKWARD_SUFFIX, NUMBER_WORDS, arrangement_noun
 from semantic_world.corpus.world import (
     ENTITY,
     EVERYPLACE,
@@ -393,6 +393,26 @@ COMPARISON_KINDS = (COMPARISON, COMPARATIVE)
 EVENT_KINDS = (CAN, VERB, PLACE_EVENT)
 """The kinds whose predicate is an event type with events: a one-place event type, a two-place
 event type or a category of them, and (stage c4b) a place event type."""
+ARRANGEMENT = "arrangement"
+"""The predicate kind of an arrangement noun (stage d10b, WM.87 and WM.91): "the stick was a
+spear", "the stick became a spear". Its label is the arrangement fact, a derived fluent that
+reads the attachment pair fluent (``World.arrangement_facts``), and its word is the fact's noun
+(``BOOLFL.4.NOUN``, stage d8a). The logical form is the fact's atom, as the adjective's is:
+the noun and the adjective are two wordings of one fact, and the record keeps the kind."""
+
+
+def stated_fact(proposition: Proposition) -> Proposition:
+    """The fact a sentence states, its wording set aside: an arrangement noun (stage d10b) and
+    the fact's adjective state one fact, so the proposition with the kind ``arrangement`` is
+    read as the fluent's state, which the propositional rendering gives for both wordings.
+    Every other proposition is returned as it is."""
+    if proposition.predicate.kind != ARRANGEMENT:
+        return proposition
+    return dataclasses.replace(
+        proposition, predicate=dataclasses.replace(proposition.predicate, kind=STATE_KIND)
+    )
+
+
 KINDS = (
     IS,
     HAS,
@@ -413,6 +433,7 @@ KINDS = (
     LINK,
     PART_PROPERTY_KIND,
     COUNT_KIND,
+    ARRANGEMENT,
 )
 PART_KINDS = (PART_PROPERTY_KIND, COUNT_KIND)
 """The kinds of the predicates about parts (stage d10): a part property and a count."""
@@ -1027,7 +1048,8 @@ def comparison_class_of(category: str) -> str:
 class Predicate:
     kind: str
     """``property``, ``part``, ``event_type1``, ``comparison``, ``comparative``, ``member``,
-    ``patient_capacity``, ``event_type2``, ``state``, ``effect``, or ``precondition``."""
+    ``patient_capacity``, ``event_type2``, ``state``, ``effect``, or ``precondition``; since
+    stage d10b ``arrangement``, an arrangement noun, whose label is the arrangement fact."""
     label: str
     """The predicate's concept: a PROPERTY or PART feature, a one-place event type, a scalar
     pole (a comparison), a scalar dimension (a comparative), a category, a patient capacity
@@ -1281,6 +1303,9 @@ class Proposition:
                 labels.append(THING)
             assert predicate.count is not None
             labels += count_word_concepts(predicate.count)
+        elif predicate.kind == ARRANGEMENT:
+            # the arrangement fact's noun (stage d10b): "was a spear"
+            labels.append(arrangement_noun(predicate.label))
         elif predicate.kind == PART_PROPERTY_KIND:
             # the part noun and the shared adjective (stage d10): "had long wings"
             labels += part_and_property(predicate.label)
@@ -1980,7 +2005,11 @@ class Truth:
             if not bool((counts == predicate.count.number).any()):
                 return VACUOUS_COUNT
             return None
-        if predicate.kind == STATE_KIND and not predicate.numeric and level in (STATE, CHANGE):
+        if (
+            predicate.kind in (STATE_KIND, ARRANGEMENT)
+            and not predicate.numeric
+            and level in (STATE, CHANGE)
+        ):
             label = predicate.label
             if label not in reachability:
                 return None
@@ -2053,7 +2082,7 @@ class Truth:
         if predicate.kind in PREPOSITIONAL_STATE_KINDS:
             key = (predicate.label, f"{subject}, {predicate.patient}")
             return VACUOUS_PAIR if True in never.get(key, ()) else None
-        if predicate.kind == STATE_KIND and not predicate.numeric:
+        if predicate.kind in (STATE_KIND, ARRANGEMENT) and not predicate.numeric:
             values = never.get((predicate.label, subject))
             if not values:
                 return None
@@ -2252,6 +2281,15 @@ class Truth:
                 return f"unknown fluent {label!r}"
             elif predicate.direction is not None:
                 return f"the Boolean fluent {label} has no direction"
+        elif kind == ARRANGEMENT:
+            # an arrangement noun (stage d10b, WM.87): the arrangement fact it names
+            if label not in world.arrangement_facts:
+                return (
+                    f"{label!r} is not an arrangement fact: a derived fluent that reads the "
+                    "attachment pair fluent"
+                )
+            if predicate.direction is not None:
+                return "an arrangement fact has no direction"
         elif kind == PAIR_STATE:
             # a pair state (stage c4b): a pair fluent, or (stage c4c, WM.73) SAME on a
             # functional one, with the second argument as its patient
@@ -2657,7 +2695,7 @@ class Truth:
         problem = self._predicate_problem(predicate)
         if problem:
             return _invalid(problem)
-        if predicate.kind in (STATE_KIND, PAIR_STATE) or predicate.numeric:
+        if predicate.kind in (STATE_KIND, ARRANGEMENT, PAIR_STATE) or predicate.numeric:
             return _invalid("a fluent is stated at a time point of a scene, never timelessly")
         if predicate.kind == PLACE_EVENT:
             return _invalid("an event of a place event type is reported in a scene")
@@ -4044,7 +4082,7 @@ class Truth:
                 return _invalid("the patient of a numeric comparative is an instance")
             if predicate.kind == COMPARATIVE and not proposition.polarity:
                 return _invalid("a comparative is never negated: say it the other way round")
-        elif predicate.kind != STATE_KIND:
+        elif predicate.kind not in (STATE_KIND, ARRANGEMENT):
             return _invalid(f"a {level} proposition is about a fluent")
         elif level == STATE and predicate.numeric:
             return _invalid("a numeric fluent is stated through its poles: ABOVE or BELOW")
@@ -4304,6 +4342,8 @@ __all__ = [
     "SOME",
     "STATE",
     "STATE_KIND",
+    "ARRANGEMENT",
+    "stated_fact",
     "TENSES",
     "TIMED_LEVELS",
     "TREE",
