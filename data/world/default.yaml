@@ -1,4 +1,5 @@
-# The default world configuration. Every parameter is shown with its default value, except five
+# The default world configuration. Every parameter is shown with its default value, except
+# analysis.reachability (individual, WM.111; the code's default is symbol) and five
 # settings of the event types, retuned so that the default world's events are not almost all
 # one-place (stage a6, Jon's ruling on the two-place share, and stage a7a, Jon's ruling on the
 # requirement densities): the event-type tree is larger than the code's default of 3
@@ -96,7 +97,7 @@ pair_fluents:                                 # the pair fluents (stage c2b), in
   links: {scope_share: 0.5, inclusions: 1, exclusions: 1}   # the links between pair fluents (stage d3a, WM.82): each pair fluent between entities is scoped with probability scope_share, then one inclusion and one exclusion are drawn among them, from world:links
   carry: {conditional_share: 0.25, conditional_rules: 1}   # the carry modes (stage d3b, WM.85): each scoped pair fluent between entities that is not symmetric carries conditionally with this probability, from world:carry, else never; conditional_rules (the stage d7b follow-up, WM.168) is the quota of conditional carriers: when the share made fewer, that many candidates (scoped, between entities, not symmetric, other than the attachment) are drawn uniformly without replacement from the part world:carry:conditional_rules and carry conditionally, with their carrier side and condition drawn as the share's are; a world without a candidate draws nothing (seeds 1 and 3 of the default world, where the attachment took the one candidate)
   acyclic_share: 0.5                          # the share of the asymmetric and general pair fluents between entities that are acyclic (stage d6, WM.81, WM.157), drawn from world:acyclic; each has its chain fact CHAIN.PAIRFL.k, and every add on it gains NOT CHAIN.PAIRFL.k(second, first); a carrying pair fluent is acyclic whatever the share
-  fluents: {}                                 # per-fluent overrides, PAIRFL.<n>: {symmetry, functional, initial_rate}
+  fluents: {}                                 # per-fluent overrides, PAIRFL.<n>: {symmetry, functional, initial_rate, backward_functional (stage d2), acyclic (stage d6, WM.160)}
 
 analysis:                                     # the analyses (stage d2)
   reachability: individual                    # the level of the reachability analysis: symbol (the code's default) or individual, which also writes derived/reachability_individual.csv and the depth by individual (WM.111), a measurement that leaves the identity as it is

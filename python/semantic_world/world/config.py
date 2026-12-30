@@ -167,8 +167,8 @@ DEFAULT_CONDITION_KINDS = {
 }
 """The weights of the kinds of a drawn condition literal. ``direction`` (stage d4) is read by
 the carry conditions alone, in a world with adjacency: the move's direction toward the target
-(``VIA.PAIRFL.loc.ADJACENT``, ``LOWER.S``, or ``HIGHER.S`` of the carrier and the target),
-drawn as a replacement from the part ``world:coordinates:carry`` at the kind's share of the
+(``VIA.PAIRFL.loc.PLACERELATION.ADJACENT``, ``LOWER.S``, or ``HIGHER.S`` of the carrier and the
+target), drawn as a replacement from the part ``world:coordinates:carry`` at the kind's share of the
 weights, so that with space off every carry condition is drawn as before."""
 """The ``pair`` weight (WM.47) is used only when the world has pair fluents, so a world without
 them draws its conditions as before."""
@@ -287,17 +287,16 @@ DEFAULT_PAIR_LITERAL_KINDS = {
     "chain": 0.3,
 }
 """The kinds of a drawn pair literal. ``partners`` (stage d4, WM.98) is
-``PARTNERS.PAIRFL.loc.ADJACENT(agent, patient)``, the two at neighboring places, drawn only in a
-world with adjacency, as a replacement of a drawn pair literal from the part
-``world:coordinates:partners`` at the kind's share of the weights, so that with space off every
-pair literal is drawn as before. ``chain`` (stage d7, Jon's ruling WM.156) is
-``CHAIN.PAIRFL.k(x, y)`` on an acyclic pair fluent between entities (stage d6), a chain of its
-pairs leading from one participant to the other: a replacement of a drawn pair literal of a
-two-place event type, in a precondition from the part ``world:acyclic:chain`` and in a
-condition from ``world:acyclic:chain_conditions``, at the kind's share of the weights, drawn
-only in a world with an acyclic pair fluent; 0.3 by default since stage d7b (0 until then, so
-that every world without the weight drew as before), beside the quota ``chain_rules`` of Jon's
-ruling WM.163."""
+``PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT(agent, patient)``, the two at neighboring places, drawn
+only in a world with adjacency, as a replacement of a drawn pair literal from the part
+``world:coordinates:partners`` at the kind's share of the weights, so that with space off every pair
+literal is drawn as before. ``chain`` (stage d7, Jon's ruling WM.156) is ``CHAIN.PAIRFL.k(x, y)`` on
+an acyclic pair fluent between entities (stage d6), a chain of its pairs leading from one
+participant to the other: a replacement of a drawn pair literal of a two-place event type, in a
+precondition from the part ``world:acyclic:chain`` and in a condition from
+``world:acyclic:chain_conditions``, at the kind's share of the weights, drawn only in a world with
+an acyclic pair fluent; 0.3 by default since stage d7b (0 until then, so that every world without
+the weight drew as before), beside the quota ``chain_rules`` of Jon's ruling WM.163."""
 
 
 @dataclass(frozen=True)
@@ -422,10 +421,11 @@ class PairFluentsConfig:
     carry: CarryConfig = CarryConfig()
     """The carry modes of the scoped pair fluents (stage d3b, WM.85): see :class:`CarryConfig`."""
     adjacent_rules: int = 1
-    """The quota of two-place event types that require ``PARTNERS.PAIRFL.loc.ADJACENT(agent,
-    patient)``, the two at neighboring places (stage d4, WM.98), drawn as ``same_rules`` is
-    from the part ``world:coordinates:adjacent_rules``; nothing without ``places.space``. The
-    specification's default is 1, the tiny world's 0."""
+    """The quota of two-place event types that require
+    ``PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT(agent, patient)``, the two at neighboring places
+    (stage d4, WM.98), drawn as ``same_rules`` is from the part
+    ``world:coordinates:adjacent_rules``; nothing without ``places.space``. The specification's
+    default is 1, the tiny world's 0."""
     acyclic_share: float = 0.5
     """The share of the asymmetric and general pair fluents between entities that are acyclic
     (stage d6, WM.81, ``docs/specs/WORLD_PHASE_D.md``, "Chains"): one draw per pair fluent
@@ -718,7 +718,7 @@ class PlaceEventTypesConfig:
     band off."""
     adjacent_share: float = 1.0
     """The share of moves that need the target next to the mover's place (stage d4, WM.83):
-    the compiled literal ``VIA.PAIRFL.loc.ADJACENT(agent, patient)``, drawn from
+    the compiled literal ``VIA.PAIRFL.loc.PLACERELATION.ADJACENT(agent, patient)``, drawn from
     ``world:coordinates``; nothing without ``places.space``."""
     vertical_share: float = 0.25
     """The share of moves that need the target higher or lower than the mover's place on a

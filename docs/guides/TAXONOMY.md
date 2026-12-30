@@ -32,7 +32,7 @@ The example configurations in `data/taxonomy/` are:
 | File | What it makes |
 | --- | --- |
 | `tiny.yaml` | The tiny world above. |
-| `default.yaml` | A mid-sized world: 4 superordinates, depth 3, 40 PROPERTY and 40 PART features. Every parameter appears with its default value, so this file is also the reference for defaults. |
+| `default.yaml` | A mid-sized world: 4 superordinates, depth 3, 40 PROPERTY and 40 PART features. Every parameter appears with its default value, so this file is also the reference for defaults; the `parts` block of stage d5a (rich kinds of part, part properties, counts) is shown in `relations.yaml`, the default world's taxonomy, since `default.yaml` runs without it. |
 | `rule_file.yaml` | The default world with rules drawn from a rule file (`rules/example.yaml`) instead of the automatic settings. |
 | `tiny_relations.yaml` | The tiny world with 1 scalar dimension and, since stage d7b, the parts of stage d5a: 2 rich kinds of part among its 8, 2 part properties, and counts from `[1, 2, 4]`. The tiny world of the world package (`data/world/tiny.yaml`) builds on it. With `parts.rich_kinds: 0` the run is the run without the block, byte for byte. |
 | `relations.yaml` | The default world with 2 scalar dimensions and, since stage d7b, the parts of stage d5a: 10 rich kinds among its 40, 4 part properties, and counts from `[1, 2, 4]`. The default world of the world package (`data/world/default.yaml`) builds on it. |
@@ -54,6 +54,8 @@ Every label is a word a reader can read without a key, a period, and an index. I
 | Part feature | `PART.<n>` | `PART.12` |
 | Membership feature | `ISA.<category>` | `ISA.CATEGORY.1.2` |
 | Scalar dimension | `SCALARDIM.<n>` | `SCALARDIM.1` |
+| Part property (stage d5a) | `PART.<n>.PARTPROPERTY.<m>` | `PART.3.PARTPROPERTY.1`, a gated feature of the entities that have `PART.3` |
+| Count (stage d5a) | `COUNT.PART.<n>` | `COUNT.PART.3`, the number of parts of a rich kind |
 
 The old labels (`C1.2`, `I1.2.3`, `IS.4`, `HAS.12`, `SC.1`) appear in the two taxonomy specifications, which keep them as the record of what was built. The full table of labels, including the world's event types and the corpus's documents, is in `docs/specs/WORLD_AND_LANGUAGE.md`, "Labels".
 
@@ -196,7 +198,7 @@ Only in a run with free part properties (stage d10b, Jon's ruling WM.214): one r
 
 ### `categories_generative.csv`, `categories_defining.csv`, `categories_mean.csv`
 
-The three vectors for every category, with the ISA columns, every PROPERTY and PART feature (free and determined), and the scalars. The category files keep both kinds of feature because they describe categories, not world inputs. In the defining file, `NaN` marks features that vary among the category's members. The word-form pipeline reads `categories_generative.csv` as its meanings.
+The three vectors for every category, with the ISA columns, every PROPERTY and PART feature (free and determined), the part properties of a run with rich kinds of part (stage d5a), and the scalars. The category files keep both kinds of feature because they describe categories, not world inputs. In the defining file, `NaN` marks features that vary among the category's members. The word-form pipeline reads `categories_generative.csv` as its meanings.
 
 ### `roles.csv`
 
@@ -336,7 +338,7 @@ A rule file lists rule templates with weights, and optionally explicit rules for
 templates:
   - {family: literal, weight: 0.1}
   - {family: shj, type: IV, weight: 0.2}
-  - {family: shj, type: VI, weight: 0.05, applies_to: has}
+  - {family: shj, type: VI, weight: 0.05, applies_to: part}
   - {family: compositional, arity: 4, operators: {AND: 1, OR: 1}, nesting_depth: 2, weight: 0.3}
 explicit:
   - {output: PROPERTY.35, expression: "(PART.2 AND NOT PROPERTY.5) OR PROPERTY.7"}
@@ -443,7 +445,7 @@ base = pl.read_csv("runs/taxonomy/tiny_seed1/base.csv")
 features = base.select(pl.exclude("label", "leaf"))
 ```
 
-`base.csv` holds the free features and the scalars. For the determined features too, join `derived/static_features.csv` on `label`; for the ISA columns and the one-place capacities as well, write a view of a world run with `python -m semantic_world.world view RUN --preset classic`. Drop the ISA columns when a model should learn categories from features alone.
+`base.csv` holds the free features, the scalars, and, in a run with rich kinds of part (stage d5a), the counts `COUNT.PART.<n>`. For the determined features too, join `derived/static_features.csv` on `label`; for the ISA columns and the one-place capacities as well, write a view of a world run with `python -m semantic_world.world view RUN --preset classic`. Drop the ISA columns when a model should learn categories from features alone.
 
 **A flatter or deeper world.** `taxonomy.depth` and `taxonomy.branching` set the shape. With `depth: 1`, the superordinates are the leaves.
 

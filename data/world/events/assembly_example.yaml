@@ -6,9 +6,10 @@
 # (asymmetric, functional, so that a component is attached to at most one host, and carrying always
 # with the host, its second argument, as the carrier), scoped to the location fluent by the file's
 # link, as a carrying pair fluent must be, and holding at the initial rate 0.2, so that some
-# components start attached (a precondition on a derived fluent is achievable to the generator only
-# through a value some entity starts with; with the rate 0 no host would start assembled, and the
-# use below could never be drawn). BOOLFL.1 ("ready") is a base fluent; BOOLFL.4, the tiny world's
+# components start attached (until stage d7a a precondition on a derived fluent was achievable to
+# the generator only through a value some entity starts with, so that with the rate 0 no host would
+# start assembled and the use below could never be drawn; since WM.147 the reachability analysis
+# reads the effects too, and the rate is kept so that some hosts start assembled). BOOLFL.1 ("ready") is a base fluent; BOOLFL.4, the tiny world's
 # derived fluent, is the arrangement fact ("assembled"): its rule, given by the file, reads the
 # form-2 literal SOMEOF.PAIRFL.1.WITH.PROPERTY.1 of the host (some component attached to it has the
 # first property) and BOOLFL.1, so that the derived fluent reads the attachment from the host's side

@@ -368,8 +368,8 @@ def space_stats(
     category and between two places of different superordinates from the configured spreads
     beside the means of the drawn coordinates, the moves with a neighbor literal and with a
     vertical literal (up and down, and by scalar), the draws (``PLACE_SPACE_STATS``), the
-    two-place event types that require ``PARTNERS.PAIRFL.loc.ADJACENT`` (the quota and the
-    ``partners`` kind together), and from the statistics episodes the moves to neighbors, up,
+    two-place event types that require ``PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT`` (the quota and
+    the ``partners`` kind together), and from the statistics episodes the moves to neighbors, up,
     and down."""
     if places is None or places.space is None:
         return None

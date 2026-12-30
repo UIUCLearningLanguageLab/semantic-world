@@ -7,9 +7,10 @@
 # conditional pair fluent is drawn from world:carry, and a share of its literals, like those of
 # the drawn conditions of the event types, is replaced by a computed literal at
 # event_types.effects.computed_share from world:computed_conditions (WM.108). The world of the
-# acceptance checks of stage d3b (tests/world/test_world_carry.py); tiny_full.yaml has no pair
-# fluent that could carry (its one scoped pair fluent is symmetric), so this world exercises the
-# carrying. Everything else is tiny.yaml's.
+# acceptance checks of stage d3b (tests/world/test_world_carry.py), written when tiny_full.yaml
+# had no pair fluent that could carry (its one scoped pair fluent is symmetric; since the stage
+# d5b follow-up, WM.144, the tiny world's attachment carries always), so this world exercises
+# the carrying by hand. Everything else is tiny.yaml's.
 
 name: tiny_carry
 seed: 1

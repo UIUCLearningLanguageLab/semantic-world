@@ -8,9 +8,10 @@
 # conditional share at 0). The three quotas of stage d5b are on, and the file satisfies each:
 # the attachment is the file's, BOOLFL.4 reads the attachment from the host's side, and
 # EVENTTYPE1.1 reads BOOLFL.4, so generation adds nothing to what the file gives. The world of
-# the acceptance checks of stage d5b (tests/world/test_world_attachment.py); tiny_full.yaml has
-# no pair fluent that could be the attachment (both its pair fluents between entities are
-# symmetric), so this world exercises the attachment by hand. Everything else is tiny.yaml's.
+# the acceptance checks of stage d5b (tests/world/test_world_attachment.py), written when
+# tiny_full.yaml had no pair fluent that could be the attachment (both its pair fluents between
+# entities are symmetric; since the stage's follow-up, WM.144, the quota takes one of them), so
+# this world exercises the attachment by hand. Everything else is tiny.yaml's.
 
 name: tiny_assembly
 seed: 1
