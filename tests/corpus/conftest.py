@@ -102,6 +102,7 @@ RUN_COUNTS = {
     "tiny_assembly": 60,
     "tiny_chain": 60,
     "tiny_link_ending": 60,
+    "tiny_arrangement": 60,
     "tiny_links": 60,
 }
 """The number of documents of a corpus run in the tests, by world."""

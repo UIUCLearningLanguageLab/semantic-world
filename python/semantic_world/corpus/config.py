@@ -388,6 +388,11 @@ class PropositionsConfig:
     (stage d10, WM.90): "things with long wings can fly", "things with at least two wings can
     fly". Off, such terms are skipped as the terms with a scalar threshold are, and counted
     under ``parts`` in the rule report."""
+    arrangement_statements: bool
+    """Whether an arrangement noun states an arrangement fact at the instance level (stage
+    d10b, WM.87 and WM.91): "the stick was a spear" as a state, "the stick became a spear" as a
+    result. Off, the facts are said with their adjectives alone, and the corpus is the corpus
+    of stage d10a."""
     restriction_rate: float
     """The probability that the subject of a class-level fact in an encyclopedic document takes
     a restriction ("red penguins")."""
@@ -417,6 +422,7 @@ class PropositionsConfig:
             "part_descriptions": self.part_descriptions,
             "part_class_facts": self.part_class_facts,
             "part_rule_statements": self.part_rule_statements,
+            "arrangement_statements": self.arrangement_statements,
         }
 
 
@@ -941,6 +947,7 @@ def _read_propositions(node: _Node) -> PropositionsConfig:
         part_descriptions=node.bool("part_descriptions", True),
         part_class_facts=node.bool("part_class_facts", True),
         part_rule_statements=node.bool("part_rule_statements", True),
+        arrangement_statements=node.bool("arrangement_statements", True),
         restriction_rate=node.probability("restriction_rate", 0.1),
         event_tense=event_tense,
     )

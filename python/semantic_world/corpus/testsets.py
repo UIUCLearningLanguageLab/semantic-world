@@ -157,6 +157,7 @@ from semantic_world.corpus.planner import (
 from semantic_world.corpus.propositions import (
     ABLE_NOW,
     AGENT,
+    ARRANGEMENT,
     ASYMMETRIC,
     AT_LEAST,
     AT_MOST,
@@ -357,10 +358,10 @@ NEITHER_ITEM = "neither"
 CHANGED_ITEMS = (TRUE_ITEM, FALSE_ITEM, BOTH_ITEMS, NEITHER_ITEM)
 """Which item of a state pair changed, as ``changed_item`` records it (``neither`` is written
 null in the metadata)."""
-ITEM_KINDS = ("boolean", "numeric", "pair", "location", "same", "computed")
+ITEM_KINDS = ("boolean", "numeric", "pair", "location", "same", "computed", "arrangement")
 """The kinds of state item (stage c4c), as ``pairs_by_item_kind`` counts them: a Boolean
-fluent, a numeric pole, a pair between entities, a location, ``SAME``, or (stage d9a) a
-computed fact with a preposition."""
+fluent, a numeric pole, a pair between entities, a location, ``SAME``, (stage d9a) a
+computed fact with a preposition, or (stage d10b) an arrangement fact said with its noun."""
 
 
 def item_kind(world: World, proposition: Proposition) -> str:
@@ -369,6 +370,8 @@ def item_kind(world: World, proposition: Proposition) -> str:
     predicate = proposition.predicate
     if predicate.kind == COMPUTED_STATE:
         return "computed"
+    if predicate.kind == ARRANGEMENT:
+        return "arrangement"
     if predicate.kind != PAIR_STATE:
         return "numeric" if predicate.numeric else "boolean"
     label = predicate.label
@@ -555,6 +558,8 @@ def candidates(
             # an event is a two-place event type with a patient, or a one-place one: the kind
             # is kept
             return with_predicate(facts.verbs if predicate.kind == VERB else facts.features[CAN])
+        if predicate.kind == ARRANGEMENT:
+            return with_predicate(facts.arrangement_facts)  # another arrangement noun
         if predicate.kind == STATE_KIND:
             if predicate.numeric:
                 return with_predicate(facts.numeric_fluents)  # another numeric fluent
@@ -1763,6 +1768,7 @@ class TestSetBuilder:
         if change not in (ROLE, OBJECT, FRAME, PARAPHRASE_UNSEEN):
             predicates += [Predicate(STATE_KIND, f) for f in self.facts.fluents]
             predicates += self.facts.numeric_pole_predicates()
+            predicates += self.facts.arrangement_predicates()  # stage d10b
         others = tuple(r for r in referents if r != instance and r in scene.participants)
         pairs = self.facts.pair_predicates(others, self.places_of(document))
         if self.config.propositions.computed_states:

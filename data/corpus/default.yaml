@@ -56,6 +56,7 @@ propositions:
   adjacency_facts: true          # the category facts about adjacency in the documents about categories of places ("most deserts are next to meadows"; stage d9b, WM.83); false: none
   part_descriptions: true        # a participant described by a part property or a count of its own ("the owl had long wings", "the dog had three legs"; stage d10a, WM.86); false: none
   part_class_facts: true         # the category facts about parts ("birds have long wings", "dogs have four legs"), and the shared part properties as topics of feature documents (stage d10a, WM.89, WM.91); false: none
+  arrangement_statements: true   # an arrangement fact said with its noun of its host, as a state ("the stick was a spear") and as a change ("the stick became a spear"), in the documents and the state sets (stage d10b, WM.87)
   part_rule_statements: true     # the rule statements that read a part property or a count threshold ("things with long wings can fly", "things with at least two wings can fly"; stage d10a, WM.90); false: skipped with the reason "parts"
   restriction_rate: 0.1          # the probability that a class-level subject takes a restriction ("red penguins")
   events: {tense: past}          # the tense of every event (past or present)

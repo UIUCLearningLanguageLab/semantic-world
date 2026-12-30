@@ -1,0 +1,55 @@
+# A worked example of an attachment whose arrangement fact comes and goes in the episodes (stage
+# d10b of phase (d), under Jon's ruling WM.198 that a sentence type seen in no shipped corpus is made
+# to happen in a small hand-made world). Over abstract labels, on the tiny world with one location
+# fluent (PAIRFL.2, which the configuration's pair_fluents.locations makes): PAIRFL.1 ("attached to",
+# component first, host second) is the attachment pair fluent, with the profile the attachment has
+# (asymmetric, functional, carrying always with the host as the carrier), scoped to the location
+# fluent by the file's link, and holding at the initial rate 0.1, so that most hosts start bare and
+# the attach events assemble them. BOOLFL.1 ("ready") is a base fluent; BOOLFL.4, the tiny world's
+# derived fluent, is the arrangement fact ("assembled", the spear of the specification): its rule
+# reads the form-2 literal SOMEOF.PAIRFL.1.WITH.PROPERTY.2 of the host (some component attached to
+# it has the second property, which two thirds of the tiny world's entities have, where the assembly
+# example's PROPERTY.1 is had by one entity in twelve, so that its arrangement fact never comes to
+# hold in an episode) and BOOLFL.1. EVENTTYPE2.1.1 ("attach") adds PAIRFL.1(patient, agent) when the
+# two share a place and the patient is attached to nothing (the compiled literals of origins profile
+# and scope); EVENTTYPE2.1.2 ("detach") needs the pair and deletes it; EVENTTYPE1.1 ("use") needs the
+# agent assembled and makes it not ready; EVENTTYPE1.2 ("prepare") needs the agent not ready and
+# makes it ready again, so that a host with a fitting component attached becomes assembled by being
+# prepared as well as by an attach. The arrangement fact therefore becomes true in the episodes, and
+# the corpus states "the stick became a spear" (BECOME of the fact, with the arrangement noun) as a
+# result sentence, the one sentence type of stage d10b that no shipped corpus and no earlier example
+# world makes. The place event types are left to generation (stage c3b draws the moves and the
+# acts), and every drawn move gains the carry literal, the automatic ending, and the carry effect of
+# the attachment, as in the assembly example. Event types not listed are sampled. Use it with the
+# tiny world: data/world/tiny_arrangement.yaml names it as event_types.event_file, relative to the
+# configuration file's folder.
+
+pair_fluents:
+  PAIRFL.1:                                                                # attached to
+    symmetry: asymmetric
+    functional: true
+    initial_rate: 0.1
+    attachment: true
+    carry: {mode: always, carrier: second}
+links:
+  LINK.1: {kind: scope, first: PAIRFL.1, second: PAIRFL.2}
+fluents:
+  BOOLFL.1: {initial_rate: 0.5}                                            # ready
+  BOOLFL.4: {rule: "SOMEOF.PAIRFL.1.WITH.PROPERTY.2 AND BOOLFL.1"}         # assembled
+event_types:
+  EVENTTYPE2.1.1:                                                          # attach
+    requirement: "TRUE"
+    precondition: "TRUE"
+    effects: ["PAIRFL.1(patient, agent) := 1"]
+  EVENTTYPE2.1.2:                                                          # detach
+    requirement: "TRUE"
+    precondition: "PAIRFL.1(patient, agent)"
+    effects: ["PAIRFL.1(patient, agent) := 0"]
+  EVENTTYPE1.1:                                                            # use
+    requirement: "TRUE"
+    precondition: "agent.BOOLFL.4"
+    effects: ["agent.BOOLFL.1 := 0"]
+  EVENTTYPE1.2:                                                            # prepare
+    requirement: "TRUE"
+    precondition: "NOT agent.BOOLFL.1"
+    effects: ["agent.BOOLFL.1 := 1"]

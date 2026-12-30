@@ -824,8 +824,12 @@ def test_instance_and_event_items_continue_a_document(runs, name) -> None:
             assert all(mark in (True, False) for mark in record["distinguished"])
             if test_set.level == EVENT:
                 assert form["scene"] in document["scenes"]
-        # the two items mention an instance that they share in the same way
-        if test_set.level == EVENT or test_set.change != PREDICATE:
+        # the two items mention an instance that they share in the same way, unless the
+        # predicate differs: a mention says nothing the sentence states, so the modifiers of
+        # the predicate change and of the part changes (stage d10a), which swap the predicate,
+        # may differ ("the dog with two legs has long legs" against "the dog with long legs
+        # has short legs")
+        if test_set.level == EVENT or test_set.change not in (PREDICATE, PART_PROPERTY, PART_KIND):
             shared = {m["instance"]: m for m in mentions_of(true.input["logical_form"])}
             for mention in mentions_of(false.input["logical_form"]):
                 assert shared.get(mention["instance"], mention) == mention

@@ -22,9 +22,11 @@ from semantic_world.corpus.mentions import (
     Mentions,
     RelativeClauses,
     clause_propositions,
+    is_with_phrase,
     leaf_of,
     mention,
     plan_for,
+    with_phrase_count,
 )
 from semantic_world.corpus.propositions import (
     CLASS,
@@ -469,8 +471,8 @@ def test_the_incremental_algorithm(cases) -> None:
                 assert alone == (not left)
                 # no negated PROPERTY literal: adjectives and with-phrases only
                 assert all(x.positive or x.feature.startswith("PART.") for x in literals)
-                assert sum(not x.feature.startswith("PART.") for x in literals) <= 3
-                assert sum(x.feature.startswith("PART.") for x in literals) <= 2
+                assert sum(not is_with_phrase(x) for x in literals) <= rules.settings.max_adjectives
+                assert with_phrase_count(literals) <= rules.settings.max_with_phrases
                 told_apart += alone
     assert told_apart > 50
     # the features that the sentence states are not said again

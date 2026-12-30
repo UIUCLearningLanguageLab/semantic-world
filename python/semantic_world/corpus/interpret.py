@@ -83,10 +83,12 @@ from semantic_world.corpus.lexicon import (
     THEM_WORD,
     UNARY_EVENT,
     Lexicon,
+    arrangement_of,
     backward_of,
 )
 from semantic_world.corpus.lexicon import PLACE_EVENT as PLACE_EVENT_TYPE
 from semantic_world.corpus.propositions import (
+    ARRANGEMENT,
     CAN,
     CAUSAL_KINDS,
     COMPARATIVE,
@@ -633,7 +635,7 @@ class _Reader:
 
         if nominal is None:
             raise GrammarError("a verb phrase has a verb, an adjective, or a predicate noun")
-        return self.nominal(nominal, auxiliary, polarity)
+        return self.nominal(node, nominal, auxiliary, polarity)
 
     def class_preposition(
         self,
@@ -745,12 +747,36 @@ class _Reader:
         return Predication(COMPARISON, concept, polarity, tense=tense, time=time), auxiliary
 
     def nominal(
-        self, nominal: Tree, auxiliary: str | None, polarity: bool
+        self, node: Tree, nominal: Tree, auxiliary: str | None, polarity: bool
     ) -> tuple[Predication, str | None]:
         noun = self.child(nominal, "N")
         if noun is None:
             raise GrammarError("a predicate noun phrase has a noun")
         concept = self.concept(noun)
+        fact = arrangement_of(concept)
+        if fact is not None:
+            # an arrangement noun (stage d10b, WM.87): the arrangement fact at the time point
+            # of the verb phrase, with the copula (a state) or become (a change)
+            report = self.event.get(id(node))
+            if report is None or not is_time_key(report[0]):
+                raise GrammarError(
+                    f"the arrangement noun {concept} states a fact at a time point, and no time "
+                    "point was given for its verb phrase"
+                )
+            if auxiliary not in ("is", "are", "become"):
+                raise GrammarError("an arrangement is stated with the copula or with become")
+            time, tense, _ = report
+            return (
+                Predication(
+                    ARRANGEMENT,
+                    fact,
+                    polarity,
+                    tense=tense,
+                    time=time,
+                    become=auxiliary == "become",
+                ),
+                auxiliary,
+            )
         if auxiliary in ("has", "have"):
             determiner = self.child(nominal, "Det")
             word = None if determiner is None else self.gloss(determiner)

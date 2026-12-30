@@ -87,10 +87,16 @@ import numpy as np
 from semantic_world.corpus.config import Config
 from semantic_world.corpus.grammar import realizable_condition
 from semantic_world.corpus.histories import SceneEvent
-from semantic_world.corpus.lexicon import Lexicon, function_word_glosses, world_concepts
+from semantic_world.corpus.lexicon import (
+    Lexicon,
+    arrangement_of,
+    function_word_glosses,
+    world_concepts,
+)
 from semantic_world.corpus.propositions import (
     AGENT,
     ALL,
+    ARRANGEMENT,
     AT_LEAST,
     AT_MOST,
     BACKWARD_PARTNERS,
@@ -184,8 +190,13 @@ SKIP_NEGATIVE_PART_PROPERTY = "negative_part_property"
 """The term needs a part property to be false (stage d10): the gated feature is false of a thing
 without the part and of a thing whose part lacks the property, and the language has no phrase
 for that disjunction (a with-phrase states a part property only positively)."""
+SKIP_EMPTY_RESTRICTION = "empty_restriction"
+"""The term has no literal left to state (stage d10b, Jon's ruling WM.212): a requirement that
+is always true ("things can X"), or a term whose every literal was taken out, makes no rule
+statement, since a rule statement restricts the generic noun."""
 SKIP_REASONS = (
     SKIP_THRESHOLD,
+    SKIP_EMPTY_RESTRICTION,
     SKIP_NEGATIVE_PART_PROPERTY,
     SKIP_MAX_LITERALS,
     SKIP_NO_WORD,
@@ -246,6 +257,11 @@ class Facts:
         two poles of a dimension are named together)."""
         self.fluents = of_type("state")
         """The Boolean fluents that have a state adjective, base then derived."""
+        self.arrangement_facts: tuple[str, ...] = tuple(
+            fact for fact in (arrangement_of(c) for c in of_type("arrangement")) if fact is not None
+        )
+        """The arrangement facts whose noun has a word (stage d10b, WM.87): the derived fluents
+        over the attachment that an arrangement noun states, "the stick was a spear"."""
         self.numeric_poles = of_type("numeric")
         """The poles of the numeric fluents that have words (stage b3b), the two of a fluent
         together: ``NUMFL.1.HIGH``, ``NUMFL.1.LOW``."""
@@ -495,6 +511,14 @@ class Facts:
             for patient in self.categories if patients is None else patients:
                 predicates.append(Predicate(VERB, verb, CategoryTerm(patient)))
         return predicates
+
+    def arrangement_predicates(self) -> list[Predicate]:
+        """The arrangement nouns as predicates (stage d10b, WM.87): one for each arrangement
+        fact with a noun, at ``propositions.arrangement_statements``; off, none, and the
+        corpus says the facts with their adjectives alone."""
+        if not self.config.propositions.arrangement_statements:
+            return []
+        return [Predicate(ARRANGEMENT, fact) for fact in self.arrangement_facts]
 
     def part_predicates(self, instance: str | None = None) -> list[Predicate]:
         """The predicates about parts (stage d10): a part property predicate for every gated
@@ -1065,6 +1089,9 @@ class Facts:
                 literals += (Literal(label, True, Count(AT_LEAST, threshold)),)
             else:
                 literals += (Literal(label, True, Count(AT_MOST, threshold - 1)),)
+        if not literals:
+            skipped[SKIP_EMPTY_RESTRICTION] += 1
+            return None
         if cap is not None and len(literals) > cap:
             skipped[SKIP_MAX_LITERALS] += 1
             return None

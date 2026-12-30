@@ -65,6 +65,7 @@ from semantic_world.corpus.propositions import (
     is_same_label,
     is_some_label,
     pair_fluent_of_label,
+    stated_fact,
 )
 from semantic_world.corpus.readings import readings
 from semantic_world.corpus.realize import Realizer, leaves, token_parts
@@ -797,9 +798,11 @@ def test_descriptions_in_the_logical_form_and_the_rendering(runs, name) -> None:
             assert parsed_omitted == assertion(form, mode) == formula(form, mode, "omitted")
             assert write(parsed_omitted) == omitted
             names = document.referents if mode == "local" else None
-            assert proposition_of(parsed, corpus.planner.world, names) == sentence.proposition
-            assert (
-                proposition_of(parsed_omitted, corpus.planner.world, names) == sentence.proposition
+            assert proposition_of(parsed, corpus.planner.world, names) == stated_fact(
+                sentence.proposition
+            )
+            assert proposition_of(parsed_omitted, corpus.planner.world, names) == stated_fact(
+                sentence.proposition
             )
             if isinstance(parsed[0], Described):
                 described += 1

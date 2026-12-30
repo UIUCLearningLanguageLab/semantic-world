@@ -58,6 +58,7 @@ YAML_FILES = ("config.yaml", "rules.yaml", "summary.yaml")
 OUTPUT_FILES = YAML_FILES[:1] + CSV_FILES[:1] + YAML_FILES[1:2] + CSV_FILES[1:] + YAML_FILES[2:]
 
 PARTS_FILE = "parts.csv"
+PART_BITS_FILE = "part_bits.csv"
 """Each category's typical count of every rich kind of part (stage d5); written only in a run
 with rich kinds of part."""
 STATIC_FEATURES_FILE = "static_features.csv"
@@ -247,6 +248,8 @@ def result_frames(result: TaxonomyResult) -> dict[str, pl.DataFrame]:
         )
     if features.has_parts:
         extra[PARTS_FILE] = parts_frame(result)
+    if features.part_free:
+        extra[PART_BITS_FILE] = part_bits_frame(result)
 
     return {
         "features.csv": features_frame,
@@ -301,6 +304,21 @@ def parts_frame(result: TaxonomyResult) -> pl.DataFrame:
     typical = tree.typical_matrix()
     for j, label in enumerate(result.features.count_labels):
         data[label] = typical[:, j].astype(np.int64).tolist()
+    return pl.DataFrame(data, schema_overrides={"label": pl.Utf8})
+
+
+def part_bits_frame(result: TaxonomyResult) -> pl.DataFrame:
+    """``part_bits.csv`` (stage d10b, Jon's ruling WM.214): one row per category, with the
+    raw generative bit of every free part property, before the gating by its part. The
+    category files carry the gated values, which hide the bit of a category without the part;
+    the truth oracle reads the bit here when the property's bit is defining at the category."""
+    features = result.features
+    tree = result.tree
+    free_labels = [f.label for f in features.free]
+    data: dict[str, Any] = {"label": [c.label for c in tree.categories]}
+    for feature in features.part_free:
+        j = free_labels.index(feature.label)
+        data[feature.label] = [int(c.free_values[j]) for c in tree.categories]
     return pl.DataFrame(data, schema_overrides={"label": pl.Utf8})
 
 

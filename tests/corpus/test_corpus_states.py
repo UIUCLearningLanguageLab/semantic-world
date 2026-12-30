@@ -38,6 +38,7 @@ from semantic_world.corpus.planner import (
 )
 from semantic_world.corpus.propositions import (
     ABLE_NOW,
+    ARRANGEMENT,
     CAN,
     CHANGE,
     CLASS,
@@ -53,6 +54,7 @@ from semantic_world.corpus.propositions import (
     VERB,
     Predicate,
     Proposition,
+    stated_fact,
 )
 from semantic_world.corpus.readings import COUNT_READINGS, readings
 from semantic_world.corpus.realize import Realizer, leaves
@@ -134,7 +136,10 @@ def test_state_and_change_sentences_are_true_of_their_history(cases, runs, name)
             assert form["predicate"]["kind"] == COMPUTED_STATE
             assert form["predicate"]["patient"]["instance"] == predicate.patient
         elif proposition.level in (STATE, CHANGE) and not predicate.numeric:
-            assert form["predicate"] == {"kind": STATE_KIND, "label": predicate.label}
+            # a fluent as an adjective, or an arrangement fact as its noun (stage d10b),
+            # whose form keeps the kind and is otherwise the adjective's
+            assert predicate.kind in (STATE_KIND, ARRANGEMENT)
+            assert form["predicate"] == {"kind": predicate.kind, "label": predicate.label}
             assert predicate.label.startswith("BOOLFL.")
         elif proposition.level == CHANGE:
             # a numeric change (stage b3b): the fluent and its direction
@@ -654,7 +659,10 @@ def test_the_renderings_parse_back_and_the_trees_read_back(runs) -> None:
             assert propositional(sentence.logical_form) == text
             parsed = parse_propositional(text)
             world = corpus.planner.world
-            assert proposition_of(parsed, world, document.referents) == sentence.proposition
+            # the arrangement noun's rendering is the fact's (stage d10b): one fact, two wordings
+            assert proposition_of(parsed, world, document.referents) == stated_fact(
+                sentence.proposition
+            )
             assert Proposition.from_json(sentence.logical_form) == sentence.proposition
             operators[
                 text.split("(")[0] if " AND " not in text else text.split(" AND ")[-1].split("(")[0]

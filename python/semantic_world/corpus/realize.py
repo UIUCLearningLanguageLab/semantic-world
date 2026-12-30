@@ -125,8 +125,10 @@ from semantic_world.corpus.lexicon import (
     THEM_WORD,
     Lexeme,
     Lexicon,
+    arrangement_noun,
 )
 from semantic_world.corpus.propositions import (
+    ARRANGEMENT,
     AT_LEAST,
     COUNT_KIND,
     EFFECT,
@@ -697,6 +699,17 @@ class _Builder:
             ]
             part = self.place(part, self.count_words(predication.count), self.order.determiner)
             head = ["NP-PRD", *part]
+        elif kind == ARRANGEMENT:
+            # an arrangement noun (stage d10b, WM.87): the copula, or become for a change, and
+            # the arrangement fact's noun with "a", "the stick became a spear"
+            auxiliary = "become" if predication.become else ("are" if plural and agree else "is")
+            negated = not polarity
+            noun = [
+                self.word("N", arrangement_noun(predication.label), (PLURAL,) if plural else ())
+            ]
+            if not plural:
+                noun = self.place(noun, [self.function("Det", "a")], self.order.determiner)
+            head = ["NP-PRD", *noun]
         elif kind == MEMBER:
             auxiliary = "are" if plural and agree else "is"
             negated = not polarity

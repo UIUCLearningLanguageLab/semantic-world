@@ -34,8 +34,9 @@ from semantic_world.taxonomy import (
 )
 from semantic_world.taxonomy.config import COUNT_TYPE, PART_PROPERTY_TYPE
 from semantic_world.taxonomy.expressions import Ge, Not, atom_key, parse_expression
+from semantic_world.taxonomy.fixed import FIXED_EXACT, FIXED_LOCAL, fixed_by_rule
 from semantic_world.taxonomy.rule_matrices import check_rule_agreement
-from semantic_world.taxonomy.rules import CountThreshold
+from semantic_world.taxonomy.rules import CONE_ENUMERATION_LIMIT, CountThreshold
 from semantic_world.taxonomy.tree import Category, Role
 
 REPO = Path(__file__).resolve().parents[2]
@@ -519,3 +520,92 @@ def test_rules_yaml_and_summary_yaml_carry_the_parts(tiny_parts, tiny_parts_fold
     assert "parts" not in _run(parts={"rich_kinds": 0}).summary
     config = load_config(tiny_parts_folder / "config.yaml")
     assert config.resolved() == tiny_parts.config.resolved()
+
+
+# ---------------------------------------------------------------------------------------------
+# Count thresholds held as given (stage d10b, Jon's ruling WM.208)
+# ---------------------------------------------------------------------------------------------
+
+
+def _held_count_cases(result):
+    """Every count threshold a rule reads, held true and held false, with the categories."""
+    rules = result.rules
+    thresholds = {c.key: c for rule in rules.rules for c in rules.count_thresholds_of(rule.output)}
+    return [
+        (category, {key: value})
+        for category in result.tree.categories
+        for key in sorted(thresholds)
+        for value in (0, 1)
+    ]
+
+
+def test_fixed_by_rule_with_no_held_counts_is_the_test_of_before(tiny_parts) -> None:
+    """``held_counts`` is empty by default, so the taxonomy's own test is unchanged (WM.208):
+    the empty mapping gives the same answer as no mapping, exact and local alike."""
+    rules = tiny_parts.rules
+    for category in tiny_parts.tree.categories:
+        for limit in (CONE_ENUMERATION_LIMIT, -1):
+            plain, plain_test = fixed_by_rule(rules, category, limit)
+            empty, empty_test = fixed_by_rule(rules, category, limit, held_counts={})
+            assert np.array_equal(plain, empty) and np.array_equal(plain_test, empty_test)
+
+
+def test_the_local_test_with_held_counts_agrees_with_the_exact_test(tiny_parts) -> None:
+    """On every rule small enough to enumerate both ways, the local test with a count threshold
+    held as given never marks a feature the exact test does not (WM.208): local is a subset of
+    exact, and the held threshold takes the given value in both (a feature fixed under the
+    threshold held true may be open under it held false, or the other way round)."""
+    rules = tiny_parts.rules
+    cases = _held_count_cases(tiny_parts)
+    assert cases
+    differs = 0
+    for category, held in cases:
+        exact, exact_test = fixed_by_rule(rules, category, held_counts=held)
+        assert np.all(exact_test[exact] == FIXED_EXACT), category.label
+        local, local_test = fixed_by_rule(rules, category, cone_limit=-1, held_counts=held)
+        # a free part property fixed by its gated value is marked exact under either limit
+        determined = np.array([not f.free for f in rules.features.features])
+        assert np.all(local_test[local & determined] == FIXED_LOCAL)
+        assert np.all(local <= exact), (category.label, held)
+        plain, _ = fixed_by_rule(rules, category)
+        differs += not np.array_equal(plain, exact)
+    assert differs > 0, "no held count threshold changed what is fixed"
+
+
+# ---------------------------------------------------------------------------------------------
+# The raw bits of the free part properties (stage d10b, Jon's ruling WM.214)
+# ---------------------------------------------------------------------------------------------
+
+
+def test_part_bits_csv_holds_each_categorys_raw_bits(tiny_parts, tiny_parts_folder: Path) -> None:
+    """``part_bits.csv`` (WM.214): one row per category, with the raw generative bit of every
+    free part property, before the gating by its part, as the categories' free vectors hold
+    them; the category files carry the gated values, which equal the bit where the part is
+    present and hide it where it is absent."""
+    features = tiny_parts.rules.features
+    assert features.part_free, "the tiny parts taxonomy has free part properties"
+    frame = pl.read_csv(tiny_parts_folder / "part_bits.csv")
+    assert frame.columns == ["label", *(f.label for f in features.part_free)]
+    categories = tiny_parts.tree.categories
+    assert frame["label"].to_list() == [c.label for c in categories]
+    free_labels = [f.label for f in features.free]
+    for feature in features.part_free:
+        j = free_labels.index(feature.label)
+        bits = frame[feature.label].to_list()
+        assert bits == [int(c.free_values[j]) for c in categories]
+        generative = pl.read_csv(tiny_parts_folder / "categories_generative.csv")
+        gated = generative[feature.label].to_list()
+        part = generative[feature.gate.label].to_list()
+        for bit, value, has_part in zip(bits, gated, part, strict=True):
+            assert int(value) == (bit if int(has_part) else 0)
+
+
+def test_a_taxonomy_without_free_part_properties_writes_no_part_bits(tmp_path: Path) -> None:
+    """The tiny taxonomy has no rich kinds of part, so it has no free part property and writes no
+    ``part_bits.csv``; a taxonomy with rich kinds whose part properties are all determined
+    (``proportion_determined: 1``) writes none either."""
+    folder = generate(load_config(DATA / "tiny.yaml")).write(tmp_path / "tiny")
+    assert not (folder / "part_bits.csv").exists()
+    result = _run(parts={**_mapping()["parts"], "proportion_determined": 1.0})
+    assert not result.rules.features.part_free
+    assert not (result.write(tmp_path / "no_properties") / "part_bits.csv").exists()
