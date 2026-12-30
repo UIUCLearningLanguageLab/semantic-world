@@ -183,6 +183,9 @@ from semantic_world.corpus.world import (
     World,
     is_part_property,
 )
+from semantic_world.world.computed import BACKWARD as COMPUTED_BACKWARD
+from semantic_world.world.computed import FORWARD as COMPUTED_FORWARD
+from semantic_world.world.computed import with_label
 from semantic_world.world.runtime import RANGE
 from semantic_world.world.sorts import PLACE_SORT, Sorts
 
@@ -537,6 +540,15 @@ class SentencePlan:
                         subject_term = dataclasses.replace(
                             subject_term, role=other_role(subject_term.role)
                         )
+                elif target.restriction:
+                    # a form-2 computed fact (stage d11a, WM.213): the modifier on the
+                    # quantified noun is the fact's feature
+                    with_fact = with_fact_of(predication)
+                    if with_fact is None:
+                        raise GrammarError("the modifier states no computed fact")
+                    predicate = Predicate(
+                        predication.kind, with_fact, value=target.determiner == "some"
+                    )
                 else:
                     prefix = SOMEOF_PREFIX if predication.backward else SOME_PREFIX
                     predicate = Predicate(
@@ -1181,10 +1193,16 @@ def _check_pair_literal(predication: Predication, other: NounPhrase | None, worl
     ending of a move, the one effect with a quantified object."""
     target = predication.object
     assert target is not None
-    if target.kind != CLASS_NP or target.restriction or target.clause is not None:
+    if target.kind != CLASS_NP or target.clause is not None:
         raise GrammarError(
             "the object of the preposition of a causal statement is the bound pronoun or a "
             "quantified generic noun"
+        )
+    with_fact = with_fact_of(predication, world) if target.restriction else None
+    if target.restriction and with_fact is None:
+        raise GrammarError(
+            "the object of the preposition of a causal statement takes one modifier, which "
+            "states a form-2 computed fact of the world (stage d11a): some things with wings"
         )
     if target.counted:
         raise GrammarError("a counting determiner is the object of a one-partner statement")
@@ -1217,14 +1235,23 @@ def _check_pair_literal(predication: Predication, other: NounPhrase | None, worl
         if is_same_label(predication.label) and predication.kind != PRECONDITION:
             raise GrammarError("SAME is a precondition: no effect sets it")
         return
+    wanted = THING
+    if with_fact is not None:
+        partner = world.signature(predication.label)[0 if predication.backward else 1]
+        wanted = SOMEPLACE if partner == PLACE_SORT else THING
     if (
-        target.referent != THING
-        or target.noun != THING
+        target.referent != wanted
+        or target.noun != wanted
         or target.determiner not in OBJECT_QUANTIFIERS
     ):
-        raise GrammarError("a quantified object of a preposition is some things or no things")
+        raise GrammarError(
+            "a quantified object of a preposition is some things or no things (some places or "
+            "no places with a modifier, on a location fluent)"
+        )
     if is_same_label(predication.label) or computed:
         raise GrammarError("a quantified object states SOME of a pair fluent")
+    if with_fact is not None and predication.kind != PRECONDITION:
+        raise GrammarError("a form-2 computed fact is read by a precondition: no effect sets it")
     if predication.kind == EFFECT and target.determiner != "no":
         # the automatic ending (stage d9b, WM.82): the one effect with a quantified object,
         # "become near no things"
@@ -1235,6 +1262,28 @@ def _check_pair_literal(predication: Predication, other: NounPhrase | None, worl
         raise GrammarError(
             "a preposition with a quantified object is never negated: no things says it"
         )
+
+
+def with_fact_of(predication: Predication, world: World | None = None) -> str | None:
+    """The form-2 computed fact that a prepositional predication with a quantified, modified
+    generic noun states (stage d11a, WM.213): ``SOME.PAIRFL.k.WITH.F`` for the pair fluent's
+    preposition and ``SOMEOF.PAIRFL.k.WITH.F`` for its backward word, where ``F`` is the one
+    positive literal of the object's restriction ("near some things with wings"); None when
+    the object has no restriction, more than one literal, a negative or counted literal, or,
+    with a world given, the world declares no such fact."""
+    target = predication.object
+    if target is None or len(target.restriction) != 1:
+        return None
+    (literal,) = target.restriction
+    if not literal.positive or literal.count is not None:
+        return None
+    if world is not None and not world.is_pair_fluent(predication.label):
+        return None
+    direction = COMPUTED_BACKWARD if predication.backward else COMPUTED_FORWARD
+    label = with_label(predication.label, direction, literal.feature)
+    if world is not None and not world.definition.is_computed(label):
+        return None
+    return label
 
 
 def _check_profile(plan: SentencePlan, world: World) -> None:
@@ -1294,8 +1343,11 @@ def _check_profile(plan: SentencePlan, world: World) -> None:
             "the subject of a profile statement is the generic noun, and its relative clause "
             "has the bare generic noun as its subject"
         )
-    if not predication.label.startswith(PAIR_PREFIX) or predication.label != term.pair_fluent:
-        raise GrammarError("a profile statement is about one pair fluent")
+    about_pair = predication.label.startswith(PAIR_PREFIX) or world.is_chain_fact(
+        predication.label
+    )  # a chain fact's asymmetric statement (stage d11a, WM.81)
+    if not about_pair or predication.label != term.pair_fluent:
+        raise GrammarError("a profile statement is about one pair fluent, or one chain fact")
     target = predication.object
     if (
         target is None

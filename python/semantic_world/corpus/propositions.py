@@ -186,18 +186,22 @@ from semantic_world.corpus.world import (
 )
 from semantic_world.taxonomy.rules import CONE_ENUMERATION_LIMIT
 from semantic_world.world.computed import (
+    CHAIN,
     CHAIN_PREFIX,
     PARTNER_RELATED_TO,
     PARTNERS_PREFIX,
     PARTNERS_RELATED,
     VIA_PREFIX,
     VIAOF_PREFIX,
+    WITH_INFIX,
+    parse_label,
 )
 from semantic_world.world.errors import WorldError
 from semantic_world.world.history import History, replay
 from semantic_world.world.links import EXCLUSION as EXCLUSION_LINK
 from semantic_world.world.links import INCLUSION as INCLUSION_LINK
 from semantic_world.world.links import SCOPE as SCOPE_LINK
+from semantic_world.world.pair_fluents import transitive_closure
 from semantic_world.world.runtime import (
     RANGE,
     Mean,
@@ -550,13 +554,39 @@ def is_same_label(label: str) -> bool:
 
 
 def is_some_label(label: str) -> bool:
-    """Whether a label is a ``SOME`` literal's (``SOME.PAIRFL.2``, stage c5a)."""
-    return label.startswith(SOME_PREFIX)
+    """Whether a label is a ``SOME`` literal's (``SOME.PAIRFL.2``, stage c5a); since stage d11a
+    never a form-2 fact's (``SOME.PAIRFL.2.WITH.PART.2``), which :func:`is_with_label` tells."""
+    return label.startswith(SOME_PREFIX) and WITH_INFIX not in label
 
 
 def is_someof_label(label: str) -> bool:
-    """Whether a label is a ``SOMEOF`` literal's (``SOMEOF.PAIRFL.2``, stage d8b)."""
-    return label.startswith(SOMEOF_PREFIX)
+    """Whether a label is a ``SOMEOF`` literal's (``SOMEOF.PAIRFL.2``, stage d8b); since stage
+    d11a never a form-2 fact's (``SOMEOF.PAIRFL.2.WITH.PART.2``)."""
+    return label.startswith(SOMEOF_PREFIX) and WITH_INFIX not in label
+
+
+def is_with_label(label: str) -> bool:
+    """Whether a label is a form-2 computed fact's (stage d11a, WM.213): ``SOME.PAIRFL.k.WITH.F``
+    (some partner of the argument, read forward, has the static feature ``F``) or
+    ``SOMEOF.PAIRFL.k.WITH.F`` (read backward). A causal statement says it with the pair
+    fluent's preposition, or its backward word, and a quantified generic noun that carries the
+    feature as a modifier: "are near no things with wings before"."""
+    return label.startswith((SOME_PREFIX, SOMEOF_PREFIX)) and WITH_INFIX in label
+
+
+def with_parts(label: str) -> tuple[str, bool, str]:
+    """A form-2 fact's label taken apart (stage d11a): its pair fluent, whether it reads the
+    column (``SOMEOF``), and its feature."""
+    parsed = parse_label(label)
+    if parsed is None or parsed.feature is None:
+        raise ValueError(f"{label!r} is not a form-2 computed fact's label")
+    return parsed.pair_fluent, label.startswith(SOMEOF_PREFIX), parsed.feature
+
+
+def is_chain_label(label: str) -> bool:
+    """Whether a label is a chain fact's (``CHAIN.PAIRFL.2``, stage d6; in the corpus since stage
+    d11a)."""
+    return label.startswith(CHAIN_PREFIX)
 
 
 COMPUTED_PAIR_PREFIXES = (PARTNERS_PREFIX, VIA_PREFIX, VIAOF_PREFIX, CHAIN_PREFIX)
@@ -585,16 +615,19 @@ def is_pair_literal_label(label: str) -> bool:
         or is_same_label(label)
         or is_some_label(label)
         or is_someof_label(label)
+        or is_with_label(label)
         or is_computed_pair_label(label)
     )
 
 
 def pair_fluent_of_label(label: str) -> str:
     """The pair fluent that a pair literal's label reads: ``PAIRFL.2`` of ``PAIRFL.2``,
-    ``SAME.PAIRFL.2``, ``SOME.PAIRFL.2``, and ``SOMEOF.PAIRFL.2``."""
-    for prefix in (SAME_PREFIX, SOMEOF_PREFIX, SOME_PREFIX):
+    ``SAME.PAIRFL.2``, ``SOME.PAIRFL.2``, ``SOMEOF.PAIRFL.2``, and (stage d11a) of the form-2
+    labels ``SOME.PAIRFL.2.WITH.F`` and ``SOMEOF.PAIRFL.2.WITH.F``, and of the chain fact
+    ``CHAIN.PAIRFL.2``."""
+    for prefix in (SAME_PREFIX, SOMEOF_PREFIX, SOME_PREFIX, CHAIN_PREFIX):
         if label.startswith(prefix):
-            return label[len(prefix) :]
+            return label[len(prefix) :].split(WITH_INFIX, 1)[0]
     return label
 
 
@@ -1289,6 +1322,19 @@ class Proposition:
         elif is_someof_label(predicate.label):
             # SOMEOF is said with the backward word and a quantified object (stage d8b, WM.80)
             labels.append(backward_concept(pair_fluent_of_label(predicate.label)))
+        elif is_with_label(predicate.label):
+            # a form-2 fact (stage d11a, WM.213): the preposition, or the backward word, a
+            # quantified generic noun (of places for a location fluent), and the feature's
+            # word, a part noun with its shared adjective for a part property
+            fluent, backward, feature = with_parts(predicate.label)
+            labels.append(backward_concept(fluent) if backward else fluent)
+            partner = world.signature(fluent)[0 if backward else 1] if world is not None else None
+            if partner == PLACE_SORT:
+                labels.append(SOMEPLACE)
+            if is_part_property(feature):
+                labels += part_and_property(feature)
+            else:
+                labels.append(feature)
         elif predicate.counted_profile:
             # a one-partner profile statement (stage d8b): the preposition, or the backward
             # word, and the generic noun of its object, a thing or a place
@@ -1563,6 +1609,10 @@ def literal_matches(
         if literal.fact != fluent or literal.second is None:
             return False
         return literal.first == role or fluent in symmetric
+    if is_with_label(fluent):
+        # a form-2 literal (stage d11a, WM.213) is the entry of the statement about its one
+        # role whose fluent is the fact's label
+        return literal.fact == fluent and literal.first == role
     if literal.fact is not None:
         return False  # a computed literal is the entry of a statement about its fact alone
     if literal.pair_fluent != pair_fluent_of_label(fluent):
@@ -1635,6 +1685,8 @@ class Truth:
         sets ask ``observed`` about thousands of candidates, and each needs the events of a few
         event types only."""
         self._states: dict[str, list[State]] = {}
+        self._closures: dict[tuple[str, int, str], np.ndarray] = {}
+        """The chain closures by scene, time point, and pair fluent (stage d11a)."""
         self._derived: dict[tuple[str, int], dict[str, np.ndarray]] = {}
         self._legal: dict[tuple[str, int], dict[str, set[tuple[int, ...]]]] = {}
         self._members: dict[CategoryTerm, np.ndarray] = {}
@@ -1961,7 +2013,8 @@ class Truth:
         predicate, level = proposition.predicate, proposition.level
         if level == CLASS:
             if proposition.profile:
-                return None if self.can_hold(predicate.label) else VACUOUS_PAIR
+                # a chain fact's statement (stage d11a) is empty when no chain can ever hold
+                return None if self.symbol_can_hold(predicate.label) else VACUOUS_PAIR
             if proposition.link:
                 # a link statement (stage d9b) about a pair fluent that never holds is true
                 # of no pair, as a profile statement about one is; and a negative one whose
@@ -2299,11 +2352,11 @@ class Truth:
                 return "a pair state has a patient: the second argument of the pair"
         elif kind == COMPUTED_STATE:
             # a computed state (stage d9a): a two-argument computed fact other than SAME, of
-            # form 1 or 3, with the second argument as its patient; the chain facts wait
+            # form 1 or 3, or (stage d11a) a chain fact, with the second argument as its patient
             if not world.is_computed_pair(label):
                 return (
                     f"unknown computed fact {label!r}: a computed state is about a fact of form "
-                    "1 or 3 (PARTNERS, VIA, or VIAOF) with two arguments"
+                    "1, 3, or 4 (PARTNERS, VIA, VIAOF, or CHAIN) with two arguments"
                 )
             if predicate.patient is None:
                 return "a computed state has a patient: the second argument of the fact"
@@ -2320,9 +2373,16 @@ class Truth:
             if predicate.patient is None:
                 return "an event of a place event type has a patient: the place"
         elif kind == PROFILE:
-            if not world.is_pair_fluent(label):
+            if world.is_chain_fact(label):
+                # the asymmetric statement of a chain fact (stage d11a, WM.81): "things that
+                # things are above are not above them"; its symmetric form is a statement
+                # too, false wherever a chain holds (the form change's false item); a chain
+                # fact has no one-partner statement, since it has no count and no backward word
+                if predicate.form not in PROFILE_FORMS or predicate.count is not None:
+                    return f"{label} is a chain fact: it has no one-partner statement"
+            elif not world.is_pair_fluent(label):
                 return f"{label!r} is not a pair fluent: a profile statement is about one"
-            if predicate.form in COUNT_FORMS:
+            elif predicate.form in COUNT_FORMS:
                 # a one-partner statement (stage d8b): a count, and the backward form on a pair
                 # fluent that is not symmetric and not a location fluent (a place is never a
                 # subject)
@@ -2353,13 +2413,33 @@ class Truth:
                 return problem
             if predicate.value is not None or predicate.form is not None:
                 return "a link statement's polarity says the kind of link: no value, no form"
+        elif kind in CAUSAL_KINDS and is_with_label(label):
+            # a form-2 literal (stage d11a, WM.213): a declared computed fact of one argument,
+            # said of an entity, read by a precondition and written by no effect; the
+            # statement is said with the pair fluent's preposition, or its backward word, and
+            # a quantified generic noun that carries the feature ("near no things with wings")
+            if not world.definition.is_computed(label):
+                return f"{label!r} is not a computed fact of the world"
+            fluent, backward, feature = with_parts(label)
+            if not world.is_pair_fluent(fluent):
+                return f"unknown pair fluent {fluent!r}"
+            if world.signature(label)[0] != ENTITY_SORT:
+                return f"{label} is said of a place, which is never a subject"
+            if kind == EFFECT:
+                return f"{label} is computed from the pairs, never written: no effect sets it"
+            if predicate.direction is not None:
+                return f"the computed literal {label} has a value, not a direction"
+            if not isinstance(predicate.value, bool):
+                return f"an {kind} statement has a value, true or false"
         elif kind in CAUSAL_KINDS and is_computed_pair_label(label):
             # a computed literal (stage d9b): a declared computed fact of form 1 or 3 with two
-            # arguments, said of an entity, read by a precondition and written by no effect
+            # arguments, or (stage d11a) a chain fact, said of an entity, read by a
+            # precondition and written by no effect
             if not world.is_computed_pair(label):
                 return (
                     f"{label!r} is not a computed fact with two arguments said of an entity: a "
-                    "causal statement reads PARTNERS, VIA, or VIAOF between the participants"
+                    "causal statement reads PARTNERS, VIA, VIAOF, or CHAIN between the "
+                    "participants"
                 )
             if kind == EFFECT:
                 return f"{label} is computed from the pairs, never written: no effect sets it"
@@ -2997,6 +3077,8 @@ class Truth:
         label = predicate.label
         if not predicate.pair_literal or is_some_label(label) or is_someof_label(label):
             return ""
+        if is_with_label(label):
+            return ""  # about one role's partners (stage d11a), as SOME is
         if len(roles) < 2:
             return f"{subject.event_type} has one participant, and {label} relates two"
         # the signatures must agree (stage d1): the pair symbol's (SAME's own, a computed
@@ -3301,7 +3383,8 @@ class Truth:
         grounding = {
             "pair_fluent": predicate.label,
             "symmetry": symmetry,
-            "can_hold": self.can_hold(predicate.label),
+            # a chain fact (stage d11a) can hold when the analysis finds its value reachable
+            "can_hold": self.symbol_can_hold(predicate.label),
             "test": DEFINITION,
         }
         felicitous = true and self.statable(proposition)
@@ -3406,9 +3489,29 @@ class Truth:
                 # SOMEOF (stage d8b): the participant is the second argument of some pair
                 return bool(matrix[:, self.instance_index[first]].any())
             return bool(matrix[self.instance_index[first]].any())
+        if is_with_label(label):
+            return self.with_holds_at(scene, time, label, first)
         if second is None:
             return False
         return self.pair_holds_at(scene, time, label, first, second)
+
+    def with_holds_at(self, scene: str, time: int, label: str, entity: str) -> bool:
+        """Whether a form-2 fact held of an entity at ``TIME.<time>`` (stage d11a, WM.213), as
+        the runtime evaluates the literal: some partner in the entity's row of the pair fluent
+        (``SOME``), or its column (``SOMEOF``), has the static feature, an entity's or a
+        place's by the partner's sort."""
+        fluent, backward, feature = with_parts(label)
+        definition = self.world.definition
+        matrix = np.asarray(self.states_of(scene)[time - 1].pairs[definition.pair_index(fluent)])
+        index = self.instance_index[entity]
+        row = matrix[:, index] if backward else matrix[index]
+        partner_sort = self.world.signature(fluent)[0 if backward else 1]
+        column = (
+            self.world.place_column(feature)
+            if partner_sort == PLACE_SORT
+            else self.world.column(feature)
+        )
+        return bool((row.astype(bool) & np.asarray(column, dtype=bool)).any())
 
     def profile_observed(self, proposition: Proposition, scenes: list[str] | None = None) -> bool:
         """Whether a profile statement held of every pair at every time point of the known
@@ -3417,13 +3520,18 @@ class Truth:
         ``(x, y)`` held too (the symmetric form) or did not (the asymmetric form). A false
         profile statement that is observed is law-like: no scene contradicts it."""
         predicate = proposition.predicate
-        k = self.world.definition.pair_index(predicate.label)
+        chain = self.world.is_chain_fact(predicate.label)
+        k = self.world.definition.pair_index(pair_fluent_of_label(predicate.label))
         symmetric = predicate.form == SYMMETRIC
         count = predicate.count
         seen = False
         for scene in self.scenes if scenes is None else scenes:
-            for state in self.states_of(scene):
+            for time, state in enumerate(self.states_of(scene), start=1):
                 matrix = state.pairs[k]
+                if chain:
+                    # a chain fact's statement (stage d11a) is about the closure's pairs
+                    fluent = pair_fluent_of_label(predicate.label)
+                    matrix = self.chain_closure_at(scene, time, fluent)
                 if not matrix.any():
                     continue
                 seen = True
@@ -3539,6 +3647,8 @@ class Truth:
         self._events[history.label] = scene_events(history)
         self._events_by_type = None
         self._states.pop(history.label, None)
+        for key in [k for k in self._closures if k[0] == history.label]:
+            del self._closures[key]
         for key in [k for k in self._derived if k[0] == history.label]:
             del self._derived[key]
         for key in [k for k in self._legal if k[0] == history.label]:
@@ -3790,10 +3900,15 @@ class Truth:
         definition = self.world.definition
         if not self.world.is_computed_pair(label):
             raise CorpusError(
-                f"unknown computed fact {label!r}: a computed state is about a fact of form 1 "
-                "or 3 (PARTNERS, VIA, or VIAOF) with two arguments, said of an entity"
+                f"unknown computed fact {label!r}: a computed state is about a fact of form 1, "
+                "3, or 4 (PARTNERS, VIA, VIAOF, or CHAIN) with two arguments, said of an entity"
             )
         fact = definition.computed_fact(label)
+        if fact.form == CHAIN:
+            # a chain fact (stage d11a): the transitive closure of the pair fluent's matrix in
+            # the state, as the runtime computes it once per state (stage d6)
+            closure = self.chain_closure_at(scene, time, fact.pair_fluent)
+            return bool(closure[self.instance_index[first], self.instance_index[second]])
         assert fact.relation is not None
         state = self.states_of(scene)[time - 1]
         matrix = np.asarray(state.pairs[definition.pair_index(fact.pair_fluent)], dtype=bool)
@@ -3807,6 +3922,16 @@ class Truth:
         related = row.astype(np.int64) @ relation.astype(np.int64) > 0
         return bool((related & matrix[j]).any())
 
+    def chain_closure_at(self, scene: str, time: int, pair_fluent: str) -> np.ndarray:
+        """The transitive closure of a pair fluent's matrix at ``TIME.<time>`` of a scene (stage
+        d11a), the chain fact's values, computed once per state and kept."""
+        key = (scene, time, pair_fluent)
+        if key not in self._closures:
+            state = self.states_of(scene)[time - 1]
+            matrix = state.pairs[self.world.definition.pair_index(pair_fluent)]
+            self._closures[key] = transitive_closure(np.asarray(matrix, dtype=bool))
+        return self._closures[key]
+
     def computed_caused_by(
         self, scene: str, time: int, label: str, first: str, second: str
     ) -> str | None:
@@ -3814,21 +3939,25 @@ class Truth:
         ``TIME.<time>`` to the next time point (stage d9a): the event of the step that records a
         pair change on the fact's pair fluent whose first argument is ``first`` (``VIA``), or
         ``first`` or ``second`` (``PARTNERS``, which reads both rows), a carried change or an
-        automatic ending included, since the move records them. None when no event of the
-        step records one."""
+        automatic ending included, since the move records them; for a chain fact (stage d11a)
+        any pair change on the pair fluent, since a link anywhere on the chain changes it. None
+        when no event of the step records one."""
         definition = self.world.definition
         fact = definition.computed_fact(label)
         history = self.scenes[scene]
         step = next((s for s in history.steps if s.step == time), None)
         if step is None:
             return None
-        firsts = {first} if fact.form == PARTNER_RELATED_TO else {first, second}
+        if fact.form == CHAIN:
+            firsts: set[str] | None = None
+        else:
+            firsts = {first} if fact.form == PARTNER_RELATED_TO else {first, second}
         for event in step.events:
             for change in event.changes:
                 if (
                     change.pair
                     and change.pair_fluent == fact.pair_fluent
-                    and change.first in firsts
+                    and (firsts is None or change.first in firsts)
                 ):
                     return event.label
         return None

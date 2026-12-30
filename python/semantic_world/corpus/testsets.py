@@ -219,6 +219,9 @@ from semantic_world.corpus.propositions import (
     is_same_label,
     is_some_label,
     is_someof_label,
+    is_with_label,
+    pair_fluent_of_label,
+    with_parts,
 )
 from semantic_world.corpus.readings import readings
 from semantic_world.corpus.realize import as_json
@@ -282,6 +285,12 @@ PART_PROPERTY = "part_property"
 "Test sets"): the true item says a part property of a category or a referent ("owls have long
 wings"), and the false item another property of the same kind of part ("owls have short
 wings"). The true items are drawn among the part-property facts alone."""
+CHAIN_INFERENCE = "chain"
+"""The chain-inference change of the state sets (stage d11a, Jon's ruling 5 of WM.81): the true
+item states a chain fact ("the cup was above the table") that its document never stated but
+that the pairs the document stated entail, two or more of them in a row on the chain's acyclic
+pair fluent at one time point; the false item reverses the chain or names an entity off it.
+Both items are judged against the actual transitive closure of the replayed pairs."""
 PART_KIND = "part_kind"
 """The kind-of-part change of the class and instance sets (stage d10): the true item says a part
 property or a count of a kind of part ("owls have long wings", "dogs have four legs"), and the
@@ -303,6 +312,7 @@ CHANGES = (
     PARAPHRASE_UNSEEN,
     PART_PROPERTY,
     PART_KIND,
+    CHAIN_INFERENCE,
 )
 PART_CHANGES = (PART_PROPERTY, PART_KIND)
 
@@ -358,10 +368,20 @@ NEITHER_ITEM = "neither"
 CHANGED_ITEMS = (TRUE_ITEM, FALSE_ITEM, BOTH_ITEMS, NEITHER_ITEM)
 """Which item of a state pair changed, as ``changed_item`` records it (``neither`` is written
 null in the metadata)."""
-ITEM_KINDS = ("boolean", "numeric", "pair", "location", "same", "computed", "arrangement")
+ITEM_KINDS = (
+    "boolean",
+    "numeric",
+    "pair",
+    "location",
+    "same",
+    "computed",
+    "arrangement",
+    "chain",
+)
 """The kinds of state item (stage c4c), as ``pairs_by_item_kind`` counts them: a Boolean
 fluent, a numeric pole, a pair between entities, a location, ``SAME``, (stage d9a) a
-computed fact with a preposition, or (stage d10b) an arrangement fact said with its noun."""
+computed fact with a preposition, (stage d10b) an arrangement fact said with its noun, or
+(stage d11a) a chain fact."""
 
 
 def item_kind(world: World, proposition: Proposition) -> str:
@@ -369,7 +389,7 @@ def item_kind(world: World, proposition: Proposition) -> str:
     computed fact, a location by the pair symbol's signature (stage d1)."""
     predicate = proposition.predicate
     if predicate.kind == COMPUTED_STATE:
-        return "computed"
+        return "chain" if world.is_chain_fact(predicate.label) else "computed"
     if predicate.kind == ARRANGEMENT:
         return "arrangement"
     if predicate.kind != PAIR_STATE:
@@ -393,7 +413,16 @@ LEVEL_CHANGES = {
     INSTANCE: (PREDICATE, SUBJECT, ROLE, PART_PROPERTY, PART_KIND),
     INSTANCE_COMPARISON: (PREDICATE, ROLE),
     EVENT: (PREDICATE, SUBJECT, ROLE, OBJECT),
-    STATE: (PREDICATE, SUBJECT, ROLE, OBJECT, FRAME, PARAPHRASE, PARAPHRASE_UNSEEN),
+    STATE: (
+        PREDICATE,
+        SUBJECT,
+        ROLE,
+        OBJECT,
+        FRAME,
+        PARAPHRASE,
+        PARAPHRASE_UNSEEN,
+        CHAIN_INFERENCE,
+    ),
     STATE_COMPARISON: (ROLE,),
     ABLE_NOW: (PREDICATE, SUBJECT),
     CAUSAL_EFFECT: (PREDICATE, POLARITY, EVENT_SWAP, ROLE, CONDITION),
@@ -493,6 +522,26 @@ def candidates(
             scene = truth.scenes.get(proposition.scene)
             return () if scene is None else scene.participants
         return truth.world.instances
+
+    if change == CHAIN_INFERENCE:
+        # the chain-inference set (stage d11a, WM.81): the chain reversed, or another referent
+        # of the document as its end; the truth tests keep the false ones, judged against the
+        # actual closure, so a referent on the chain gives no item
+        if predicate.kind != COMPUTED_STATE or not world.is_chain_fact(predicate.label):
+            return []
+        assert isinstance(predicate.patient, str) and isinstance(subject, str)
+        reversed_chain = dataclasses.replace(
+            proposition,
+            subject=predicate.patient,
+            predicate=dataclasses.replace(predicate, patient=subject),
+        )
+        return [reversed_chain] + [
+            dataclasses.replace(
+                proposition, predicate=dataclasses.replace(predicate, patient=other)
+            )
+            for other in pool_of(instances)
+            if other != predicate.patient and other != subject and not world.is_place(other)
+        ]
 
     if change == OBJECT:
         # the second argument swapped (stage c4c, WM.56): another place of the scene for a
@@ -733,6 +782,16 @@ def _causal_candidates(facts: Facts, proposition: Proposition, change: str) -> l
             elif is_someof_label(predicate.label):
                 # SOMEOF of another pair fluent with a backward word (stage d8b, WM.80)
                 fluents = tuple(f"{SOMEOF_PREFIX}{f}" for f in facts.backward_prepositions)
+            elif is_with_label(predicate.label):
+                # a form-2 literal (stage d11a, WM.213) swaps with another statable form-2
+                # fact of the same direction and notation (a property for a property, a part
+                # for a part), so that both items read the same frame and are written alike
+                backward = with_parts(predicate.label)[1]
+                fluents = tuple(
+                    f
+                    for f in facts.with_statable
+                    if with_parts(f)[1] == backward and notation(f) == notation(predicate.label)
+                )
             else:
                 fluents = facts.pair_prepositions
         else:
@@ -822,13 +881,18 @@ def _profile_candidates(facts: Facts, proposition: Proposition, change: str) -> 
     if change == NUMBER:
         return []
     if change == PREDICATE:
+        # another pair fluent between entities, or, for a chain fact's statement (stage d11a),
+        # another chain fact, so that the two items are written alike; the truth tests keep
+        # the false ones
+        chain = facts.world.is_chain_fact(predicate.label)
+        pool = facts.chain_prepositions if chain else facts.entity_pair_prepositions
         return [
             dataclasses.replace(
                 proposition,
                 subject=PairTerm(fluent),
                 predicate=dataclasses.replace(predicate, label=fluent),
             )
-            for fluent in facts.entity_pair_prepositions
+            for fluent in pool
             if fluent != predicate.label
         ]
     if change == FORM:
@@ -1475,6 +1539,8 @@ class TestSetBuilder:
         self.situational = [d for d in self.narratives if d.type == SITUATIONAL]
         self._tense = self.config.propositions.event_tense
         self._paraphrased: dict[tuple[str, Proposition], tuple[str, str]] = {}
+        self._chain_lengths: dict[tuple[str, Proposition], int] = {}
+        """The number of stated pairs each chain-inference item joins (stage d11a)."""
         """For each true item of the paraphrase sets (stage d9a), by its document and
         proposition: the label and the frame of the document's sentence that stated it."""
 
@@ -1760,6 +1826,8 @@ class TestSetBuilder:
         document = self.situational[int(rng.integers(len(self.situational)))]
         if change == PARAPHRASE:
             return self._draw_paraphrase(rng, document)
+        if change == CHAIN_INFERENCE:
+            return self._draw_chain(rng, document)
         scene = document.scenes[0]
         referents = self.entity_referents(document)
         instance = referents[int(rng.integers(len(referents)))]
@@ -1820,6 +1888,90 @@ class TestSetBuilder:
         sentence = stated[int(rng.integers(len(stated)))]
         self._paraphrased[(document.label, sentence.proposition)] = (sentence.label, sentence.frame)
         return (document, sentence.proposition, False)
+
+    def _draw_chain(
+        self, rng: np.random.Generator, document: Document
+    ) -> tuple[Document, Proposition, bool] | None:
+        """A chain fact that the document's stated pairs entail (stage d11a, the chain-inference
+        change, Jon's ruling 5 of WM.81): at one time point of the scene, the pairs the
+        document stated as holding on an acyclic pair fluent with a chain preposition (a state
+        at the time point, or a change that reached it at the time point before), and the
+        chain facts it stated on that pair fluent, which are links of the closure too, are
+        closed transitively, and a pair of the closure that is not itself stated, as a pair or
+        as a chain, is the true item, "the cup was above the table" after "the cup was on the
+        plate" and "the plate was on the table". The item is checked against the actual
+        closure of the replayed pairs, which the world's soundness guarantees; a disagreement
+        is an error."""
+        chains = self.facts.chain_prepositions
+        if not chains:
+            return None
+        scene = document.scenes[0]
+        fluents = {pair_fluent_of_label(c): c for c in chains}
+        # the stated pairs by pair fluent and time point, and the stated chains
+        stated: dict[tuple[str, int], set[tuple[str, str]]] = {}
+        stated_chains: set[tuple[str, int, str, str]] = set()
+        for sentence in document.sentences:
+            p = sentence.proposition
+            if p.level not in (STATE, CHANGE) or not p.polarity or p.scene != scene.label:
+                continue
+            if not isinstance(p.subject, str) or not isinstance(p.predicate.patient, str):
+                continue
+            assert p.time is not None
+            time = time_index(p.time) + (1 if p.level == CHANGE else 0)
+            if p.predicate.kind == PAIR_STATE and p.predicate.label in fluents:
+                stated.setdefault((p.predicate.label, time), set()).add(
+                    (p.subject, p.predicate.patient)
+                )
+            elif p.predicate.kind == COMPUTED_STATE and p.predicate.label in chains:
+                stated_chains.add((p.predicate.label, time, p.subject, p.predicate.patient))
+        for chain, time, _a, _b in stated_chains:
+            stated.setdefault((pair_fluent_of_label(chain), time), set())
+        options: list[tuple[str, int, str, str, int]] = []
+        for (fluent, time), pairs in sorted(stated.items()):
+            chain = fluents[fluent]
+            links = set(pairs) | {
+                (a, b) for c, t, a, b in stated_chains if c == chain and t == time
+            }
+            successors: dict[str, set[str]] = {}
+            for a, b in links:
+                successors.setdefault(a, set()).add(b)
+            for start in sorted(successors):
+                # the closure from the start, with the number of stated pairs on the way
+                depth = {start: 0}
+                frontier = [start]
+                while frontier:
+                    current = frontier.pop(0)
+                    for nxt in sorted(successors.get(current, ())):
+                        if nxt not in depth:
+                            depth[nxt] = depth[current] + 1
+                            frontier.append(nxt)
+                for end, length in sorted(depth.items()):
+                    if length < 2 or (start, end) in links:
+                        continue
+                    options.append((chain, time, start, end, length))
+        if not options:
+            return None
+        chain, time, start, end, length = options[int(rng.integers(len(options)))]
+        predicate = Predicate(COMPUTED_STATE, chain, end)
+        if not self.truth.predicate_holds(scene.label, time, start, predicate):
+            raise CorpusError(
+                f"the pairs {document.label} states entail {chain}({start}, {end}) at "
+                f"TIME.{time}, which the replayed pairs deny: the stated pairs are not sound"
+            )
+        proposition = self.truth.grounded(
+            Proposition(
+                STATE,
+                start,
+                predicate,
+                scene=scene.label,
+                time=f"TIME.{time}",
+                tense=self._tense,
+            )
+        )
+        if proposition is None:
+            return None
+        self._chain_lengths[(document.label, proposition)] = length
+        return (document, proposition, False)
 
     def _draw_state_comparison(
         self, rng: np.random.Generator, change: str, aspects: np.random.Generator
@@ -1987,6 +2139,10 @@ class TestSetBuilder:
                 if paraphrased is not None:
                     meta["paraphrase_of"] = paraphrased[0]
                     meta["document_frame"] = paraphrased[1]
+                if change == CHAIN_INFERENCE and truth:
+                    # the number of stated pairs that the inference joins (stage d11a)
+                    assert document is not None
+                    meta["chain_length"] = self._chain_lengths[(document.label, proposition)]
             if proposition.predicate.kind in PART_KINDS:
                 # whether the item's combination of a kind of part and a property, or a number,
                 # appeared in the documents (stage d10), in a main clause or a with-phrase

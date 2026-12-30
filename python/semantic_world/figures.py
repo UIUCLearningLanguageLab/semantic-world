@@ -77,6 +77,7 @@ WORLD_CONFIGS = {
     "tiny_link_ending": "data/world/tiny_link_ending.yaml",
     "tiny_links": "data/world/tiny_links.yaml",
     "tiny_arrangement": "data/world/tiny_arrangement.yaml",
+    "tiny_stack": "data/world/tiny_stack.yaml",
 }
 """The worlds of the snapshot. ``tiny`` and ``default`` carry the phase (c) settings since stage
 c4a (WM.63; until then they lived in ``tiny_full.yaml`` and ``default_full.yaml``, which stage
@@ -91,18 +92,19 @@ follow-up's world (WM.198) with the link ending example's inclusion in a compute
 location fluent, and ``tiny_links`` is stage d9b's world with the links example's inclusion
 between two pair fluents with backward words and its scope on a pair fluent that does not carry,
 and ``tiny_arrangement`` is stage d10b's world (WM.198) with the arrangement example's attachment
-whose arrangement fact comes to hold in the episodes. The seven example worlds write the phase
-(d) settings out at the values they had before stage d7b, and build on the tiny taxonomy, which
-carries the parts since then."""
+whose arrangement fact comes to hold in the episodes, and ``tiny_stack`` is stage d11a's world
+(WM.198) with the stack example's acyclic pair fluent, whose chains the corpus states. The eight
+example worlds write the phase (d) settings out at the values they had before stage d7b, and build
+on the tiny taxonomy, which carries the parts since then."""
 CORPUS_CONFIGS = {"tiny": "data/corpus/tiny.yaml", "default": "data/corpus/default.yaml"}
 """The corpora of the snapshot, on the tiny and default worlds (with pair fluents and places
 since stage c4a)."""
 BASELINE_NAMES = ("tiny", "default")
 """The worlds whose off-setting baselines the snapshot holds: every world of the snapshot
 without an event file (``tiny_pairs``, ``tiny_place_chain``, ``tiny_carry``,
-``tiny_assembly``, ``tiny_link_ending``, ``tiny_links``, and ``tiny_arrangement`` define pair
-fluents, place event types, carry modes, an attachment, or a link in a file, which the off
-settings would refuse)."""
+``tiny_assembly``, ``tiny_link_ending``, ``tiny_links``, ``tiny_arrangement``, and ``tiny_stack``
+define pair fluents, place event types, carry modes, an attachment, a link, or an acyclic profile
+in a file, which the off settings would refuse)."""
 GUIDES = (
     "README.md",
     "docs/guides/README.md",
@@ -798,6 +800,9 @@ def corpus_figures(folder: str | Path) -> dict[str, Any]:
                     # stage d10b: the arrangement nouns
                     "arrangement_state_sentences",
                     "arrangement_change_sentences",
+                    # stage d11a: the chain facts as states and changes
+                    "chain_state_sentences",
+                    "chain_change_sentences",
                 )
             },
             # stage d9a: the result sentences about pair changes by their recorded cause, and
@@ -820,7 +825,15 @@ def corpus_figures(folder: str | Path) -> dict[str, Any]:
             # and the place event items of the event and able_now sets, summed over the sets
             "state_items_by_kind": {
                 kind: sum(s.get("pairs_by_item_kind", {}).get(kind, 0) for s in sets.values())
-                for kind in ("boolean", "numeric", "pair", "location", "same", "computed")
+                for kind in (
+                    "boolean",
+                    "numeric",
+                    "pair",
+                    "location",
+                    "same",
+                    "computed",
+                    "chain",
+                )
             },
             # stage d9a: the state items whose subject was carried, and the paraphrase pairs
             "state_items_carried": sum(s.get("items_carried", 0) for s in sets.values()),
@@ -1019,6 +1032,18 @@ CORPUS_ARRANGEMENTS_OFF_SETTINGS: dict[str, Any] = {
     "propositions": {"arrangement_statements": False},
 }
 
+CORPUS_CHAINS_OFF = "corpus_chains_off"
+"""The baseline of the statements of stage d11a off: the hash of ``documents.jsonl`` of the
+tiny and default corpora with ``propositions.chain_statements`` and
+``propositions.with_statements`` false (:data:`CORPUS_CHAINS_OFF_SETTINGS`), which is the
+corpus of stage d10b with Jon's rulings WM.215 to WM.218 built (none of which changes a
+sentence at the default ``arrangement_noun_rate`` of 0.5): the two switches add the chain
+facts and the form-2 literals to the pools the documents draw from, and nothing is drawn from
+them when they are off."""
+CORPUS_CHAINS_OFF_SETTINGS: dict[str, Any] = {
+    "propositions": {"chain_statements": False, "with_statements": False},
+}
+
 
 def corpus_config_off(name: str, settings: dict[str, Any] = CORPUS_OFF_SETTINGS) -> dict[str, Any]:
     """The corpus configuration of ``name`` with the given off settings (by default the corpus
@@ -1103,6 +1128,15 @@ def baselines(names: Sequence[str] = BASELINE_NAMES) -> dict[str, Any]:
         name: {
             "documents_sha256": corpus_hash_settings_off(
                 name, tempfile.mkdtemp(), CORPUS_ARRANGEMENTS_OFF_SETTINGS
+            )
+        }
+        for name in names
+        if name in CORPUS_CONFIGS
+    }
+    found[CORPUS_CHAINS_OFF] = {
+        name: {
+            "documents_sha256": corpus_hash_settings_off(
+                name, tempfile.mkdtemp(), CORPUS_CHAINS_OFF_SETTINGS
             )
         }
         for name in names
@@ -1528,7 +1562,8 @@ def write_snapshot(
     changed = moves(old, new)
     header = (
         "# The figures of the default and tiny runs (and of the tiny_pairs, tiny_place_chain,\n"
-        "# tiny_carry, tiny_assembly, tiny_link_ending, tiny_links, and tiny_arrangement worlds),\n"
+        "# tiny_carry, tiny_assembly, tiny_link_ending, tiny_links, tiny_arrangement, and\n"
+        "# tiny_stack worlds),\n"
         "# and the baselines\n"
         "# of the off settings.\n"
         "# Written by `python -m semantic_world.figures snapshot` from the runs in runs/;\n"

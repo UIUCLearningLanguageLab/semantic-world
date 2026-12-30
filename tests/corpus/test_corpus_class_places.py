@@ -510,7 +510,9 @@ def test_documents_about_places_and_pair_fluents(cases, runs, name) -> None:
             else:
                 # a document about a pair fluent: statements alone
                 if proposition.profile:
-                    assert sentence.section == PROFILE_SECTION and predicate.label == topic
+                    # a chain fact's statement (stage d11a) stands in its pair fluent's document
+                    assert sentence.section == PROFILE_SECTION
+                    assert pair_fluent_of_label(predicate.label) == topic
                     assert proposition in facts.profile_statements(topic)
                     assert proposition.grounding["can_hold"] is True
                     assert all(p.profile for p in seen), "the profile statements come first"

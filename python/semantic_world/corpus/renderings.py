@@ -177,6 +177,7 @@ from semantic_world.corpus.propositions import (
     Proposition,
     comparison_class_of,
     event_of,
+    is_chain_label,
     is_computed_pair_label,
     is_event_variable,
     is_numeric,
@@ -1272,7 +1273,8 @@ def _is_profile(main: Quantified) -> bool:
     return (
         len(restrictor) == 1
         and isinstance(restrictor[0], Atom)
-        and is_pair_label(restrictor[0].label)
+        # a pair fluent, or (stage d11a) a chain fact's asymmetric statement
+        and (is_pair_label(restrictor[0].label) or is_chain_label(restrictor[0].label))
         and len(restrictor[0].arguments) == 2
     )
 

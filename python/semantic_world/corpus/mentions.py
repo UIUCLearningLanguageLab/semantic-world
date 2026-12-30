@@ -56,6 +56,7 @@ from semantic_world.corpus.config import Config
 from semantic_world.corpus.facts import Facts
 from semantic_world.corpus.grammar import (
     BACKWARD,
+    CLASS_NP,
     FORWARD,
     INSTANCE_NP,
     WORD_OF,
@@ -107,8 +108,10 @@ from semantic_world.corpus.propositions import (
     is_same_label,
     is_some_label,
     is_someof_label,
+    is_with_label,
     other_role,
     pair_fluent_of_label,
+    with_parts,
 )
 from semantic_world.corpus.streams import Streams
 from semantic_world.corpus.world import (
@@ -254,6 +257,27 @@ def plan_for(
                     True,
                     quantified_things(predicate.value),
                     frame=BACKWARD if is_someof_label(predicate.label) else FORWARD,
+                )
+            elif is_with_label(predicate.label):
+                # a form-2 computed fact (stage d11a, WM.213): the preposition, or the
+                # backward word, with a quantified generic noun that carries the feature as a
+                # modifier ("are near no things with wings before", "are at some wet place
+                # before"); the noun is of the partner's sort
+                fluent, backward, feature = with_parts(predicate.label)
+                partner = facts.world.signature(fluent)[0 if backward else 1]
+                noun = SOMEPLACE if partner == PLACE_SORT else THING
+                said = Predication(
+                    predicate.kind,
+                    fluent,
+                    True,
+                    NounPhrase(
+                        CLASS_NP,
+                        noun,
+                        noun,
+                        "some" if predicate.value else "no",
+                        (Literal(feature, True),),
+                    ),
+                    frame=BACKWARD if backward else FORWARD,
                 )
             else:
                 if (

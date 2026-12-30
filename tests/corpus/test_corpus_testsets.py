@@ -160,7 +160,10 @@ def test_every_false_item_fails_and_differs_by_exactly_one_change(cases, name) -
     # change of its follow-up (WM.192)
     # the part changes (stage d10) apply to the part facts, which the test worlds without rich
     # kinds of part have none of: test_corpus_stage_d10.py tests them
-    skipped = (OBJECT, "frame", "number", "paraphrase", "paraphrase_unseen", *PART_CHANGES)
+    # the chain-inference change (stage d11a) needs a document that states two pairs of one
+    # chain, which the shipped worlds' attachments rarely make: test_corpus_stage_d11.py tests
+    # it on the stack example's world
+    skipped = (OBJECT, "frame", "number", "paraphrase", "paraphrase_unseen", "chain", *PART_CHANGES)
     assert all(count > 10 for change, count in made.items() if change not in skipped), made
 
 

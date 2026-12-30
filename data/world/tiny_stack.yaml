@@ -1,0 +1,48 @@
+# The tiny world with the stack example's acyclic pair fluent and explicit event types (stage d11a,
+# under Jon's ruling WM.198): the tiny taxonomies, 1 pair fluent between entities (PAIRFL.1, on,
+# general, functional, and acyclic by the event file), no location fluent, no numeric fluent, and
+# 2 Boolean fluents, so that the initial-state sentences have few candidates beside the pairs and
+# the chains, and no generated links, carry modes, or acyclic profiles beyond the file's. The world
+# of the tests of the chain facts in the corpus (tests/corpus/test_corpus_stage_d11.py): its
+# initial states hold stacks, and its documents state two stacked pairs at once often enough that
+# the chain-inference set draws items, which no shipped corpus does at seed 1. Everything else is
+# tiny.yaml's, with the phase (d) settings written out at the values they had before stage d7b, as
+# the other example worlds write them.
+
+name: tiny_stack
+seed: 1
+taxonomy: {config: data/taxonomy/tiny_relations.yaml}
+places: {taxonomy: {config: data/taxonomy/places_tiny.yaml}, habitat_strength: 1, space: null}
+place_event_types: {count: 2, density: null, vertical_rules: 0, act_rules: 0}
+
+fluents:
+  count: 1
+numeric_fluents:
+  count: 0
+
+event_types:
+  unary: {count: 4}
+  binary:
+    features: {count: 4, expected_true: 2}
+    taxonomy: {superordinates: 2, depth: 2, branching: 2}
+  preconditions: {computed_share: 0}
+  effects: {computed_share: 0}
+  event_file: events/stack_example.yaml
+
+pair_fluents:
+  count: 1
+  locations: 0
+  links: {scope_share: 0, inclusions: 0, exclusions: 0}             # no link
+  carry: {conditional_share: 0, conditional_rules: 0}               # nothing carries
+  backward_functional_rate: 0
+  with_share: 0
+  acyclic_share: 0                                                  # the file's acyclic profile is the one
+  literal_kinds: {pair: 0.6, same: 0.1, some: 0.3, partners: 0.05, chain: 0}
+  chain_rules: 0
+
+parts:
+  requirement_rules: 0                        # the parts of the tiny taxonomy stay out of this world's requirements
+  requirement_weights: {part_property: 0, count: 0}
+  attachment: 0
+  arrangement_rules: 0
+  arrangement_preconditions: 0

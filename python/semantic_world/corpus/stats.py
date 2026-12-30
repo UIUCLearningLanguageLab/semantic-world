@@ -136,11 +136,13 @@ from semantic_world.corpus.propositions import (
     VERB,
     CategoryTerm,
     EventTerm,
+    is_chain_label,
     is_computed_pair_label,
     is_pair_label,
     is_same_label,
     is_some_label,
     is_someof_label,
+    is_with_label,
     pole_dimension,
 )
 from semantic_world.corpus.realize import token_parts
@@ -588,6 +590,7 @@ def _states(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
     # move literal, a profile's literal, another pair literal, or a fluent)
     truth = planner.truth
     computed = [s for s in sentences if s.proposition.predicate.kind == COMPUTED_STATE]
+    chains = [s for s in computed if is_chain_label(s.proposition.predicate.label)]
     arrangements = [s for s in sentences if s.proposition.predicate.kind == ARRANGEMENT]
     # the neighbor descriptions (stage d9a), not the class-level adjacency facts of stage d9b
     neighbors = sum(
@@ -646,6 +649,9 @@ def _states(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
         "frames": {key: planner.frames[key] for key in sorted(planner.frames)},
         "computed_state_sentences": sum(s.proposition.level == STATE for s in computed),
         "computed_change_sentences": sum(s.proposition.level == CHANGE for s in computed),
+        # the chain facts among them (stage d11a, WM.81): "the cup was above the table"
+        "chain_state_sentences": sum(s.proposition.level == STATE for s in chains),
+        "chain_change_sentences": sum(s.proposition.level == CHANGE for s in chains),
         # the arrangement nouns (stage d10b): "was a spear", "became a spear"
         "arrangement_state_sentences": sum(s.proposition.level == STATE for s in arrangements),
         "arrangement_change_sentences": sum(s.proposition.level == CHANGE for s in arrangements),
@@ -676,7 +682,9 @@ def _causal(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
     pair_sentences = [s for s in sentences if s.proposition.predicate.pair_literal]
     labels = Counter(
         "same" if is_same_label(p.predicate.label)
+        else "chain" if is_chain_label(p.predicate.label)
         else "computed" if is_computed_pair_label(p.predicate.label)
+        else "with" if is_with_label(p.predicate.label)
         else "ending" if p.predicate.kind == EFFECT
         else "some" if is_some_label(p.predicate.label)
         else "someof" if is_someof_label(p.predicate.label)
@@ -707,6 +715,9 @@ def _causal(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
             # the computed literals and the automatic endings (stage d9b)
             "computed": labels["computed"],
             "ending": labels["ending"],
+            # the chain literals and the form-2 literals (stage d11a, WM.81 and WM.213)
+            "chain": labels["chain"],
+            "with": labels["with"],
         },
         "place_event_statements": sum(p.subject.place_event(planner.world) for p in statements),
         "pair_literal_sentences": len(pair_sentences),
@@ -720,6 +731,10 @@ def _causal(planner: Planner, documents: Sequence[Document]) -> dict[str, Any]:
             form: sum(p.predicate.form == form for p in planner.facts.profile_statements())
             for form in ALL_PROFILE_FORMS
         },
+        # the asymmetric statements of the chain facts among them (stage d11a, WM.81)
+        "chain_profile_statements": sum(
+            is_chain_label(p.predicate.label) for p in planner.facts.profile_statements()
+        ),
         # the causal sentences in the backward frame (stage d8b, WM.80): SOMEOF statements and
         # pair literal statements about the other role
         "backward_causal_sentences": sum(s.frame == BACKWARD for s in sentences),

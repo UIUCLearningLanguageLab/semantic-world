@@ -1066,7 +1066,7 @@ class Oracle:
         (stage c4c: a pair fluent or ``SAME`` on one, toward ``second``) or a computed state
         (stage d9a), whether it holds at one of the two time points and not at the other."""
         final = int(scene["final"].split(".")[1])
-        if fluent.startswith(("PAIRFL.", "SAME.", "PARTNERS.", "VIA.", "VIAOF.")):
+        if fluent.startswith(("PAIRFL.", "SAME.", "PARTNERS.", "VIA.", "VIAOF.", "CHAIN.")):
             assert second is not None
             # a pair state, or (stage d9a) a computed state of form 1 or 3
             kind = "pair_state" if fluent.startswith(("PAIRFL.", "SAME.")) else "computed_state"
@@ -1283,6 +1283,10 @@ class Oracle:
         another form."""
         rule = self.brute.computed_fact(label)["rule"]
         fluent, relation = str(rule["pair_fluent"]), rule.get("relation")
+        if rule["form"] == "chain":
+            # a chain fact (stage d11a): a walk over the replayed pairs from the first to the
+            # second, by the brute-force evaluator
+            return self._at(scene, time).chain_holds(fluent, first, second)
         if relation is None:
             return None
         brute = self._at(scene, time)
@@ -1369,11 +1373,21 @@ class Oracle:
         if symbol is None or symbol["kind"] != "computed" or symbol["arity"] != 2:
             return False
         rule = symbol["rule"]
+        if rule["form"] == "chain":
+            return symbol["signature"][0] == ENTITY_SORT  # a chain fact (stage d11a)
         return (
             rule["form"] in ("partners_related", "partner_related_to")
             and rule.get("relation") is not None
             and symbol["signature"][0] == ENTITY_SORT
         )
+
+    def computed_with(self, label: str) -> bool:
+        """Whether a label is a form-2 computed fact (stage d11a, WM.213): ``SOME.PAIRFL.k.WITH.F``
+        or ``SOMEOF.PAIRFL.k.WITH.F``, one argument, an entity."""
+        symbol = self.symbols.get(label)
+        if symbol is None or symbol["kind"] != "computed" or symbol["arity"] != 1:
+            return False
+        return symbol["rule"]["form"] == "partner_with" and symbol["signature"][0] == ENTITY_SORT
 
     def _pair_statement(self, fluent: str) -> tuple[str, str] | None:
         """The kind of pair literal that a causal statement's ``fluent`` names (stage c5a), and
@@ -1383,6 +1397,8 @@ class Oracle:
         as the second member. None for a Boolean or a numeric fluent."""
         if self.computed_pair(fluent):
             return "computed", fluent
+        if self.computed_with(fluent):
+            return "with", fluent  # a form-2 literal (stage d11a), with its own label
         for prefix, kind in (
             ("SAME.", "pair_same"),
             ("SOMEOF.", "pair_someof"),
@@ -1402,13 +1418,22 @@ class Oracle:
         because the pair holds, and the partner is shared, both ways."""
         if kind == "computed":
             # a computed literal (stage d9b): the record's literal of the kinds partners, via,
-            # and viaof names its fact; the role is its first argument, or either on a fact
-            # declared symmetric
+            # viaof, and (stage d11a) chain names its fact; the role is its first argument, or
+            # either on a fact declared symmetric
             if entry.get("fact") != pair_fluent or bool(entry["value"]) != value:
                 return False
             if pair_fluent in self.symmetric:
                 return role in (entry["first"], entry["second"])
             return entry["first"] == role
+        if kind == "with":
+            # a form-2 literal (stage d11a): the record's literal of the kind with names its
+            # fact and its one role
+            return (
+                entry.get("kind") == "with"
+                and entry.get("fact") == pair_fluent
+                and entry.get("role") == role
+                and bool(entry["value"]) == value
+            )
         if entry.get("kind") != kind or entry.get("pair_fluent") != pair_fluent:
             return False
         if bool(entry["value"]) != value:
@@ -1451,15 +1476,17 @@ class Oracle:
         pair = self._pair_statement(fluent)
         if pair is not None:
             kind, pair_fluent = pair
-            if kind != "computed" and pair_fluent not in self.pair_fluents:
+            if kind not in ("computed", "with") and pair_fluent not in self.pair_fluents:
                 return None
             if direction is not None:
                 return None
             if not isinstance(value, bool):
                 return None
             location = pair_fluent in self.location_fluents
-            one_role = kind in ("pair_some", "pair_someof")
-            ending = one_role and predicate["kind"] == "effect" and value is False
+            one_role = kind in ("pair_some", "pair_someof", "with")
+            ending = (
+                kind != "with" and one_role and predicate["kind"] == "effect" and value is False
+            )
             if kind != "pair" and predicate["kind"] != "precondition" and not ending:
                 # the one effect on SOME is the automatic ending (stage d9b)
                 return None
@@ -1650,8 +1677,9 @@ class Oracle:
             "asymmetric",
         ):
             return None
-        if label not in self.pair_fluents or label in self.location_fluents:
-            return None
+        chain = self.symbols.get(label, {}).get("rule", {}).get("form") == "chain"
+        if not chain and (label not in self.pair_fluents or label in self.location_fluents):
+            return None  # a pair fluent between entities, or (stage d11a) a chain fact
         (symbol,) = [s for s in self.record["symbols"] if s["label"] == label]
         return symbol["symmetry"] == predicate["form"]
 
@@ -1723,12 +1751,30 @@ class Oracle:
             return True
         symmetric = predicate["form"] == "symmetric"
         for scene in scenes:
-            for pairs in self.pairs_at(scene):
-                held = pairs[label]
+            for time, pairs in enumerate(self.pairs_at(scene), start=1):
+                held = self._profile_pairs(scene, time, pairs, label)
                 for first, second in held:
                     if ((second, first) in held) != symmetric:
                         return False
         return True
+
+    def _profile_pairs(
+        self, scene: dict[str, Any], time: int, pairs: dict[str, Any], label: str
+    ) -> set[tuple[str, str]]:
+        """The pairs a profile statement is about at a time point: the pair fluent's, or, for a
+        chain fact (stage d11a), the pairs of the closure, found by walks over the pair set."""
+        rule = self.symbols.get(label, {}).get("rule")
+        if rule is None or rule.get("form") != "chain":
+            return set(pairs[label])
+        fluent = str(rule["pair_fluent"])
+        brute = self._at(scene, time)
+        starts = {a for a, _ in pairs[fluent]}
+        return {
+            (a, b)
+            for a in starts
+            for b in self.labels
+            if a != b and brute.chain_holds(fluent, a, b)
+        }
 
     def _literal_key(self, literal: dict[str, Any]) -> tuple:
         """What a form's condition literal says, in the record's terms: a Boolean literal as
@@ -1876,6 +1922,16 @@ class Oracle:
         fluent as the replay writes them; ``SAME`` when the two have a partner in common; and
         ``SOME`` when the first stands first in some pair."""
         kind, fluent = pair
+        if kind == "with":
+            # a form-2 literal (stage d11a): some partner of the role's individual, in its row
+            # or its column by the fact's direction, has the fact's feature
+            return self._at(scene, time).computed_literal(
+                {"kind": "with", "fact": fluent}, {}, first
+            )
+        if kind == "computed":
+            return second is not None and bool(
+                self.computed_holds(scene, time, fluent, first, second)
+            )
         held = self.pairs_at(scene, time)[fluent]
         if kind == "pair_some":
             return any(a == first for a, _ in held)
@@ -1893,7 +1949,11 @@ class Oracle:
         pair at every time point of the scenes (:meth:`profile_held`), and at least one time
         point of one scene held a pair of the pair fluent."""
         label = form["predicate"]["label"]
-        seen = any(pairs[label] for scene in scenes for pairs in self.pairs_at(scene))
+        seen = any(
+            self._profile_pairs(scene, time, pairs, label)
+            for scene in scenes
+            for time, pairs in enumerate(self.pairs_at(scene), start=1)
+        )
         return seen and self.profile_held(form, scenes)
 
     # Truth -----------------------------------------------------------------------------------
