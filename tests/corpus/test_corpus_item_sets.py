@@ -132,6 +132,8 @@ ALL_SETS = (
     "state_paraphrase_unchanged",
     "state_paraphrase_unseen_changed",
     "state_paraphrase_unseen_unchanged",
+    "state_chain_changed",
+    "state_chain_unchanged",
     "state_comparison_role",
     "able_now_predicate_blocked",
     "able_now_predicate_impossible",
@@ -176,6 +178,11 @@ has no law-like twin."""
 EMPTY_IN_DEFAULT = (
     "causal_effect_condition_lawlike",
     "profile_predicate_lawlike",
+    # the chain-inference sets (stage d11a) need a document that states two pairs of one
+    # chain, and the default world's one acyclic pair fluent, the attachment, is added rarely:
+    # test_corpus_stage_d11.py tests them on the stack example's world
+    "state_chain_changed",
+    "state_chain_unchanged",
     # the default world's two stated links are scopes on its one location fluent (stage d9b):
     # the predicate swap has no other SAME symbol, and the subject swap's other pair fluents
     # either carry the same scope (true) or never hold (left out by WM.92), so only link_form
@@ -335,6 +342,8 @@ def test_the_layout_of_the_test_sets(runs) -> None:
         if LAWLIKE in name or name in CAUSAL_SETS + PROFILE_SETS + LINK_SETS
     }
     unfilled |= set(UNFILLED_IN_DEFAULT)
+    # the chain-inference sets (stage d11a) fill on the stack example's world alone
+    unfilled |= {"state_chain_changed", "state_chain_unchanged"}
     assert all(sizes[name] == size for name in ALL_SETS if name not in unfilled), sizes
     # the default world's conditional statements have no law-like false item: the condition
     # fails for some event of each type (stage b3b)
@@ -648,9 +657,10 @@ def shape(value, key: str = ""):
         return "word"
     if value.startswith("SCENE."):
         return re.sub(r"\d+", "#", value)
-    if value.startswith(("PARTNERS.", "VIA.", "VIAOF.")):
+    if value.startswith(("PARTNERS.", "VIA.", "VIAOF.", "CHAIN.")):
         # a computed fact's label names its form and its relation (stage d9a), which are its
-        # content, as a pole's side is: every computed fact is written alike
+        # content, as a pole's side is: every computed fact is written alike, the chain facts
+        # (stage d11a) among them
         return "COMPUTED.PAIRFL.#"
     return re.sub(r"\.(HIGH|LOW)$", "", re.sub(r"\d+(\.\d+)*", "#", value))
 

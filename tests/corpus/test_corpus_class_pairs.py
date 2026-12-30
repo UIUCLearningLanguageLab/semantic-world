@@ -86,6 +86,7 @@ from semantic_world.corpus.propositions import (
     is_pair_label,
     is_same_label,
     is_some_label,
+    is_with_label,
     pair_fluent_of_label,
     pole_dimension,
 )
@@ -302,8 +303,10 @@ def test_statements_with_pair_literals_are_the_definitions_entries(worlds, name)
         if p.predicate.pair_literal
         and not p.subject.condition
         # the statements with computed literals and the automatic endings (stage d9b) are
-        # checked against the definition in test_corpus_stage_d9b.py
+        # checked against the definition in test_corpus_stage_d9b.py, and the statements with
+        # a form-2 literal (stage d11a) in test_corpus_stage_d11.py
         and not is_computed_pair_label(p.predicate.label)
+        and not is_with_label(p.predicate.label)
         and not (p.predicate.kind == EFFECT and p.predicate.label.startswith(("SOME.", "SOMEOF.")))
     }
     assert listed == expected
@@ -404,6 +407,8 @@ def test_profile_statements_are_the_symmetries_of_the_definition(worlds, name) -
         assert evaluation.grounding["can_hold"] is False
         assert all(p.predicate.label != label for p in facts.profile_statements())
     statements = facts.profile_statements()
+    # the asymmetric statement of every chain fact with a preposition (stage d11a)
+    expected |= {(chain, ASYMMETRIC) for chain in facts.chain_prepositions}
     # the one-partner statements (stage d8b) are test_corpus_stage_d8b.py's
     assert {
         (p.predicate.label, p.predicate.form)
@@ -417,12 +422,14 @@ def test_profile_statements_are_the_symmetries_of_the_definition(worlds, name) -
         assert statement.quantifier == NEC_ALL and statement.polarity
         assert statement.predicate.kind == PROFILE
         assert facts.truth.is_true(statement)
-        # the statements of one pair fluent: its symmetry and, since stage d8b, its one-partner
-        # statement when it has one
-        of_label = facts.profile_statements(statement.predicate.label)
+        # the statements of one pair fluent: its symmetry, since stage d8b its one-partner
+        # statement when it has one, and since stage d11a its chain fact's statement
+        label = pair_fluent_of_label(statement.predicate.label)
+        of_label = facts.profile_statements(label)
         assert statement in of_label
-        label = statement.predicate.label
-        assert of_label == tuple(p for p in statements if p.predicate.label == label)
+        assert of_label == tuple(
+            p for p in statements if pair_fluent_of_label(p.predicate.label) == label
+        )
         grounding = statement.grounding
         assert grounding["symmetry"] == statement.predicate.form
         assert grounding["test"] == "definition" and isinstance(grounding["can_hold"], bool)
@@ -992,7 +999,8 @@ def test_documents_state_pair_literals_where_they_call_for_causal_statements(
             proposition = sentence.proposition
             if proposition.profile:
                 assert document.type == "encyclopedic_feature"
-                assert document.topic == proposition.predicate.label
+                # a chain fact's asymmetric statement (stage d11a) stands in its pair fluent's
+                assert document.topic == pair_fluent_of_label(proposition.predicate.label)
                 assert sentence.section == PROFILE_SECTION and "profile" in sentence.readings
                 assert proposition in facts.profile_statements()
                 assert oracle.truth(json.loads(json.dumps(sentence.logical_form))) is True

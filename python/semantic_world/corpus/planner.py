@@ -173,7 +173,9 @@ from semantic_world.corpus.propositions import (
     is_same_label,
     is_some_label,
     is_someof_label,
+    is_with_label,
     other_role,
+    with_parts,
 )
 from semantic_world.corpus.readings import COUNT_READINGS, LEVEL_READINGS, readings
 from semantic_world.corpus.realize import Realizer, Sentence, as_json
@@ -181,7 +183,7 @@ from semantic_world.corpus.renderings import propositional
 from semantic_world.corpus.streams import Streams
 from semantic_world.corpus.world import World, is_part_property, load_world, part_and_property
 from semantic_world.world.carry import CARRIED_CAUSE
-from semantic_world.world.computed import PARTNERS_RELATED
+from semantic_world.world.computed import CHAIN, PARTNERS_RELATED
 from semantic_world.world.dynamics import LINK_ORIGIN, SCOPE_ORIGIN
 from semantic_world.world.history import History, HistoryEvent
 from semantic_world.world.sorts import PLACE_SORT
@@ -766,6 +768,12 @@ class Planner:
         if is_someof_label(label):
             self.frames["backward_only"] += 1
             return BACKWARD
+        if is_with_label(label):
+            # a form-2 fact (stage d11a): SOMEOF ... WITH only the backward word says
+            if with_parts(label)[1]:
+                self.frames["backward_only"] += 1
+                return BACKWARD
+            return FORWARD
         if is_some_label(label) or is_same_label(label) or is_computed_pair_label(label):
             return FORWARD  # a computed fact has no backward word (stage d9b)
         assert isinstance(fact.subject, EventTerm)
@@ -1840,7 +1848,7 @@ class Planner:
             return None
         index = self._candidate_index(facts_rng, len(pool), len(groups))
         if index < len(pool):
-            predicate = pool[index]
+            predicate = self._arrangement_wording(facts_rng, pool[index], pool)
         else:
             group = groups[index - len(pool)]
             predicate = group[int(facts_rng.integers(len(group)))]
@@ -1935,6 +1943,9 @@ class Planner:
         index = self._candidate_index(facts_rng, len(candidates), len(groups))
         if index < len(candidates):
             entity, predicate, value = candidates[index]
+            predicate = self._arrangement_wording(
+                facts_rng, predicate, [p for e, p, v in candidates if e == entity and v == value]
+            )
         else:
             group = groups[index - len(candidates)]
             entity, predicate, value = group[int(facts_rng.integers(len(group)))]
@@ -1944,6 +1955,28 @@ class Planner:
         return _Item(
             RESULT, proposition, self._timed_plan(rng, proposition, mentions, frames, topic)
         )
+
+    def _arrangement_wording(
+        self, facts_rng: np.random.Generator, predicate: Predicate, pool: Sequence[Predicate]
+    ) -> Predicate:
+        """The wording of a drawn predicate about an arrangement fact (Jon's ruling WM.217,
+        stage d11a): the fact's adjective (kind ``state``) or its noun (kind ``arrangement``).
+        At ``propositions.arrangement_noun_rate`` 0.5 the draw stands, since the two wordings
+        are candidates at equal weight (WM.E600), so that the corpus is the corpus of stage
+        d10b; at another rate, when both wordings are in the pool, one more real decides, the
+        noun below the rate. A predicate that is not about an arrangement fact, or whose other
+        wording is not a candidate, is returned as drawn, so the rate never adds a sentence
+        about a fact and never takes one away."""
+        rate = self.config.propositions.arrangement_noun_rate
+        if rate == 0.5 or predicate.kind not in (STATE_KIND, ARRANGEMENT):
+            return predicate
+        if predicate.direction is not None or predicate.label not in self.facts.arrangement_facts:
+            return predicate
+        kinds = {p.kind for p in pool if p.label == predicate.label}
+        if not {STATE_KIND, ARRANGEMENT} <= kinds:
+            return predicate
+        noun = float(facts_rng.random()) < rate
+        return dataclasses.replace(predicate, kind=ARRANGEMENT if noun else STATE_KIND)
 
     def _candidate_index(self, facts_rng: np.random.Generator, candidates: int, groups: int) -> int:
         """The index of the drawn candidate among ``candidates`` ordinary candidates followed by
@@ -2032,7 +2065,11 @@ class Planner:
                 fact = definition.computed_fact(label)
                 if fact.pair_fluent != change.pair_fluent:
                     continue
-                if fact.form == PARTNERS_RELATED or world.symmetric(change.pair_fluent):
+                if fact.form == CHAIN:
+                    # a chain fact (stage d11a): a pair change anywhere on the chain can change
+                    # it between any two participants, so every participant's row is read
+                    firsts = [p for p in scene.participants if not world.is_place(p)]
+                elif fact.form == PARTNERS_RELATED or world.symmetric(change.pair_fluent):
                     firsts = [change.first, change.second]
                 elif fact.direction == "backward":
                     firsts = [change.second]

@@ -56,6 +56,7 @@ from semantic_world.taxonomy.rules import (
 )
 from semantic_world.taxonomy.similarity import similarity_matrix
 from semantic_world.taxonomy.tree import Category, Role
+from semantic_world.world.computed import CHAIN, PARTNER_WITH
 from semantic_world.world.definition import (
     DEFINITION_FILE,
     RuntimeDefinition,
@@ -682,20 +683,39 @@ class World:
         return fact.pair_fluent if fact.same else None
 
     def is_computed_pair(self, label: str) -> bool:
-        """Whether a label is a declared computed fact of form 1 or 3 with two arguments, other
-        than ``SAME``, said of an entity (stage d9a): ``PARTNERS.PAIRFL.k.R``,
-        ``VIA.PAIRFL.k.R``, or ``VIAOF.PAIRFL.k.R`` whose first argument is an entity, the facts
-        a computed state can be about. A fact whose first argument is a place (``VIAOF`` on a
-        location fluent) is no computed state, since a place is the subject of no sentence
-        about a time point; the chain facts (form 4) wait for stage d11."""
+        """Whether a label is a declared computed fact of form 1, 3, or 4 with two arguments,
+        other than ``SAME``, said of an entity (stage d9a): ``PARTNERS.PAIRFL.k.R``,
+        ``VIA.PAIRFL.k.R``, or ``VIAOF.PAIRFL.k.R`` whose first argument is an entity, or (stage
+        d11a) a chain fact ``CHAIN.PAIRFL.k``, the facts a computed state can be about. A fact
+        whose first argument is a place (``VIAOF`` on a location fluent) is no computed state,
+        since a place is the subject of no sentence about a time point."""
         if not self.definition.is_computed(label):
             return False
         fact = self.definition.computed_fact(label)
         return (
             fact.arity == 2
             and not fact.same
-            and fact.relation is not None
+            and (fact.relation is not None or fact.form == CHAIN)
             and self.definition.signature(label)[0] == ENTITY_SORT
+        )
+
+    def is_chain_fact(self, label: str) -> bool:
+        """Whether a label is a chain fact's (form 4, stage d6): ``CHAIN.PAIRFL.k``, the
+        transitive closure of an acyclic pair fluent between entities."""
+        if not self.definition.is_computed(label):
+            return False
+        return self.definition.computed_fact(label).form == CHAIN
+
+    def with_facts_read(self) -> tuple[str, ...]:
+        """The form-2 computed facts that the dynamics read (stage d11a, WM.213):
+        ``SOME.PAIRFL.k.WITH.F`` and ``SOMEOF.PAIRFL.k.WITH.F`` that some precondition literal
+        or condition literal of some event type names, in the definition's order; what a causal
+        statement with the pair fluent's preposition and a modifier on its object is about."""
+        named = {lit.fact for lit in self._pair_literals() if lit.fact is not None}
+        return tuple(
+            fact.label
+            for fact in self.definition.computed
+            if fact.label in named and fact.form == PARTNER_WITH
         )
 
     def symmetric(self, label: str) -> bool:

@@ -97,6 +97,7 @@ from semantic_world.corpus.propositions import (
     AGENT,
     ALL,
     ARRANGEMENT,
+    ASYMMETRIC,
     AT_LEAST,
     AT_MOST,
     BACKWARD_PARTNERS,
@@ -156,8 +157,10 @@ from semantic_world.corpus.propositions import (
     is_pair_literal_label,
     is_some_label,
     is_someof_label,
+    is_with_label,
     pair_fluent_of_label,
     pole_dimension,
+    with_parts,
 )
 from semantic_world.corpus.world import (
     ENTITY,
@@ -173,7 +176,7 @@ from semantic_world.corpus.world import (
 )
 from semantic_world.world.links import EXCLUSION as EXCLUSION_LINK
 from semantic_world.world.runtime import RANGE
-from semantic_world.world.sorts import PLACE_SORT
+from semantic_world.world.sorts import ENTITY_SORT, PLACE_SORT
 
 SKIP_THRESHOLD = "threshold"
 """The term reads a scalar threshold, which no pole adjective states."""
@@ -313,11 +316,30 @@ class Facts:
         # Phase (d) (stage d9a): the computed facts with a preposition that a computed state
         # can be about, and the adjacency relation between places
         self.computed_prepositions = tuple(
-            f for f in of_type("computed") if world.is_computed_pair(f)
+            f
+            for f in of_type("computed")
+            if world.is_computed_pair(f)
+            and (config.propositions.chain_statements or not world.is_chain_fact(f))
         )
-        """The computed facts of form 1 or 3 with two arguments that have a preposition (stage
-        d9a): ``PARTNERS``, ``VIA``, and ``VIAOF`` facts, never ``SAME`` (a ``same`` concept)
-        and never a chain fact (stage d11)."""
+        """The computed facts of form 1, 3, or 4 with two arguments that have a preposition
+        (stage d9a): ``PARTNERS``, ``VIA``, and ``VIAOF`` facts, never ``SAME`` (a ``same``
+        concept), and since stage d11a the chain facts (``CHAIN``), at
+        ``propositions.chain_statements``."""
+        self.chain_prepositions = tuple(
+            f for f in self.computed_prepositions if world.is_chain_fact(f)
+        )
+        """The chain facts with a preposition that the corpus states (stage d11a, WM.81): as
+        computed states and changes, as the asymmetric profile statement, in causal
+        statements, and in the chain-inference set."""
+        self.with_statable: tuple[str, ...] = tuple(
+            label
+            for label in world.with_facts_read()
+            if config.propositions.with_statements and self._with_expressible(label)
+        )
+        """The form-2 computed facts that a causal statement can state (stage d11a, WM.213):
+        those the dynamics read whose pair fluent has a preposition (its backward word for a
+        ``SOMEOF`` fact), whose argument is an entity, and whose feature has a word, at
+        ``propositions.with_statements``."""
         self.state_computed_prepositions = tuple(
             f
             for f in self.computed_prepositions
@@ -511,6 +533,24 @@ class Facts:
             for patient in self.categories if patients is None else patients:
                 predicates.append(Predicate(VERB, verb, CategoryTerm(patient)))
         return predicates
+
+    def _with_expressible(self, label: str) -> bool:
+        """Whether a form-2 fact has the words of its statement (stage d11a): the pair fluent's
+        preposition (or backward word), the generic noun of the partner's sort, and the
+        feature's word (a part noun and its shared adjective for a part property)."""
+        world = self.world
+        if world.signature(label)[0] != ENTITY_SORT:
+            return False  # said of a place, which is never a subject
+        fluent, backward, feature = with_parts(label)
+        if backward:
+            if fluent not in self.backward_prepositions:
+                return False
+        elif fluent not in self.pair_prepositions:
+            return False
+        needed = list(part_and_property(feature)) if is_part_property(feature) else [feature]
+        if world.signature(fluent)[0 if backward else 1] == PLACE_SORT:
+            needed.append(SOMEPLACE)
+        return all(c in self.named for c in needed)
 
     def arrangement_predicates(self) -> list[Predicate]:
         """The arrangement nouns as predicates (stage d10b, WM.87): one for each arrangement
@@ -1222,9 +1262,14 @@ class Facts:
         if arity > 1 and settings.computed_causal_statements:
             # the computed facts with a preposition (stage d9b, WM.79), each value, a
             # precondition between the two participants: "things that go to places are next to
-            # them before"; no effect writes a computed fact
+            # them before"; no effect writes a computed fact; since stage d11a the chain facts
+            # among them ("things that things pick up are not above them before")
             for fact in self.computed_prepositions:
                 entries += [(PRECONDITION, fact, value, None) for value in (True, False)]
+        # the form-2 facts the dynamics read (stage d11a, WM.213), each value, a precondition
+        # about one role: "things that chase things are near no things with wings before"
+        for fact in self.with_statable:
+            entries += [(PRECONDITION, fact, value, None) for value in (True, False)]
         if settings.ending_statements:
             # the automatic ending (stage d9b, WM.82): an effect, the value false, on SOME of
             # each pair fluent between entities with a preposition ("become near no things"),
@@ -1286,7 +1331,7 @@ class Facts:
         truth test, and is not enumerated or stated."""
         if role == AGENT or not is_pair_literal_label(label):
             return False
-        if is_some_label(label) or is_someof_label(label):
+        if is_some_label(label) or is_someof_label(label) or is_with_label(label):
             return False  # about one role's partners: no mirror
         return self.truth.symmetric(label)  # the declared symmetry, SAME's included (stage d1)
 
@@ -1390,9 +1435,15 @@ class Facts:
                 if literal.kind not in prefix:
                     # a computed literal (stage d2): since stage d9b the entry of a statement
                     # when its fact has a preposition and two arguments (until stage d8b it
-                    # was counted under ``someof``)
+                    # was counted under ``someof``); since stage d11a a form-2 literal is the
+                    # entry of a statement when its fact is statable (WM.213), and a chain
+                    # literal when its fact has a preposition
                     fact = literal.fact
-                    if fact in self.computed_prepositions and literal.second is not None:
+                    statable = (
+                        fact in self.computed_prepositions and literal.second is not None
+                    ) or fact in self.with_statable
+                    if statable:
+                        assert fact is not None
                         key = (label, self._stated_role(literal.first, fact), PRECONDITION,
                                fact, bool(literal.value), ())  # fmt: skip
                         if key in stated:
@@ -1518,10 +1569,26 @@ class Facts:
                             NEC_ALL,
                         )
                     )
+            # the asymmetric statement of each chain fact with a preposition (stage d11a,
+            # WM.81): "things that things are above are not above them"; the law of
+            # transitivity is not stated
+            for chain in self.chain_prepositions:
+                add(
+                    Proposition(
+                        CLASS,
+                        PairTerm(chain),
+                        Predicate(PROFILE, chain, form=ASYMMETRIC),
+                        True,
+                        NEC_ALL,
+                    )
+                )
             self._profiles = tuple(statements)
         if pair_fluent is None:
             return self._profiles
-        return tuple(p for p in self._profiles if p.predicate.label == pair_fluent)
+        # the statements about a pair fluent: its own, and its chain fact's (stage d11a)
+        return tuple(
+            p for p in self._profiles if pair_fluent_of_label(p.predicate.label) == pair_fluent
+        )
 
     # Link statements (stage d9b) -------------------------------------------------------------
 

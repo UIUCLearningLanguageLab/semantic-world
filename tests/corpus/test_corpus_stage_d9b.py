@@ -251,7 +251,13 @@ def test_computed_literal_and_ending_statements_are_the_definitions_entries(case
         assert truth.is_true(statement)
         assert oracle.causal(form_of(statement)) is True, statement
         assert oracle.truth(form_of(statement)) is True
-        kinds["computed" if is_computed_pair_label(statement.predicate.label) else "ending"] += 1
+        # a chain literal (stage d11a) is counted apart from the other computed literals
+        if world.is_chain_fact(statement.predicate.label):
+            kinds["chain"] += 1
+        elif is_computed_pair_label(statement.predicate.label):
+            kinds["computed"] += 1
+        else:
+            kinds["ending"] += 1
         assert statement.predicate.kind == (
             PRECONDITION if is_computed_pair_label(statement.predicate.label) else EFFECT
         )
@@ -261,11 +267,12 @@ def test_computed_literal_and_ending_statements_are_the_definitions_entries(case
                 "every automatic ending is a move's"
             )
     assert kinds["ending"] > 0
-    assert (kinds["computed"] > 0) == bool(facts.computed_prepositions)
+    assert (kinds["computed"] + kinds["chain"] > 0) == bool(facts.computed_prepositions)
     # the statistics count them
     corpus = generate(case.config(documents={"count": 10}, test_sets={"size": 5}), world)
     counted = corpus.stats["causal"]["pair_literal_statements"]
     assert counted["computed"] == kinds["computed"] and counted["ending"] == kinds["ending"]
+    assert counted["chain"] == kinds["chain"]
 
 
 @pytest.mark.parametrize("name", WORLDS)

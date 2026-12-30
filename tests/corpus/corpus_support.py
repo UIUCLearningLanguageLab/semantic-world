@@ -144,6 +144,7 @@ TINY_CHAIN_WORLD = "data/world/tiny_chain.yaml"
 TINY_LINK_ENDING_WORLD = "data/world/tiny_link_ending.yaml"
 TINY_LINKS_WORLD = "data/world/tiny_links.yaml"
 TINY_ARRANGEMENT_WORLD = "data/world/tiny_arrangement.yaml"
+TINY_STACK_WORLD = "data/world/tiny_stack.yaml"
 EXAMPLE_WORLDS = {
     # since stage d7b the tiny and default worlds carry every phase (d) feature: the corpus
     # runs on them and says nothing new, and the oracle replays their computed facts, links,
@@ -167,6 +168,9 @@ EXAMPLE_WORLDS = {
     # the arrangement example's world (stage d10b, WM.198): an attachment whose arrangement fact
     # comes to hold in the episodes, so that the corpus states "the stick became a spear"
     "tiny_arrangement": TINY_ARRANGEMENT_WORLD,
+    # the stack example's world (stage d11a, WM.198): an acyclic pair fluent whose initial states
+    # hold stacks, so that the corpus states chain facts and draws chain-inference items
+    "tiny_stack": TINY_STACK_WORLD,
 }
 
 

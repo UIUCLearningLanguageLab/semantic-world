@@ -172,6 +172,7 @@ def test_default_values() -> None:
         "paraphrase_unseen",  # the d9a follow-up: an unstated pair state, in the backward frame
         "part_property",  # stage d10a: another property of the same kind of part
         "part_kind",  # stage d10a: another kind of part under the same property or number
+        "chain",  # stage d11a: a chain fact that the document's stated pairs entail
     )
     assert config.test_sets.seen_descriptions is True
     assert config.documents.place_description_rate == 0.1  # stage c4c, Jon's ruling 3 of WM.73

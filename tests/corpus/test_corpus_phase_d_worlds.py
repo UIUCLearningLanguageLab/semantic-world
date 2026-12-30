@@ -37,9 +37,7 @@ NEW_KINDS = {"computed", "link", "place_coordinate", "part_property", "count"}
 """The symbol kinds of phase (d) that the corpus states nothing about until stage d8 and after
 (``SAME.PAIRFL.k``, a computed fact since stage d1, is the exception: the corpus stated it in
 phase (c))."""
-NEW_LABELS = re.compile(
-    r"\b(CHAIN\.|(?<![A-Z]\.)PLACECOORDINATE\.|SOME\.PAIRFL\.\d+\.WITH\.|SOMEOF\.PAIRFL\.\d+\.WITH\.)"
-)
+NEW_LABELS = re.compile(r"\b(?<![A-Z]\.)PLACECOORDINATE\.")
 """The labels of those kinds, and the poles of the coordinates (not a coordinate named inside
 a computed fact's label, such as ``VIA.PAIRFL.5.HIGHER.PLACECOORDINATE.3``, which stage d9a
 states), as they would appear in a
@@ -47,8 +45,9 @@ document's logical form, a test item, or a lexeme, that no sentence states yet: 
 the computed facts of forms 1 and 3 (``PARTNERS``, ``VIA``, ``VIAOF``) are stated
 (``test_corpus_stage_d9a.py``), since stage d9b the links (``test_corpus_stage_d9b.py``; a link
 statement's grounding names the link symbols it re-reads), since stage d10 the counts and the
-part properties (``test_corpus_stage_d10.py``), and the chain facts, the coordinates, and the
-form-2 facts wait for stage d11."""
+part properties (``test_corpus_stage_d10.py``), and since stage d11a the chain facts and the
+form-2 facts (``test_corpus_stage_d11.py``); the coordinates alone are never stated (Jon's
+ruling WM.128: they stay out of every draw of the world)."""
 
 
 def _new_symbols(definition) -> set[str]:
@@ -69,7 +68,8 @@ def test_no_sentence_or_item_names_a_new_symbol(cases, runs, name) -> None:
     # since stage d8a the lexicon has words for some of the new symbols (the computed facts
     # with a pair reading, the adjacency relation, the part properties, the arrangement facts);
     # stage d9a states the computed facts of forms 1 and 3, stage d9b the links, stage d10 the
-    # part properties and the counts, and no sentence or item uses the others yet
+    # part properties and the counts, stage d11a the chain facts and the form-2 facts, and no
+    # sentence or item names a coordinate
     lexicon = corpus.planner.lexicon
     old_lexemes = {
         x.concept for x in lexicon.lexemes if lexicon.concept(x.concept).type not in PHASE_D_TYPES

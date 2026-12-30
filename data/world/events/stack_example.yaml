@@ -1,0 +1,49 @@
+# A worked example of an acyclic pair fluent whose chains the corpus states (stage d11a of phase
+# (d), under Jon's ruling WM.198 that a sentence type seen in no shipped corpus is made to happen
+# in a small hand-made world). Over abstract labels, on the tiny world without a location fluent
+# and without numeric fluents: PAIRFL.1 ("on", the thing on top first, the thing under it second)
+# is general, functional (a thing is on at most one thing), acyclic (nothing is on itself through
+# any number of things, stage d6), and holds at the initial rate 0.5, so that the initial states
+# hold stacks of two or more things, and its chain fact CHAIN.PAIRFL.1 ("above") holds between the
+# ends of every stack.
+# BOOLFL.1 ("steady") is a base fluent. EVENTTYPE2.1.1 ("stack") puts a steady agent on the
+# patient, with the compiled literals NOT SOME.PAIRFL.1(agent) of origin profile and NOT
+# CHAIN.PAIRFL.1(patient, agent) of origin acyclic, which gives the chain fact its preposition;
+# EVENTTYPE2.1.2 ("unstack") needs the pair and deletes it; EVENTTYPE1.1 ("wobble") needs the agent
+# on some thing with the second property, a form-2 computed literal (stage d2), and makes it not
+# steady; EVENTTYPE1.2 ("settle") needs the agent not steady and makes it steady again;
+# EVENTTYPE1.3 ("creak") needs some thing with the first property on the agent, the backward
+# form-2 literal, and makes the agent not steady. The corpus on this world states chain facts as
+# states and changes ("the cup was above the table", "the cup became above the table"), the
+# asymmetric statement of the chain fact, the causal statements with the chain literal and with
+# the form-2 literals in both directions ("things that creak have some red things on them
+# before", in the backward frame), and the chain-inference items, which no shipped corpus makes
+# at seed 1 (the shipped worlds' acyclic pair fluents are their attachments, whose chains are
+# rare, and their dynamics read no backward form-2 literal). Event types not listed are sampled. Use it with the tiny world: data/world/tiny_stack.yaml names
+# it as event_types.event_file, relative to the configuration file's folder.
+
+pair_fluents:
+  PAIRFL.1: {symmetry: general, functional: true, initial_rate: 0.8, acyclic: true}   # on
+fluents:
+  BOOLFL.1: {initial_rate: 0.7}                                            # steady
+event_types:
+  EVENTTYPE2.1.1:                                                          # stack
+    requirement: "TRUE"
+    precondition: "agent.BOOLFL.1"
+    effects: ["PAIRFL.1(agent, patient) := 1"]
+  EVENTTYPE2.1.2:                                                          # unstack
+    requirement: "TRUE"
+    precondition: "PAIRFL.1(agent, patient)"
+    effects: ["PAIRFL.1(agent, patient) := 0"]
+  EVENTTYPE1.1:                                                            # wobble
+    requirement: "TRUE"
+    precondition: "SOME.PAIRFL.1.WITH.PROPERTY.2(agent)"
+    effects: ["agent.BOOLFL.1 := 0"]
+  EVENTTYPE1.2:                                                            # settle
+    requirement: "TRUE"
+    precondition: "NOT agent.BOOLFL.1"
+    effects: ["agent.BOOLFL.1 := 1"]
+  EVENTTYPE1.3:                                                            # creak
+    requirement: "TRUE"
+    precondition: "SOMEOF.PAIRFL.1.WITH.PROPERTY.1(agent)"
+    effects: ["agent.BOOLFL.1 := 0"]

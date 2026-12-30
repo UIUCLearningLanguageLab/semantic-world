@@ -157,6 +157,7 @@ TEST_CHANGES = (
     "paraphrase_unseen",
     "part_property",
     "part_kind",
+    "chain",
 )
 """The changes of the test sets, in the order of ``test_sets.changes``: ``object`` (stage c4c,
 WM.56) swaps the second argument of a pair, location, or ``SAME`` item, or the place of an event
@@ -168,7 +169,10 @@ document in the other frame than the document's, against the role swap in that f
 ``paraphrase_unseen`` (the stage d9a follow-up, WM.192) says a pair state that holds at the
 scene's final time point and that the document did not state, in the backward frame, against the
 role swap in that frame; ``part_property`` and ``part_kind`` (stage d10) swap the property said
-of a kind of part, and the kind of part a property or a count is said of."""
+of a kind of part, and the kind of part a property or a count is said of; ``chain`` (stage d11a,
+WM.81) is the chain-inference set, whose true item states a chain fact that its document never
+stated but that the pairs it stated entail, and whose false item reverses the chain or names an
+entity off it."""
 """The changes a false test item can be made by. ``predicate``, ``subject``, ``quantifier``, and
 ``role`` are those of ``CORPUS_GENERATOR.md``; ``polarity`` and ``event`` are the changes of the
 causal sets (``WORLD_AND_LANGUAGE.md``, "Test sets"), beside ``predicate`` and ``role``;
@@ -393,6 +397,25 @@ class PropositionsConfig:
     d10b, WM.87 and WM.91): "the stick was a spear" as a state, "the stick became a spear" as a
     result. Off, the facts are said with their adjectives alone, and the corpus is the corpus
     of stage d10a."""
+    chain_statements: bool
+    """Whether the chain facts are stated (stage d11a, WM.81): as states and changes at the
+    instance level ("the cup was above the table", with the chain fact's preposition), as the
+    asymmetric statement at the class level ("things that things are above are not above
+    them"), and in causal statements that read a chain literal. Off, the chain facts make no
+    sentence, as before the stage, and the chain-inference set draws no item."""
+    with_statements: bool
+    """Whether the form-2 computed literals of the preconditions are stated in causal
+    statements (stage d11a, WM.213): the pair fluent's preposition, or its backward word, with
+    a quantified generic noun that carries the feature ("things that chase things are near no
+    things with wings before", "things that rest are at some wet place before"). Off, those
+    literals make no statement, as before the stage."""
+    arrangement_noun_rate: float
+    """The share of the documents' sentences about an arrangement fact that use the noun rather
+    than the adjective (Jon's ruling WM.217, stage d11a), when both wordings have a word. 0.5,
+    the default: the noun and the adjective are candidates at equal weight and the draw stands,
+    so that the corpus is the corpus of stage d10b. At another rate the drawn sentence's wording
+    is decided again by one more real, the noun below the rate, so that a study can set either
+    wording alone (0 or 1)."""
     restriction_rate: float
     """The probability that the subject of a class-level fact in an encyclopedic document takes
     a restriction ("red penguins")."""
@@ -423,6 +446,9 @@ class PropositionsConfig:
             "part_class_facts": self.part_class_facts,
             "part_rule_statements": self.part_rule_statements,
             "arrangement_statements": self.arrangement_statements,
+            "arrangement_noun_rate": self.arrangement_noun_rate,
+            "chain_statements": self.chain_statements,
+            "with_statements": self.with_statements,
         }
 
 
@@ -948,6 +974,9 @@ def _read_propositions(node: _Node) -> PropositionsConfig:
         part_class_facts=node.bool("part_class_facts", True),
         part_rule_statements=node.bool("part_rule_statements", True),
         arrangement_statements=node.bool("arrangement_statements", True),
+        arrangement_noun_rate=node.probability("arrangement_noun_rate", 0.5),
+        chain_statements=node.bool("chain_statements", True),
+        with_statements=node.bool("with_statements", True),
         restriction_rate=node.probability("restriction_rate", 0.1),
         event_tense=event_tense,
     )

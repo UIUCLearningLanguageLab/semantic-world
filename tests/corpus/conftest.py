@@ -104,6 +104,7 @@ RUN_COUNTS = {
     "tiny_link_ending": 60,
     "tiny_arrangement": 60,
     "tiny_links": 60,
+    "tiny_stack": 60,
 }
 """The number of documents of a corpus run in the tests, by world."""
 RUN_SETTINGS = {"test_sets": {"size": 30}}

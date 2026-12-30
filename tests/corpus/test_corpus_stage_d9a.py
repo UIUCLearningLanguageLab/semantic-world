@@ -55,8 +55,6 @@ from semantic_world.corpus.propositions import (
     PLACE_EVENT,
     PLACE_RELATION,
     STATE,
-    Predicate,
-    Proposition,
     backward_concept,
     is_computed_pair_label,
 )
@@ -262,23 +260,14 @@ def test_the_grammar_refuses_what_a_computed_state_and_a_neighbor_cannot_be(case
     for reason, plan in bad.items():
         with pytest.raises(GrammarError, match=reason):
             check_plan(plan, world)
-    # a chain fact is no computed state (stage d11), and the truth refuses it
+    # a chain fact is a computed state since stage d11a, judged from the transitive closure of
+    # the replayed pairs
     record = case.world.result.definition
     record = record.record() if hasattr(record, "record") else record
     chain = next((s["label"] for s in record["symbols"] if s["label"].startswith("CHAIN.")), None)
     if chain is not None:
-        proposition = Proposition(
-            STATE,
-            entity,
-            Predicate(COMPUTED_STATE, chain, other),
-            scene="SCENE.1",
-            time="TIME.1",
-            tense="past",
-        )
-        assert not world.is_computed_pair(chain)
-        assert facts.truth.grounded(proposition) is None
-        with pytest.raises(Exception, match="unknown computed fact"):
-            facts.truth.computed_holds_at("SCENE.1", 1, chain, entity, other)
+        # the closure itself is checked at every time point in test_corpus_stage_d11.py
+        assert world.is_computed_pair(chain) and world.is_chain_fact(chain)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -513,7 +502,9 @@ def test_computed_items_of_the_state_sets(cases, runs, name) -> None:
                 assert item_kind(world, a) != "computed"
                 continue
             found[test_set.change] += 1
-            assert item_kind(world, a) == "computed"
+            # a chain fact (stage d11a) is counted as its own kind of item
+            kind = "chain" if world.is_chain_fact(a.predicate.label) else "computed"
+            assert item_kind(world, a) == kind
             assert b.predicate.kind == COMPUTED_STATE
             scene = scenes[a.scene]
             assert oracle.truth(true.input["logical_form"], scene) is True
@@ -526,7 +517,8 @@ def test_computed_items_of_the_state_sets(cases, runs, name) -> None:
                 assert (b.subject, b.predicate.patient) == (a.predicate.patient, a.subject)
             assert "frame" not in true.meta and "frame" not in false.meta
         counted = test_set.stats(world)["pairs_by_item_kind"]
-        assert counted["computed"] == sum(
+        # the chain items (stage d11a) are counted apart from the other computed items
+        assert counted["computed"] + counted.get("chain", 0) == sum(
             true.proposition.predicate.kind == COMPUTED_STATE for true, _ in test_set.pairs
         )
     assert sum(found.values()) > 0, "no computed item"

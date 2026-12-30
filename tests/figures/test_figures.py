@@ -45,6 +45,7 @@ WORLD_NAMES = [
     "tiny_link_ending",
     "tiny_links",
     "tiny_arrangement",
+    "tiny_stack",
 ]
 
 
