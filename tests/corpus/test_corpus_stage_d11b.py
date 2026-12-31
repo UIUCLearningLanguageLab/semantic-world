@@ -21,6 +21,7 @@ import pytest
 import yaml
 from corpus_support import REPO, TINY_WORLD, Case
 from test_corpus_pairs_places import MANY, scenes_json
+from test_corpus_stage_d8a import STATE_VACUOUS
 from test_corpus_stage_d9b import record_of
 from test_corpus_stage_d11 import chain_sentences, closure, stated_links
 
@@ -29,11 +30,20 @@ from semantic_world.corpus.grammar import BACKWARD, FORWARD
 from semantic_world.corpus.histories import time_index
 from semantic_world.corpus.planner import INITIAL_STATE, RESULT
 from semantic_world.corpus.propositions import (
+    CAUSAL_KINDS,
     CHANGE,
     CLASS,
     COMPUTED_STATE,
+    NEC_ALL,
     PAIR_STATE,
+    PRECONDITION,
+    SOME_PREFIX,
+    SOMEOF_PREFIX,
     STATE,
+    VACUOUS_PAIR,
+    EventTerm,
+    Predicate,
+    Proposition,
     backward_concept,
     is_chain_label,
     pair_fluent_of_label,
@@ -309,3 +319,84 @@ def test_chain_facts_and_chain_inference_items_appear_under_the_override(tiny_va
 
 
 __all__ = ["Path", "COMPUTED_STATE"]
+
+
+# The follow-up of December 30, 2026 (Jon's rulings WM.224 to WM.231) ------------------------
+#
+# WM.227: the rule against empty statements (WM.92), under ``propositions.vacuous``, extends to
+# the causal statements whose literal is about a pair fluent or computed fact that can never
+# hold.
+
+
+def _never_and_held(truth, world) -> tuple[str, list[str]]:
+    never = [f for f in world.pair_fluents if not truth.can_hold(f)]
+    assert never, "the tiny world has a pair fluent that never holds"
+    return never[0], [f for f in world.pair_fluents if truth.can_hold(f)]
+
+
+def _performable(facts, world) -> str:
+    depths = world.reachability.depths
+    found = [e for e in facts.causal_event_types if depths.get(e) is not None]
+    assert found, "an event type some binding can perform"
+    return found[0]
+
+
+def test_a_causal_statement_about_a_symbol_that_never_holds_is_empty(runs) -> None:
+    corpus = runs("tiny")
+    planner = corpus.planner
+    facts, truth, world = planner.facts, planner.truth, planner.world
+    assert truth.skips_vacuous
+    fluent, held = _never_and_held(truth, world)
+    event_type = _performable(facts, world)
+    labels = (fluent, f"{SOME_PREFIX}{fluent}", f"{SOMEOF_PREFIX}{fluent}", f"SAME.{fluent}")
+    for label in labels:
+        assert not truth.causal_symbol_can_hold(label)
+        for kind in CAUSAL_KINDS:
+            for value in (True, False):
+                predicate = Predicate(kind, label, value=value)
+                proposition = Proposition(
+                    CLASS, EventTerm(event_type, "agent"), predicate, True, NEC_ALL
+                )
+                assert truth.vacuous(proposition) == VACUOUS_PAIR, (label, kind, value)
+                assert truth.empty(proposition) and truth.grounded(proposition) is None
+    # a pair fluent that can hold makes no empty statement by this rule
+    for label in held:
+        assert truth.causal_symbol_can_hold(label)
+        predicate = Predicate(PRECONDITION, label, value=False)
+        proposition = Proposition(CLASS, EventTerm(event_type, "agent"), predicate, True, NEC_ALL)
+        assert truth.vacuous(proposition) is None
+    # every causal statement the corpus can state reads a symbol that can hold
+    statements = facts.causal_statements()
+    for proposition in statements:
+        if proposition.predicate.pair_literal:
+            assert truth.causal_symbol_can_hold(proposition.predicate.label)
+    # the pair-entry report counts the literals and effects left out for the reason
+    unstated = facts.causal_report["pair_entries"]["unstated"]
+    assert "never_holds" in unstated and unstated["never_holds"] >= 0
+    # no sentence or test item of the corpus is such a statement
+    for document in corpus.documents:
+        for sentence in document.sentences:
+            assert truth.vacuous(sentence.proposition) is None
+    for item_set in corpus.test_sets:
+        for item in item_set.items:
+            assert truth.vacuous(Proposition.from_json(item.input["logical_form"])) is None
+
+
+def test_with_vacuous_state_the_causal_statements_about_them_are_stated(runs) -> None:
+    """Under ``propositions.vacuous: state`` the rule changes nothing: the statements about the
+    never-holding pair fluent that the definition makes are in the pool, and the report counts
+    none as left out for the reason."""
+    corpus = runs("tiny", **STATE_VACUOUS)
+    planner = corpus.planner
+    facts, truth, world = planner.facts, planner.truth, planner.world
+    assert not truth.skips_vacuous
+    fluent, _ = _never_and_held(truth, world)
+    about = [
+        p
+        for p in facts.causal_statements()
+        if p.predicate.pair_literal and pair_fluent_of_label(p.predicate.label) == fluent
+    ]
+    assert about, "the tiny world's definition makes a causal statement about the pair fluent"
+    for proposition in about:
+        assert truth.vacuous(proposition) == VACUOUS_PAIR and not truth.empty(proposition)
+    assert facts.causal_report["pair_entries"]["unstated"]["never_holds"] == 0

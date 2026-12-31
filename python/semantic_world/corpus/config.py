@@ -96,7 +96,9 @@ sentences of narratives (initial states), and the blocked sentences (``ABLE_NOW`
 NEGATION_DEFAULTS = {"class": 0.1, "instance": 0.1, "state": 0.1, "able_now": 0.8}
 VACUOUS = ("skip", "state")
 """``propositions.vacuous`` (stage d8a, WM.92): ``skip`` makes no sentence and no test item whose
-truth follows from the world's reachability analysis alone; ``state`` lets a study state them."""
+truth follows from the world's reachability analysis alone, since the stage d11b follow-up
+(WM.227) the causal statements whose literal is about a pair fluent or computed fact that can
+never hold among them; ``state`` lets a study state them."""
 CAN_WORDS = ("shared", "distinct")
 NUMBER_EXPRESSES = ("exact", "at_least")
 """``quantifiers.numbers.expresses`` (stage d8b, WM.90): what a bare number word means."""

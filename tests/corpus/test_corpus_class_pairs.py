@@ -295,6 +295,10 @@ def test_statements_with_pair_literals_are_the_definitions_entries(worlds, name)
                 continue
             if entry["kind"] == "place_event_type" and role != AGENT:
                 continue
+            if facts.truth.skips_vacuous and not facts.truth.causal_symbol_can_hold(fluent):
+                # a statement about a symbol that can never hold is empty (the stage d11b
+                # follow-up, Jon's ruling WM.227)
+                continue
             expected.add((label, kind, role, fluent, value))
     listed = {
         (p.subject.event_type, p.predicate.kind, p.subject.role, p.predicate.label, value)

@@ -217,6 +217,13 @@ class Step:
     drift: tuple[Change, ...] = ()
     """The numeric changes the drift made to the participants in the step, after the effects
     (stage b2); written only when there are any."""
+    carrier_blocks: dict[str, int] | None = None
+    """With the legal counts, in a world where a move carries a carry literal (the stage d11b
+    follow-up, Jon's ruling WM.225): over the bindings of the moves with a carry literal, a
+    participant and a place of the episode, whose requirement holds in the state before the
+    step, ``bindings``, how many the carry literal fails for (``blocked``) and how many it
+    alone fails for (``blocked_only``). Summed into the ``carry`` block of the world's
+    statistics; written beside ``legal`` when present."""
 
     def to_json(self) -> dict[str, Any]:
         data: dict[str, Any] = {"step": self.step, "events": [e.to_json() for e in self.events]}
@@ -224,16 +231,20 @@ class Step:
             data["legal"] = dict(self.legal)
         if self.drift:
             data["drift"] = [change.to_json() for change in self.drift]
+        if self.carrier_blocks is not None:
+            data["carrier_blocks"] = dict(self.carrier_blocks)
         return data
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> Step:
         legal = data.get("legal")
+        blocks = data.get("carrier_blocks")
         return cls(
             int(data["step"]),
             tuple(HistoryEvent.from_json(e) for e in data["events"]),
             None if legal is None else {str(k): int(v) for k, v in legal.items()},
             tuple(Change.from_json(c) for c in data.get("drift", ())),
+            None if blocks is None else {str(k): int(v) for k, v in blocks.items()},
         )
 
 

@@ -787,13 +787,18 @@ def carry_stats(
     places,
     draws: Mapping[str, int] | None,
     condition_draws: Mapping[str, int] | None,
+    blocked_by_carrier: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """The ``carry`` block of ``world_stats.yaml``, or None in a world where no pair fluent
     carries and no carry mode was drawn (no scoped pair fluent between entities that is not
     symmetric, so that a world without the stage's settings writes its statistics as before):
     the carrying pair fluents with their mode, carrier, and condition, the counts by mode over
     the scoped pair fluents between entities, the carry effects and the carry literals on the
-    moves, and the counts of the draws."""
+    moves, the counts of the draws, and (the stage d11b follow-up, Jon's ruling WM.225) under
+    ``episodes`` how often the carry literal blocked a move in the statistics episodes: over
+    the bindings of the moves with a carry literal whose requirement held, the share the carry
+    literal failed for (``blocked_share``) and the share it alone failed for
+    (``blocked_only_share``), with the counts."""
     carrying = carrying_fluents(pair_fluents, links)
     if not carrying and not (draws or {}).get("candidates"):
         return None
@@ -837,6 +842,11 @@ def carry_stats(
         "carry_literals": literals,
         "draws": dict(draws or {}),
         "condition_draws": dict(condition_draws or {}),
+        **(
+            {"episodes": {"blocked_by_carrier": dict(blocked_by_carrier)}}
+            if blocked_by_carrier is not None
+            else {}
+        ),
     }
 
 

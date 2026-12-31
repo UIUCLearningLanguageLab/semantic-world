@@ -2005,10 +2005,13 @@ class Truth:
         can never hold (``VACUOUS_FIXED_FLUENT``); a pair state or change, or a profile
         statement, when no pair of its pair fluent can ever hold (``VACUOUS_PAIR``, the rule of
         WM.75 (2) and WM.76 (3)); an ``able_now`` negative, or a causal statement, when no
-        binding can ever perform the event type (``VACUOUS_EVENT_TYPE``). A count threshold
-        that no entity meets (the third case of the ruling) waits for the sentences about counts
-        of stage d10. The analysis over-approximates what can hold, so no proposition about a
-        fact the world reaches is called empty."""
+        binding can ever perform the event type (``VACUOUS_EVENT_TYPE``); and, since the stage
+        d11b follow-up (Jon's ruling WM.227), a causal statement whose literal is about a pair
+        fluent or computed fact that can never hold (``VACUOUS_PAIR``: "things that are chased
+        are not near the chaser" teaches nothing where no pair of the pair fluent ever holds).
+        A count threshold that no entity meets (the third case of the ruling) waits for the
+        sentences about counts of stage d10. The analysis over-approximates what can hold, so
+        no proposition about a fact the world reaches is called empty."""
         reachability = self.world.reachability
         predicate, level = proposition.predicate, proposition.level
         if level == CLASS:
@@ -2030,6 +2033,8 @@ class Truth:
                 event_type = proposition.subject.event_type
                 if event_type in reachability.depths and reachability.depths[event_type] is None:
                     return VACUOUS_EVENT_TYPE
+                if predicate.pair_literal and not self.causal_symbol_can_hold(predicate.label):
+                    return VACUOUS_PAIR
             return None
         if level == ABLE_NOW:
             label = predicate.label
@@ -3216,6 +3221,21 @@ class Truth:
         location fluent, whose pairs are the habitats), or one some possible event adds a
         pair of. Rulings 2 of WM.75 and 3 of WM.76 read it."""
         return self.world.reachability.can_true(pair_fluent)
+
+    def causal_symbol_can_hold(self, label: str) -> bool:
+        """Whether the symbol of a causal statement's pair literal can ever hold (the stage
+        d11b follow-up, Jon's ruling WM.227): a fact the reachability analysis covers (a pair
+        fluent, ``SOME`` or ``SOMEOF`` of one, a form-2 fact, or a chain fact) by the analysis,
+        and ``SAME`` on a pair fluent, which the analysis does not cover, when a pair of the
+        pair fluent can hold. A statement whose literal can never hold is true of no event, in
+        either value, and is left out under ``propositions.vacuous: skip``."""
+        reachability = self.world.reachability
+        if label in reachability:
+            return reachability.can_true(label)
+        pair_fluent = pair_fluent_of_label(label)
+        if self.world.is_pair_fluent(pair_fluent):
+            return self.can_hold(pair_fluent)
+        return True
 
     def symbol_can_hold(self, label: str) -> bool:
         """Whether a symbol a link relates (stage d9b) can ever hold: a pair fluent by

@@ -216,8 +216,10 @@ def episode_stats(
     entities), beside ``two_place_share``, which counts every event with a patient. With
     ``links_present`` (stage d3a) also the pairs the automatic endings of the moves ended per
     move (``ending_changes_per_move``) and the pair changes by cause; with ``carrying_present``
-    (stage d3b) also the carried changes of place per move (``carried_changes_per_move``) and
-    the share of moves that carried someone (``moves_carrying_share``). With ``move_space``
+    (stage d3b) also the carried changes of place per move (``carried_changes_per_move``), the
+    share of moves that carried someone (``moves_carrying_share``), and (the stage d11b
+    follow-up, WM.225) ``blocked_by_carrier``, how often the carry literal blocked a move,
+    which ``world_stats`` moves into the ``carry`` block. With ``move_space``
     (stage d4: for each move, which of ``adjacent``, ``up``, and ``down`` its space literals
     require) also the ``space`` block: the moves that went to a neighbor, up, and down, as
     counts and as shares of the moves. With ``acyclic_fluents`` (stage d6: the labels of the
@@ -283,6 +285,21 @@ def episode_stats(
             )
             pairs["carried_changes_per_move"] = round(carried_adds / moves, 6) if moves else 0.0
             pairs["moves_carrying_share"] = round(carrying_moves / moves, 6) if moves else 0.0
+            # how often the carry literal blocks a move (the stage d11b follow-up, Jon's ruling
+            # WM.225): over the bindings of the moves with a carry literal whose requirement
+            # held at a step, the share the carry literal failed for, and the share it alone
+            # failed for; ``world_stats`` moves the block into the ``carry`` block
+            blocks = [step.carrier_blocks for step in steps if step.carrier_blocks is not None]
+            bindings = sum(b["bindings"] for b in blocks)
+            blocked = sum(b["blocked"] for b in blocks)
+            blocked_only = sum(b["blocked_only"] for b in blocks)
+            pairs["blocked_by_carrier"] = {
+                "bindings": bindings,
+                "blocked": blocked,
+                "blocked_only": blocked_only,
+                "blocked_share": _share(blocked, bindings),
+                "blocked_only_share": _share(blocked_only, bindings),
+            }
     shares: dict[str, Any] = {}
     if place_kinds is not None:
         moves = sum(1 for e in events if place_kinds.get(e.type) == "move")
@@ -884,7 +901,13 @@ def world_stats(
     block (``link_stats``) in a world with links, and since stage d3b the ``carry`` block
     (``carry_stats``) in a world where a pair fluent carries. Since stage d5b the ``parts``
     block carries ``attachment`` and ``arrangement`` entries (``attachment_stats``) in a world
-    with an attachment pair fluent, or whose quota found no candidate."""
+    with an attachment pair fluent, or whose quota found no candidate. Since the stage d11b
+    follow-up (WM.225) the ``carry`` block holds ``episodes.blocked_by_carrier``, which the
+    episode statistics computed, moved out of the ``episodes`` block."""
+    blocked_by_carrier = None
+    if episodes is not None and "blocked_by_carrier" in episodes:
+        episodes = dict(episodes)
+        blocked_by_carrier = episodes.pop("blocked_by_carrier")
     leaves = event_types.leaves
     by_kind = {
         "one_place": sum(1 for et in leaves if et.arity == 1),
@@ -1034,7 +1057,12 @@ def world_stats(
             and pair_fluents is not None
             and (
                 carry_block := carry_stats(
-                    pair_fluents, links, places, carry_draws, carry_condition_draws
+                    pair_fluents,
+                    links,
+                    places,
+                    carry_draws,
+                    carry_condition_draws,
+                    blocked_by_carrier,
                 )
             )
             is not None
