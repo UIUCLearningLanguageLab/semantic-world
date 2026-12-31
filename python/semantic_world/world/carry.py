@@ -21,7 +21,7 @@ location fluent, and a history records a carried entity's change of place with t
 The generator draws the carry modes from ``world:carry``, a stream of its own created after
 every stream of stage d3a: one draw per scoped pair fluent between entities that is not
 symmetric, in label order, conditional with probability ``pair_fluents.carry.conditional_share``
-(the specification's default is 0.25; the code's default is 0 until stage d7, under which
+(0.25 by default since stage d7b, as the specification says; 0 until then, under which
 nothing is read from the stream and every world is byte-identical to the world of stage d3a).
 The attachment pair fluent of stage d5b (``attachment.py``) carries always, set before the
 carry draw, which skips it; no other drawn pair fluent carries always, and an event file gives
@@ -689,13 +689,13 @@ def _replace_direction_literals(
 
 def direction_facts(places, pair_fluents: PairFluents) -> dict[str, list[str]]:
     """The direction facts a carry condition may read (stage d4), by location fluent: the
-    neighbor fact ``VIA.PAIRFL.loc.ADJACENT`` and the vertical facts ``VIA.PAIRFL.loc.LOWER.S``
-    and ``HIGHER.S`` over the vertical scalars of the world, less the facts every move on the
-    location fluent fixes itself (Jon's ruling WM.130 on stage d4's question 3: a condition
-    reading one would always hold or never hold, the principle of WM.68): a move's literal on a
-    fact fixes it, and a positive literal on ``LOWER.S`` or ``HIGHER.S`` fixes the other too.
-    So adjacency is offered only when some move does not require it, and the vertical facts
-    only when some move does not climb that way. Empty without adjacency, and empty for a
+    neighbor fact ``VIA.PAIRFL.loc.PLACERELATION.ADJACENT`` and the vertical facts
+    ``VIA.PAIRFL.loc.LOWER.S`` and ``HIGHER.S`` over the vertical scalars of the world, less the
+    facts every move on the location fluent fixes itself (Jon's ruling WM.130 on stage d4's question
+    3: a condition reading one would always hold or never hold, the principle of WM.68): a move's
+    literal on a fact fixes it, and a positive literal on ``LOWER.S`` or ``HIGHER.S`` fixes the
+    other too. So adjacency is offered only when some move does not require it, and the vertical
+    facts only when some move does not climb that way. Empty without adjacency, and empty for a
     location fluent without moves."""
     from semantic_world.world.computed import ADJACENT, FORWARD, HIGHER, LOWER, via_label
     from semantic_world.world.place_dynamics import vertical_scalars
@@ -787,13 +787,18 @@ def carry_stats(
     places,
     draws: Mapping[str, int] | None,
     condition_draws: Mapping[str, int] | None,
+    blocked_by_carrier: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """The ``carry`` block of ``world_stats.yaml``, or None in a world where no pair fluent
     carries and no carry mode was drawn (no scoped pair fluent between entities that is not
     symmetric, so that a world without the stage's settings writes its statistics as before):
     the carrying pair fluents with their mode, carrier, and condition, the counts by mode over
     the scoped pair fluents between entities, the carry effects and the carry literals on the
-    moves, and the counts of the draws."""
+    moves, the counts of the draws, and (the stage d11b follow-up, Jon's ruling WM.225) under
+    ``episodes`` how often the carry literal blocked a move in the statistics episodes: over
+    the bindings of the moves with a carry literal whose requirement held, the share the carry
+    literal failed for (``blocked_share``) and the share it alone failed for
+    (``blocked_only_share``), with the counts."""
     carrying = carrying_fluents(pair_fluents, links)
     if not carrying and not (draws or {}).get("candidates"):
         return None
@@ -837,6 +842,11 @@ def carry_stats(
         "carry_literals": literals,
         "draws": dict(draws or {}),
         "condition_draws": dict(condition_draws or {}),
+        **(
+            {"episodes": {"blocked_by_carrier": dict(blocked_by_carrier)}}
+            if blocked_by_carrier is not None
+            else {}
+        ),
     }
 
 

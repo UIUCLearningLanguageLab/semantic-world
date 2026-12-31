@@ -1402,7 +1402,9 @@ class Facts:
         are stated at ``propositions.ending_statements``), ``pair_condition`` (an effect under a
         pair condition,
         WM.59), ``numeric_condition`` and ``patient_relative`` (as for any conditional effect),
-        and ``no_word`` (the pair fluent has no preposition, or the event type no verb)."""
+        ``never_holds`` (the stage d11b follow-up, Jon's ruling WM.227: the literal's symbol can
+        never hold, so that the statement is empty under ``propositions.vacuous: skip``), and
+        ``no_word`` (the pair fluent has no preposition, or the event type no verb)."""
         definition = self.world.definition
         stated = {
             (p.subject.event_type, p.subject.role, p.predicate.kind, p.predicate.label,
@@ -1417,9 +1419,11 @@ class Facts:
             "pair_condition": 0,
             "numeric_condition": 0,
             "patient_relative": 0,
+            "never_holds": 0,
             "no_word": 0,
         }
         effects = literals = made = 0
+        skip_never = self.truth.skips_vacuous
         prefix = {
             "pair": "",
             "pair_same": "SAME.",
@@ -1448,6 +1452,8 @@ class Facts:
                                fact, bool(literal.value), ())  # fmt: skip
                         if key in stated:
                             made += 1
+                        elif skip_never and not self.truth.causal_symbol_can_hold(fact):
+                            reasons["never_holds"] += 1
                         else:
                             reasons["no_word"] += 1
                     else:
@@ -1468,6 +1474,8 @@ class Facts:
                 )
                 if key in stated:
                     made += 1
+                elif skip_never and not self.truth.causal_symbol_can_hold(name):
+                    reasons["never_holds"] += 1
                 else:
                     reasons["no_word"] += 1
             for effect in record.effects:
@@ -1505,6 +1513,8 @@ class Facts:
                 )
                 if key in stated:
                     made += 1
+                elif skip_never and not self.truth.causal_symbol_can_hold(effect.fluent):
+                    reasons["never_holds"] += 1
                 else:
                     reasons["no_word"] += 1
         return {

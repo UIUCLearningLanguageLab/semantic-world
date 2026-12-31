@@ -335,9 +335,9 @@ class EventTypes:
     """Counts of the computed literal draws of stage d2 (``computed.fix_ups`` of
     ``world_stats.yaml``); empty when ``computed_share`` is 0."""
     adjacent_quota: dict[str, PairLiteral] = field(default_factory=dict)
-    """The ``PARTNERS.PAIRFL.loc.ADJACENT`` literals the quota ``pair_fluents.adjacent_rules``
-    gave (stage d4, WM.98), by event type; kept, as the ``same_rules`` literals are, when a
-    precondition is drawn again."""
+    """The ``PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT`` literals the quota
+    ``pair_fluents.adjacent_rules`` gave (stage d4, WM.98), by event type; kept, as the
+    ``same_rules`` literals are, when a precondition is drawn again."""
     arrangement_quota: dict[str, Literal] = field(default_factory=dict)
     """The literals on an arrangement fact the quota ``parts.arrangement_preconditions`` gave
     (stage d5b, WM.99), by event type; kept, as the other quotas' literals are, when a
@@ -1187,8 +1187,8 @@ class _Dynamics:
             streams.part("coordinates", "partners") if self.space_on else None
         )
         """The part of ``world:coordinates`` that replaces a drawn pair literal by
-        ``PARTNERS.PAIRFL.loc.ADJACENT`` at the ``partners`` kind's share (stage d4, WM.98);
-        None without adjacency, under which nothing is read."""
+        ``PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT`` at the ``partners`` kind's share (stage d4,
+        WM.98); None without adjacency, under which nothing is read."""
         self.rng_adjacent_rules: np.random.Generator | None = (
             streams.part("coordinates", "adjacent_rules") if self.space_on else None
         )
@@ -1596,15 +1596,15 @@ class _Dynamics:
         effects: Sequence[Effect],
         kept: Sequence[AnyLiteral] = (),
     ) -> PairLiteral:
-        """The drawn pair literal of a two-place event type, or ``PARTNERS.PAIRFL.loc.ADJACENT
-        (agent, patient)``, the two at neighboring places (stage d4, WM.98), in its place: a
-        draw from the part ``world:coordinates:partners`` at the ``partners`` kind's share of
-        the kind weights (so that the kinds come out at their weights, as if ``partners`` had
-        been drawn with the others), its location fluent and its polarity uniform from the
-        same part, drawn again up to ``MAX_TRIES`` times while it fills a slot the precondition
-        already fills, clashes with a pair condition of the effects, or is implied by,
-        contradicts, or implies a literal of ``kept``; the drawn literal is kept when none
-        fits. Nothing is read without adjacency or with the kind's weight at 0. Run by
+        """The drawn pair literal of a two-place event type, or
+        ``PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT (agent, patient)``, the two at neighboring
+        places (stage d4, WM.98), in its place: a draw from the part ``world:coordinates:partners``
+        at the ``partners`` kind's share of the kind weights (so that the kinds come out at their
+        weights, as if ``partners`` had been drawn with the others), its location fluent and its
+        polarity uniform from the same part, drawn again up to ``MAX_TRIES`` times while it fills a
+        slot the precondition already fills, clashes with a pair condition of the effects, or is
+        implied by, contradicts, or implies a literal of ``kept``; the drawn literal is kept when
+        none fits. Nothing is read without adjacency or with the kind's weight at 0. Run by
         ``apply_replacements`` after the quotas (Jon's ruling WM.132), never during the draw."""
         rng = self.rng_partners
         weights = {k: w for k, w in self.pair_config.literal_kinds.items() if w > 0}
@@ -3635,13 +3635,13 @@ class _Dynamics:
 
     def apply_adjacent_quota(self) -> None:
         """Give ``pair_fluents.adjacent_rules`` two-place event types the precondition literal
-        ``PARTNERS.PAIRFL.loc.ADJACENT(agent, patient)``, the two at neighboring places (stage
-        d4, WM.98), drawn from the part ``world:coordinates:adjacent_rules`` as ``same_rules``
-        draws: uniformly without replacement among the two-place leaves without an explicit
-        precondition that have an able binding, carry neither ``SAME`` on a location fluent
-        nor such a literal, and whose other literals and conditions leave it free, in label
-        order; each gets its location fluent drawn uniformly. Nothing is drawn without
-        adjacency, and the shortfall is recorded."""
+        ``PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT(agent, patient)``, the two at neighboring
+        places (stage d4, WM.98), drawn from the part ``world:coordinates:adjacent_rules`` as
+        ``same_rules`` draws: uniformly without replacement among the two-place leaves without an
+        explicit precondition that have an able binding, carry neither ``SAME`` on a location fluent
+        nor such a literal, and whose other literals and conditions leave it free, in label order;
+        each gets its location fluent drawn uniformly. Nothing is drawn without adjacency, and the
+        shortfall is recorded."""
         quota = self.pair_config.adjacent_rules
         rng = self.rng_adjacent_rules
         locations = list(self.pair_fluents.locations)

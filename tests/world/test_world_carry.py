@@ -1208,6 +1208,7 @@ def test_the_statistics_describe_the_carrying(carry: WorldResult) -> None:
         "carry_literals",
         "draws",
         "condition_draws",
+        "episodes",  # the stage d11b follow-up, WM.225: blocked_by_carrier
     }
     assert set(block["fluents"]) == {ALWAYS, CONDITIONAL}
     assert block["fluents"][ALWAYS] == {

@@ -46,6 +46,7 @@ from semantic_world.taxonomy.streams import stream_seed
 from semantic_world.world.computed import ADJACENT
 from semantic_world.world.definition import RuntimeDefinition, load_definition
 from semantic_world.world.derived import DERIVED_DIR, load_derived_csv
+from semantic_world.world.dynamics import CARRY_ORIGIN, PairLiteral
 from semantic_world.world.errors import WorldError
 from semantic_world.world.history import (
     DRIFT,
@@ -72,6 +73,7 @@ from semantic_world.world.runtime import (
     legal_bindings,
     link_relations,
     place_able_table,
+    precondition_literal_values,
     relation_matrix,
 )
 from semantic_world.world.sorts import ENTITY_SORT
@@ -407,6 +409,16 @@ class EpisodeGenerator:
         self.record_legal = record_legal
         self.policy = policy(self.settings.policy)
         self.performable = tuple(et.label for et in definition.event_types if et.performable)
+        self.carry_moves: tuple[tuple[str, int], ...] = tuple(
+            (et.label, index)
+            for et in definition.event_types
+            if et.performable and et.place and et.place_kind == "move"
+            for index, lit in enumerate(et.precondition)
+            if isinstance(lit, PairLiteral) and lit.origin == CARRY_ORIGIN
+        )
+        """The moves with a carry literal (stage d3b), each with the literal's index in its
+        precondition: the moves whose bindings the carrier-block counts are over, recorded with
+        the legal counts (the stage d11b follow-up, WM.225)."""
         for label in self.settings.event_type_weights:
             if label not in self.performable:
                 raise WorldError(
@@ -662,6 +674,38 @@ class EpisodeGenerator:
             for label in self.performable
         }
 
+    def _carrier_blocks(
+        self, state: State, participants: tuple[int, ...], places: tuple[int, ...]
+    ) -> dict[str, int]:
+        """How often the carry literal blocks a move in ``state`` (the stage d11b follow-up,
+        Jon's ruling WM.225): over the bindings of the moves with a carry literal, a participant
+        and a place of the episode, whose requirement holds, how many the carry literal fails
+        for, and how many it alone fails for (every other literal of the precondition holds).
+        Reads the state and draws nothing."""
+        definition = self.definition
+        rows = np.asarray(sorted(participants), dtype=np.intp)
+        cols = np.asarray(sorted(places), dtype=np.intp)
+        counts = {"bindings": 0, "blocked": 0, "blocked_only": 0}
+        if rows.size == 0 or cols.size == 0:
+            return counts
+        array = np.stack([np.repeat(rows, cols.size), np.tile(cols, rows.size)], axis=1)
+        for label, index in self.carry_moves:
+            et = definition.event_type(label)
+            held = place_able_table(definition)[label][array[:, 0], array[:, 1]]
+            able = array[held]
+            if able.shape[0] == 0:
+                continue
+            values = precondition_literal_values(definition, state, et, able)
+            fails = ~values[index]
+            others = np.ones(able.shape[0], dtype=bool)
+            for j, column in enumerate(values):
+                if j != index:
+                    others &= column
+            counts["bindings"] += int(able.shape[0])
+            counts["blocked"] += int(fails.sum())
+            counts["blocked_only"] += int((fails & others).sum())
+        return counts
+
     def episode(self, rng: np.random.Generator, label: str, seed: int | None = None) -> History:
         """One episode drawn from ``rng``: the seed instance (drawn uniformly first when none is
         given), the participants, the number of steps, the initial state, then each step."""
@@ -753,6 +797,9 @@ class EpisodeGenerator:
                     tuple(history_events),
                     {t: len(b) for t, b in legal.items()} if self.record_legal else None,
                     tuple(drift),
+                    self._carrier_blocks(state, participants, places)
+                    if self.record_legal and self.carry_moves
+                    else None,
                 )
             )
             state = after

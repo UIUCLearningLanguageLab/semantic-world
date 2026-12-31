@@ -256,10 +256,12 @@ def test_pair_states_leave_out_the_pair_fluents_that_can_never_hold(worlds, name
     preposition of which a pair can ever hold, by a re-reading of ``definition.json``. The
     predicates of an initial state and of a state item, and the predicate swap of a pair state,
     name no other. The lexicon is unchanged: a pair fluent that can never hold keeps its
-    preposition, and its causal statements are still made and true by the oracle. In a world
-    whose pair fluents can all hold, nothing changes."""
+    preposition. Its causal statements were made and true by the oracle until the stage d11b
+    follow-up (Jon's ruling WM.227), under which they are empty and left out, and the
+    definition's uses of the pair fluent are counted under ``never_holds``. In a world whose
+    pair fluents can all hold, nothing changes."""
     case = worlds(name)
-    facts, world, oracle = case.facts(), case.world, case.oracle()
+    facts, world = case.facts(), case.world
     never = never_holding(case)
     silent = [f for f in facts.entity_pair_prepositions if f in never]
     stated = tuple(f for f in facts.entity_pair_prepositions if f not in never)
@@ -290,31 +292,26 @@ def test_pair_states_leave_out_the_pair_fluents_that_can_never_hold(worlds, name
         state = Proposition(STATE, first, Predicate(PAIR_STATE, fluent, second))
         swapped = [c.predicate.label for c in candidates(facts, state, PREDICATE)]
         assert swapped == [other for other in stated if other != fluent]
-    # the lexicon and the causal statements are unchanged
+    # the lexicon is unchanged, and the causal statements about the pair fluent are empty
+    # (WM.227): none is made, and the definition's literals and effects that read it are
+    # counted under never_holds in the pair-entry report, so that its preposition is a word
+    # that no sentence uses (stage d10a's open question 7)
+    facts.causal_statements()
+    unstated = facts.causal_report["pair_entries"]["unstated"]
+    definition = world.definition
     for fluent in silent:
         assert fluent in facts.pair_prepositions and fluent in facts.named
-        statements = facts.causal_statements(pair_fluent=fluent)
-        if not statements:
-            # since the link-draw fix of stage d10a (WM.203) a pair fluent that never holds
-            # may be read by form-2 computed literals alone ("NOT SOME.PAIRFL.3.WITH.PART.27"),
-            # which no causal statement states (stage d9b): then its preposition is a word
-            # that no sentence uses (stage d10a's open question 7)
-            definition = world.definition
-            uses = [
-                literal
-                for label in facts.causal_event_types
-                for record in [definition.event_type(label)]
-                for literal in (
-                    *record.precondition,
-                    *(lit for effect in record.effects for lit in (effect.condition or ())),
-                )
-                if literal.pair and literal.pair_fluent == fluent
-            ]
-            assert uses, f"{fluent} has a preposition and no causal statement"
-            assert all(literal.kind == "with" for literal in uses), uses
-            continue
-        for statement in statements:
-            assert oracle.truth(form_of(statement)) is True
+        assert not facts.truth.causal_symbol_can_hold(fluent)
+        assert facts.causal_statements(pair_fluent=fluent) == ()
+        uses = [
+            literal
+            for label in facts.causal_event_types
+            for record in [definition.event_type(label)]
+            for literal in record.precondition
+            if literal.pair and literal.pair_fluent == fluent
+        ]
+        if uses:
+            assert unstated["never_holds"] >= 1
 
 
 @pytest.mark.parametrize("name", WORLDS)

@@ -14,7 +14,7 @@ Example::
       - {family: literal, weight: 0.1}
       - {family: fixed, arity: 2, operator: XOR, weight: 0.1}
       - {family: shj, type: IV, weight: 0.2}
-      - {family: shj, type: VI, weight: 0.05, applies_to: has}
+      - {family: shj, type: VI, weight: 0.05, applies_to: part}
       - {family: compositional, arity: 4, operators: {AND: 1, OR: 1}, nesting_depth: 2, weight: 0.3}
     explicit:
       - {output: PROPERTY.35, expression: "(PART.2 AND NOT PROPERTY.5) OR PROPERTY.7"}

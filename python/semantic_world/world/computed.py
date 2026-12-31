@@ -60,9 +60,11 @@ CHAIN = "chain"
 representation was reserved in stage d2 and its computation is stage d6's."""
 FORMS = (PARTNERS_RELATED, PARTNER_WITH, PARTNER_RELATED_TO, CHAIN)
 BUILT_FORMS = (PARTNERS_RELATED, PARTNER_WITH, PARTNER_RELATED_TO)
-"""The forms the generator draws computed literals from (stage d2). The chain (stage d6) is
-computed by the runtime but drawn into no precondition or condition: it comes from the compiled
-literals of the acyclic pair fluents and from event files (the stage d6 proposal, choice 1)."""
+"""The forms the form draw of stage d2 picks among. The chain (stage d6) is computed by the
+runtime and comes from the compiled literals of the acyclic pair fluents, from event files, and,
+since stage d7a (WM.156), from the ``chain`` kind of ``pair_fluents.literal_kinds`` and the quota
+``pair_fluents.chain_rules`` (stage d7b, WM.163), which draw from ``world:acyclic``'s parts, not
+from the form draw."""
 FORWARD = "forward"
 BACKWARD = "backward"
 DIRECTIONS = (FORWARD, BACKWARD)

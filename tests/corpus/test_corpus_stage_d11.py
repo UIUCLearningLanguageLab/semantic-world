@@ -538,7 +538,13 @@ def test_form2_statements_are_the_definitions_literals(cases, name) -> None:
             found = {
                 (literal["role"], literal["fact"], bool(literal["value"]))
                 for literal in leaf_record["precondition"]["literals"]
-                if literal.get("kind") == "with" and literal["fact"] in facts.with_statable
+                if literal.get("kind") == "with"
+                and literal["fact"] in facts.with_statable
+                # a fact that can never hold makes an empty statement (WM.227)
+                and (
+                    not facts.truth.skips_vacuous
+                    or facts.truth.causal_symbol_can_hold(literal["fact"])
+                )
             }
             shared = found if shared is None else shared & found
         for role, fact, value in shared or ():

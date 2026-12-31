@@ -122,9 +122,9 @@ takes the mover's carried entities along, and the literal ``NOT SOME.PAIRFL.k(ag
 SOMEOF.PAIRFL.k(agent)`` of an always-carrying pair fluent, under which a carried entity cannot
 move by itself."""
 ADJACENT_ORIGIN = "adjacent"
-"""The origin of a move's neighbor literal (stage d4, WM.83): ``VIA.PAIRFL.loc.ADJACENT(agent,
-patient)``, the mover's place next to the target, drawn at ``place_event_types.adjacent_share``
-from ``world:coordinates``."""
+"""The origin of a move's neighbor literal (stage d4, WM.83):
+``VIA.PAIRFL.loc.PLACERELATION.ADJACENT(agent, patient)``, the mover's place next to the target,
+drawn at ``place_event_types.adjacent_share`` from ``world:coordinates``."""
 VERTICAL_ORIGIN = "vertical"
 """The origin of a move's vertical literal (stage d4, WM.83): ``VIA.PAIRFL.loc.LOWER.S(agent,
 patient)`` (up: the mover's place lower than the target on the place scalar ``S``) or

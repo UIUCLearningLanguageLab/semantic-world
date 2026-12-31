@@ -1359,23 +1359,23 @@ def with_space_literals(
 ) -> Places | None:
     """The places with the space literals of stage d4 (WM.83) appended to every drawn move, in
     label order, from ``rng`` (``world:coordinates``, after the coordinates): at
-    ``place_event_types.adjacent_share`` the neighbor literal ``VIA.PAIRFL.loc.ADJACENT(agent,
-    patient)`` (origin ``adjacent``), then at ``place_event_types.vertical_share`` a vertical
-    literal (origin ``vertical``): up (``VIA.PAIRFL.loc.LOWER.S(agent, patient)``, the mover's
-    place lower than the target) or down (``HIGHER.S``) with equal chance, ``S`` uniform among
-    ``vertical_scalars``. A vertical literal that reads a comparison a drawn literal of the move
-    already reads (a duplicate or a contradiction) is dropped and counted. Then the quota
-    ``place_event_types.vertical_rules`` (the stage d4 follow-up, Jon's ruling WM.131) is a
-    floor: where fewer drawn moves than the quota are vertical after the share draws, that
-    many more drawn moves without a vertical literal get one, drawn uniformly without
-    replacement from ``quota_rng`` (the part ``world:coordinates:vertical_rules``) in label
-    order, each with its direction uniform and its scalar uniform among the vertical scalars
-    the move does not read yet; the shortfall is counted when fewer moves qualify (no move, no
-    scalar to climb). The share's draws are not changed by the quota. The literals follow the
-    location literal; the carry literals (``with_carries``) come after them. A move an event
-    file gave keeps the file's precondition. Nothing is drawn without ``places.space``, without
-    location fluents, or with both shares and the quota at 0; the counts go to
-    ``Places.dynamics_stats``."""
+    ``place_event_types.adjacent_share`` the neighbor literal
+    ``VIA.PAIRFL.loc.PLACERELATION.ADJACENT(agent, patient)`` (origin ``adjacent``), then at
+    ``place_event_types.vertical_share`` a vertical literal (origin ``vertical``): up
+    (``VIA.PAIRFL.loc.LOWER.S(agent, patient)``, the mover's place lower than the target) or down
+    (``HIGHER.S``) with equal chance, ``S`` uniform among ``vertical_scalars``. A vertical literal
+    that reads a comparison a drawn literal of the move already reads (a duplicate or a
+    contradiction) is dropped and counted. Then the quota ``place_event_types.vertical_rules`` (the
+    stage d4 follow-up, Jon's ruling WM.131) is a floor: where fewer drawn moves than the quota are
+    vertical after the share draws, that many more drawn moves without a vertical literal get one,
+    drawn uniformly without replacement from ``quota_rng`` (the part
+    ``world:coordinates:vertical_rules``) in label order, each with its direction uniform and its
+    scalar uniform among the vertical scalars the move does not read yet; the shortfall is counted
+    when fewer moves qualify (no move, no scalar to climb). The share's draws are not changed by the
+    quota. The literals follow the location literal; the carry literals (``with_carries``) come
+    after them. A move an event file gave keeps the file's precondition. Nothing is drawn without
+    ``places.space``, without location fluents, or with both shares and the quota at 0; the counts
+    go to ``Places.dynamics_stats``."""
     if places is None or places.space is None or pair_fluents is None:
         return places
     if not pair_fluents.locations:

@@ -56,17 +56,16 @@ coordinates, drawn by the place tree when ``places.space`` is set, WM.83; then, 
 each move's draws against ``place_event_types.adjacent_share`` and ``vertical_share`` with the
 direction and the scalar of a vertical move), after every earlier stream, with the parts
 ``world:coordinates:adjacent_rules`` (the quota of two-place event types that require
-``PARTNERS.PAIRFL.loc.ADJACENT``, WM.98), ``world:coordinates:partners`` (the ``partners`` kind
-of a drawn pair literal, as a replacement at its share of the kind weights), and
-``world:coordinates:carry`` (the ``direction`` kind of a carry condition literal, as a
-replacement at its share); without the block nothing is read from any of them. The stage d5a
-follow-up adds the part ``world:constraints:categories`` (Jon's ruling WM.135): the constraints
-drawn again for a category of two-place event types whose every event type has leaf-pair
-density 0 after the tuner, and the tuning of its event types after; a world without such a
-category reads nothing from it. Stage d6 adds ``world:acyclic`` (the acyclic profiles, one
-draw per pair fluent between entities that is not symmetric, at ``pair_fluents.acyclic_share``,
-WM.81), the last of the phase (d) streams; with the share at 0 nothing is drawn from it.
-"""
+``PARTNERS.PAIRFL.loc.PLACERELATION.ADJACENT``, WM.98), ``world:coordinates:partners`` (the
+``partners`` kind of a drawn pair literal, as a replacement at its share of the kind weights), and
+``world:coordinates:carry`` (the ``direction`` kind of a carry condition literal, as a replacement
+at its share); without the block nothing is read from any of them. The stage d5a follow-up adds the
+part ``world:constraints:categories`` (Jon's ruling WM.135): the constraints drawn again for a
+category of two-place event types whose every event type has leaf-pair density 0 after the tuner,
+and the tuning of its event types after; a world without such a category reads nothing from it.
+Stage d6 adds ``world:acyclic`` (the acyclic profiles, one draw per pair fluent between entities
+that is not symmetric, at ``pair_fluents.acyclic_share``, WM.81), the last of the phase (d) streams;
+with the share at 0 nothing is drawn from it."""
 
 from __future__ import annotations
 
